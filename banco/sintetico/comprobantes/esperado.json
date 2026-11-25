@@ -1,0 +1,32 @@
+{
+  "c01.png": {
+    "montoBs": 120,
+    "fechaOperacion": "2026-11-25",
+    "nroOperacion": "88231745",
+    "destinatario": "Ferretería El Tornillo Feliz S.R.L."
+  },
+  "c02.png": {
+    "montoBs": 1450.5,
+    "fechaOperacion": "2026-11-24",
+    "nroOperacion": "10293847",
+    "destinatario": "El Tornillo Feliz"
+  },
+  "c03.png": {
+    "montoBs": 38,
+    "fechaOperacion": "2026-11-25",
+    "nroOperacion": "55501928",
+    "destinatario": "Marta Rojas Pérez"
+  },
+  "c04.png": {
+    "montoBs": 2999,
+    "fechaOperacion": "2026-11-23",
+    "nroOperacion": "77310456",
+    "destinatario": "ElectroHogar Santa Cruz"
+  },
+  "c05.png": {
+    "montoBs": 75,
+    "fechaOperacion": "2026-11-25",
+    "nroOperacion": "20468135",
+    "destinatario": "Ferretería El Tornillo Feliz S.R.L."
+  }
+}

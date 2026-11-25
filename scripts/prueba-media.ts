@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db, pool, schema } from "../src/db";
 import { buscarProductos } from "../src/mastra/busqueda";
 import { decodificarAudio } from "../src/mastra/comprobantes";
-import { MAX_BYTES_AUDIO, limpiarTranscripcion, tipoDeAudio } from "../src/mastra/media/audio";
+import { MAX_BYTES_AUDIO, WHISPER_LOCAL, audioActivo, limpiarTranscripcion, rutaModeloWhisper, tipoDeAudio, whisperLocalListo } from "../src/mastra/media/audio";
 import { contextoDeFoto, destinoDeImagen, sanearLectura, type LecturaImagen } from "../src/mastra/media/imagen";
 import { procesarMensaje, type Lectores } from "../src/mastra/pipeline";
 import { raizProyecto } from "../src/mastra/raiz";
@@ -38,6 +38,17 @@ async function main() {
   ok(decodificarAudio("data:text/html;base64,PGgxPg==") === null && decodificarAudio("data:image/png;base64,AAAA") === null, "no acepta HTML ni imágenes como audio");
   ok(limpiarTranscripcion("  Hola\n\n  quiero\u0000 un   taladro  ") === "Hola quiero un taladro", "la transcripción queda como texto plano");
   ok(limpiarTranscripcion("a".repeat(5000)).length === 1200, "una transcripción gigante se acota");
+
+  // ---------- Whisper local (sin modelo: solo la configuración) ----------
+  const antes = { m: process.env.NOVA_AUDIO_MODEL, w: process.env.NOVA_WHISPER_MODEL };
+  delete process.env.NOVA_AUDIO_MODEL;
+  ok(!audioActivo(), "sin NOVA_AUDIO_MODEL, el audio está apagado");
+  process.env.NOVA_AUDIO_MODEL = WHISPER_LOCAL;
+  process.env.NOVA_WHISPER_MODEL = "/ruta/que/no/existe/modelo.bin";
+  ok(!whisperLocalListo() && !audioActivo(), "con local-whisper pero sin el modelo descargado, el audio sigue apagado (no se promete algo que no funciona)");
+  ok(rutaModeloWhisper() === "/ruta/que/no/existe/modelo.bin", "la ruta del modelo se puede cambiar por variable");
+  if (antes.m === undefined) delete process.env.NOVA_AUDIO_MODEL; else process.env.NOVA_AUDIO_MODEL = antes.m;
+  if (antes.w === undefined) delete process.env.NOVA_WHISPER_MODEL; else process.env.NOVA_WHISPER_MODEL = antes.w;
 
   // ---------- qué se hace con una imagen ----------
   ok(destinoDeImagen(lectura({ tipo: "comprobante", confianza: "baja" }), false) === "comprobante", "un comprobante reconocido va a pagos (aunque la confianza sea baja)");

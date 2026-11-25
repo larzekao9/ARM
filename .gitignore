@@ -48,3 +48,8 @@ storage/
 
 # Restos de SQLite de una sesión anterior (la memoria ya vive en Postgres)
 mastra *.db*
+
+# modelos de voz descargados (pesados) y material real del banco de pruebas (datos de clientes)
+/models/
+/banco/real/
+/banco/electro/
