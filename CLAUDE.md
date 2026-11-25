@@ -62,11 +62,11 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
 ## Estado — Fase 1 = pasos 1 a 6 (rubro del piloto: ferretería)
 
 **Resumen al 2026-11-25 (todo corre LOCAL: Ollama + Postgres local + Next.js):**
-- Hecho: Pasos 1, 2 y 4; pase a humano y guardia de salida (parte del Paso 5); onboarding de negocios (adelantado de la Fase 3).
+- Hecho: Pasos 1, 2 y 4; pase a humano y guardia de salida (parte del Paso 5); onboarding de negocios (adelantado de la Fase 3); cerebro del agente (rubros, políticas, imágenes, audio, acciones, capas: ver abajo).
 - Falta: Paso 3 (WhatsApp con Kapso + despliegue en Vercel), Langfuse y evals automáticas por cambio (resto del Paso 5), piloto real (Paso 6), ARM (Fase 2),
   servicios con reservas (dentista/spa/barbería), farmacia, visión (imágenes y PDF escaneados), RLS, verificación de correo.
 - Cómo correr: `npm run dev` (http://localhost:3000: `/` planes · `/registro` · `/mi-negocio` · `/probar` · `/panel` · `/chat` demo) y Ollama abierto.
-- Pruebas: `npm run pruebas` (10 suites sin modelo, todas OK) y `npm run evals` (25 evals con el modelo real, 25/25 en 3 corridas con Qwen3 8B).
+- Pruebas: `npm run pruebas` (18 suites sin modelo, todas OK), `npm run evals` (34 evals con el modelo real, 34/34 con Qwen3 8B) y `npm run verificar` (todo junto).
 - Riesgo principal: con un modelo de 8B hay variabilidad (tuteo ocasional, errores de hora). Antes de un piloto real, medir con un modelo mayor (DeepSeek V4 Flash).
 - Datos de ejemplo: cuenta, QR, direcciones y productos son inventados. Cuenta de PRUEBA en la base local: marta@electrohogar.test (borrarla antes de datos reales).
 - [x] Paso 1: Nova en local (Mastra Studio): catálogo, envío y pedido desde JSON + 7 evals. (hecho 2026-11-24)
@@ -93,6 +93,36 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
       pedido sin crear). Es variabilidad propia de un modelo de 8B local, no un fallo fijo. Probar DeepSeek V4 Flash sigue pendiente.
       Regla reforzada: Nova no puede decir "pedido listo" ni dar total sin haber llamado a `crear_pedido` (eval 14 lo comprueba).
       Pendiente/dudas del Paso 2: sin RLS (es de la Fase 3). Para desplegar hará falta un Postgres en la nube (Neon u otro).
+- [x] CEREBRO DEL AGENTE (2026-11-25, LOCAL; plan aprobado en esta sesión: agente por rubro, políticas, imágenes, audio, acciones y capas)
+      Un solo PIPELINE para todo canal (`src/mastra/pipeline.ts`, `procesarMensaje`): audio→texto · imagen→(comprobante | pieza | otra cosa) ·
+      entrada (pase a humano/silencio) · atajos · contexto (catálogo + políticas + estado del pedido + agenda) · router de modelo · agente ·
+      guardia de salida. El chat web, las evals y el futuro webhook de Kapso llaman a `procesarMensaje` (Kapso ya solo debe armar un `MensajeEntrante`).
+      - Rubros (`src/mastra/rubros/`): plantillas ferretería, electro, ropa, abarrotes, repuestos y general. Se deducen del texto del rubro (o `config.plantilla`);
+        agregan preguntas clave, reglas de oficio y sinónimos. Las reglas de seguridad siguen en el núcleo. Catálogo con `atributos` (medida, talla...).
+      - Políticas (`conocimiento.ts`, RF-02): el dueño pega texto o sube PDF (card 7 de /mi-negocio) → fragmentos en BORRADOR → Publicar. Búsqueda por
+        palabras (idf) y, si hay `NOVA_EMBED_MODEL`, por significado (vectores como jsonb + coseno en código: el paquete pgvector de Homebrew NO trae Postgres 16).
+        Pregunta de política sin política cargada → "no tengo ese dato" (no inventa). La guardia bloquea plazos/porcentajes que no figuren (cifras).
+        «¿Tienen garantía?» ya no se escala como reclamo si la política existe; un problema declarado ("compré", "no funciona") sigue yendo a una persona.
+      - Imágenes (`media/imagen.ts`, necesita `NOVA_VISION_MODEL`): clasifica comprobante / pieza / otra cosa. Pieza → busca en el catálogo y propone 2-3
+        productos REALES (nunca inventa; si no coincide, pide medidas). La lectura es dato saneado (órdenes escondidas se descartan). Sin visión: toda imagen
+        sigue siendo comprobante para una persona (comportamiento anterior).
+      - Audio (`media/audio.ts`, necesita `NOVA_AUDIO_MODEL`): transcripción → entra como texto escrito (pasa por pase a humano, catálogo, guardia). Tipo real por bytes, 16 MB.
+      - Acciones: estado del pedido del propio cliente (`estado-pedido.ts`; decir "pago confirmado" solo si una persona ya lo aprobó, la guardia lo verifica),
+        agenda de visitas y recojos (`agenda.ts`: franjas del horario del negocio, candado por franja, máx. 2 citas pendientes por cliente, queda POR CONFIRMAR
+        y la persona confirma en /panel), pase a persona como herramienta. Con Qwen3 8B esas acciones las hace el CÓDIGO antes del modelo; con un modelo mayor se
+        activan como herramientas con `NOVA_HERRAMIENTAS=completas` (medir con las evals antes). El agente sigue SIN herramienta para confirmar pagos.
+      - Capas: privacidad (la guardia bloquea teléfonos/correos/cuentas que no sean del negocio ni del cliente; `enmascarar` para logs) e intentos de inyección
+        (se marcan y se avisa al modelo, `privacidad.ts`); atajos sin modelo (horario, ubicación, formas de pago, saludo; salen de la config viva, sin copia vieja);
+        router (`router.ts`; `NOVA_MODEL_FAST` para lo fácil); registro de uso por mensaje en `uso_modelo` sin guardar texto (`npm run uso -- <tenant>`);
+        roles dentro del negocio (dueño/admin/vendedor, `panel/permisos.ts`: el vendedor atiende casos y citas, NO aprueba pagos ni configura; card 8 "Mi equipo");
+        si el modelo falla, el cliente recibe el mensaje neutro (no un error).
+      - Verificación: `npm run verificar` (tipos + `pruebas` + evals) y `npm run verificar:rapido` (sin modelo). `npm run pruebas` = 18 suites, todas OK.
+        `npm run evals` = 34 evals (nuevas: P1-P4 políticas, A1-A5 acciones/privacidad); 34/34 en la corrida final de `npm run verificar` (una sola corrida: falta repetirla 3 veces por la variabilidad del 8B; A1 tenía un regex mal puesto y se corrigió).
+        Las evals ahora pasan por `procesarMensaje` (lo mismo que ve el cliente).
+      NO probado con modelos reales: visión, audio y embeddings (no hay claves ni modelo con visión local; solo se probó con lectores simulados), `NOVA_HERRAMIENTAS=completas`,
+      el router con `NOVA_MODEL_FAST`. Pendiente: medir un modelo mayor (MiMo / DeepSeek: falta la clave en `.env.local`), Kapso (Paso 3), Langfuse (hoy solo `uso_modelo`),
+      guardar las respuestas de atajos y de código en la memoria del hilo (hoy no quedan en el historial), exportador de trazas, RLS, límites de uso por plan, citas con
+      cancelación por el cliente y recordatorios (necesitan Kapso).
 - [ ] Paso 3: Webhook de Kapso con firma + despliegue en Vercel.
 - [x] Paso 4: Cobro verificado: comprobante por visión, validaciones, panel Aprobar/Rechazar. (hecho 2026-11-24, LOCAL)
       Flujo: el cliente adjunta la captura en el chat (📎) → el CÓDIGO (`comprobantes.ts`, no el modelo) la guarda en `storage/` PRIVADO,

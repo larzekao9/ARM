@@ -11,12 +11,14 @@ Kapso, todavía no está conectado.
 
 | Hecho | Pendiente |
 |---|---|
-| Atención con catálogo real, envío y pedidos | WhatsApp con Kapso y despliegue (Paso 3) |
-| Pase a humano por código | Langfuse y evals automáticas por cambio |
-| Cobro verificado: comprobante privado, validaciones y aprobación humana | Piloto real con un negocio |
-| Guardia de salida (pagos, pedidos, montos y enlaces inventados) | Lectura de imágenes y PDF escaneados (necesita un modelo con visión) |
-| Alta de negocios: planes, cuentas, catálogo por Excel/CSV/PDF y chat Configurador | Servicios con reservas (dentista, spa, barbería) |
-| Funciona en más de un rubro (ferretería y electrodomésticos probados) | Farmacia (reglas de salud), ARM (Fase 2), RLS en la base |
+| Atención con catálogo real, envío y pedidos, en varios rubros (plantillas: ferretería, electro, ropa, abarrotes, repuestos, general) | WhatsApp con Kapso y despliegue (Paso 3) |
+| Políticas del negocio (garantías, devoluciones…) que Nova cita sin inventar plazos | Langfuse (hoy hay un registro de uso propio) |
+| Pase a humano por código; estado del pedido; agenda de visitas y recojos que confirma una persona | Piloto real con un negocio |
+| Cobro verificado: comprobante privado, validaciones y aprobación humana | Medir un modelo mayor (MiMo, DeepSeek…): falta la clave |
+| Guardia de salida (pagos, pedidos, montos, enlaces, plazos y datos personales inventados) | Probar visión, audio y embeddings con modelos reales |
+| Imágenes (comprobante o foto de una pieza) y audios, listos y probados con lectores simulados | Servicios con reservas (dentista, spa, barbería), farmacia |
+| Atajos sin modelo, router de modelos, registro de uso, roles (dueño / admin / vendedor) | ARM (Fase 2), RLS en la base |
+| `npm run verificar`: tipos + 18 suites + evals | |
 
 El pago de los planes es **simulado**. Los datos de ejemplo (cuentas, QR, direcciones, productos) son inventados.
 
@@ -46,29 +48,33 @@ El modelo se elige **solo** con la variable `NOVA_MODEL`; cambiarlo no requiere 
 
 ## Cómo funciona un mensaje de cliente
 
+Todo canal (chat web hoy, WhatsApp mañana) llama a una sola función, `procesarMensaje` (`src/mastra/pipeline.ts`):
+
 ```
-Cliente ──► /api/chat (demo) o /api/probar (dueño, con sesión)
-              │   el servidor decide tenantId, thread y resource
+Cliente ──► /api/chat (demo) o /api/probar (dueño, con sesión)    el servidor decide tenantId, thread y resource
               │
-              ├─ ¿Adjuntó una imagen? ─► CÓDIGO: la guarda en storage/ privado y registra
-              │                          el comprobante "por validar" (el modelo nunca la ve)
+              ├─ AUDIO ─► CÓDIGO lo transcribe (NOVA_AUDIO_MODEL) y entra como texto escrito
+              ├─ IMAGEN ─► un modelo de visión (NOVA_VISION_MODEL) la clasifica; el modelo conversacional NUNCA la ve
+              │             · comprobante ─► se guarda privada y queda "por validar"
+              │             · foto de una pieza ─► el código busca productos REALES parecidos
               │
-              ├─ CAPA DE ENTRADA (código, antes del modelo)
-              │    · ¿una persona ya tiene su caso? ──► Nova se calla
-              │    · ¿pide persona, mayoreo, descuento o reclamo? ──► se escala con resumen
+              ├─ ENTRADA (código, antes del modelo)
+              │    · ¿una persona ya tiene su caso? ─► Nova se calla
+              │    · ¿pide persona, mayoreo, descuento o reclamo? ─► se escala con resumen
+              │    · ¿intenta cambiar las reglas de Nova? ─► se marca y se avisa al modelo
+              ├─ ATAJOS (código): horario, ubicación, formas de pago y saludo, sin gastar modelo
               │
-              ├─ RECUPERACIÓN DE CATÁLOGO (código): busca lo que nombró el cliente y se lo
-              │    entrega a Nova en ese turno (así responde con datos reales)
+              ├─ CONTEXTO DEL TURNO (código): catálogo, políticas del negocio, estado de SUS pedidos y agenda
+              ├─ ROUTER: modelo rápido (NOVA_MODEL_FAST) para lo fácil, principal para lo difícil
               │
-              ├─ AGENTE NOVA (Mastra + modelo)  ·  instrucciones armadas desde la config del negocio
-              │     herramientas: ver_catalogo · calcular_envio · crear_pedido
+              ├─ AGENTE NOVA (Mastra + modelo)  ·  instrucciones = reglas + rubro + datos del negocio + contexto del turno
               │
               └─ GUARDIA DE SALIDA (código, hasta 2 reintentos)
-                   bloquea: "pago confirmado", "pedido listo" sin crear_pedido,
-                   montos inventados, enlaces inventados, y omisiones al pedir armar el pedido
+                   bloquea: "pago confirmado" sin respaldo, "pedido listo" sin crear_pedido, montos, enlaces,
+                   plazos/porcentajes, teléfonos, correos y cuentas inventados, y omisiones al pedir armar el pedido
 ```
 
-Si la guardia no logra que el modelo responda bien, el cliente recibe un mensaje neutro en vez de una afirmación falsa.
+Si la guardia no logra que el modelo responda bien, o el modelo falla, el cliente recibe un mensaje neutro en vez de una afirmación falsa o un error.
 
 ## Pantallas
 
@@ -139,7 +145,11 @@ Para entrar como administrador, usa `PANEL_USUARIO` y `PANEL_CLAVE` de tu `.env.
 | Variable | Para qué |
 |---|---|
 | `NOVA_MODEL` | Modelo del agente, p. ej. `ollama/qwen3:8b` o `deepseek/deepseek-chat` |
-| `NOVA_VISION_MODEL` | Opcional. Modelo con visión para leer comprobantes (p. ej. `ollama/qwen2.5vl:7b`) |
+| `NOVA_VISION_MODEL` | Opcional. Modelo con visión: lee comprobantes y reconoce fotos de piezas (p. ej. `ollama/qwen2.5vl:7b`) |
+| `NOVA_MODEL_FAST` | Opcional. Modelo barato para mensajes fáciles (cortesías, políticas ya escritas) |
+| `NOVA_AUDIO_MODEL` | Opcional. Modelo de voz a texto para audios; sin él, Nova pide que le escriban |
+| `NOVA_EMBED_MODEL` | Opcional. Embeddings para buscar políticas por significado (p. ej. `ollama/nomic-embed-text`) |
+| `NOVA_HERRAMIENTAS` | `completas` registra también `estado_pedido`, `ver_disponibilidad`, `agendar_cita` y `pasar_a_persona` (solo con un modelo mayor) |
 | `NOVA_ONBOARDING_MODEL` | Opcional. Modelo para leer PDFs y el chat Configurador (p. ej. uno en la nube) |
 | `OLLAMA_BASE_URL` | Solo con Ollama (por defecto `http://localhost:11434/api`) |
 | `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY` | Solo si el modelo usa esos proveedores |
@@ -150,10 +160,13 @@ Para entrar como administrador, usa `PANEL_USUARIO` y `PANEL_CLAVE` de tu `.env.
 
 | Comando | Qué hace |
 |---|---|
-| `npm run pruebas` | Las 10 suites que **no usan modelo** (herramientas, entrada, guardia, pagos, cuentas, configuración, importador, catálogo, PDF y configurador) |
-| `npm run evals` | **25 casos** contra el modelo real de `NOVA_MODEL`, en dos rubros (ferretería y electrodomésticos) |
+| `npm run verificar` | **Todo junto**: tipos, las 18 suites sin modelo y las evals con el modelo real. Sale con error si algo falla |
+| `npm run verificar:rapido` | Solo tipos y suites sin modelo (no necesita Ollama) |
+| `npm run pruebas` | Las 18 suites que **no usan modelo** (herramientas, entrada, guardia, pagos, cuentas, configuración, importador, catálogo, PDF, configurador, rubros, conocimiento, imágenes y audio, agenda, estado de pedido, privacidad, atajos y roles) |
+| `npm run evals` | **34 casos** contra el modelo real de `NOVA_MODEL`, pasando por el mismo pipeline que el cliente |
 | `npm run evals -- texto` | Solo los casos cuyo nombre contenga ese texto |
 | `EVAL_INTENTOS=3 npm run evals` | Varios intentos por caso (útil con modelos locales) |
+| `npm run uso -- <tenantId>` | Mensajes, tokens y fallos del modelo de un negocio (últimos 30 días) |
 | `npm run prueba:pdf-ia` | Mide la lectura de un PDF en prosa con el modelo real |
 | `npm run prueba:configurador -- --ia` | Mide el chat Configurador con el modelo real |
 
@@ -172,9 +185,16 @@ src/
   panel/                  sesión firmada y cuentas de dueños
   mastra/
     agents/               agente Nova y sus instrucciones
-    tools/                ver_catalogo, calcular_envio, crear_pedido
+    tools/                ver_catalogo, calcular_envio, crear_pedido (+ estado_pedido, agenda y pasar_a_persona con un modelo mayor)
+    pipeline.ts           UNA función para todo canal: procesarMensaje
+    rubros/               plantillas por tipo de negocio
     entrada.ts            pase a humano por código (antes del modelo)
-    recuperacion.ts       catálogo relevante para cada mensaje
+    atajos.ts, router.ts  respuestas sin modelo y elección del modelo
+    recuperacion.ts       catálogo, políticas y estado del pedido para cada mensaje
+    conocimiento.ts       políticas y preguntas frecuentes (fragmentos y búsqueda)
+    estado-pedido.ts, agenda.ts   acciones: estado del pedido y visitas/recojos
+    media/                lectura de imágenes y audios
+    privacidad.ts, uso.ts datos personales, intentos de inyección y registro de uso
     guardia.ts            guardia de salida con reintentos
     pagos.ts, almacen.ts, comprobantes.ts, vision.ts   cobro verificado
     importador*.ts, catalogo.ts, configurador.ts       carga de información
@@ -191,10 +211,11 @@ scripts/                  pruebas y utilidades
 - [x] Paso 4: cobro verificado con aprobación humana.
 - [x] Pase a humano y guardia de salida (parte del Paso 5).
 - [x] Alta de negocios y carga de catálogo (adelantado de la Fase 3).
+- [x] Cerebro del agente: rubros, políticas, imágenes, audio, acciones, atajos, router, uso y roles.
 - [ ] Paso 3: webhook de Kapso con firma y despliegue en Vercel.
-- [ ] Paso 5: Langfuse y evals automáticas en cada cambio.
+- [ ] Paso 5: Langfuse (las evals por cambio ya están en `npm run verificar`).
 - [ ] Paso 6: piloto real con un negocio.
-- [ ] Servicios con reservas, farmacia, lectura de imágenes.
+- [ ] Servicios con reservas, farmacia.
 - [ ] Fase 2: ARM (ventas de vendedores, comisiones, tablero).
 - [ ] Fase 3: RLS, verificación de correo y cobro real de planes.
 
@@ -203,6 +224,10 @@ scripts/                  pruebas y utilidades
 - Con un modelo de 8B hay variabilidad: a veces tutea o se equivoca en un dato. La guardia y las verificaciones cubren lo más grave, pero conviene medir con un modelo mayor antes de un piloto.
 - El aislamiento entre negocios es por código y filtros `tenant_id` (probado con tests), no por seguridad a nivel de base de datos.
 - Un producto publicado solo se corrige reimportando; no hay pantalla de edición. El catálogo no soporta variantes (talla, tono).
-- Login de una cuenta por negocio, sin roles, sin verificación de correo ni recuperar clave.
+- Hay roles (dueño, administrador, vendedor), pero sin verificación de correo ni recuperar clave.
+- Visión, audio y embeddings están listos pero **no se han probado con modelos reales** (solo con lectores simulados). Sin esos modelos, Nova sigue funcionando: toda imagen es un comprobante para una persona, pide que escriban en vez de mandar audios, y busca políticas por palabras.
+- Con un modelo de 8B, las acciones nuevas (estado del pedido, agenda, pase a persona) las hace el código antes del modelo; como herramientas del modelo solo se activan con `NOVA_HERRAMIENTAS=completas` y un modelo mayor.
+- Los embeddings se guardan como datos normales y el parecido se calcula en código (el paquete pgvector no viene para Postgres 16 en Homebrew): sirve para cientos de fragmentos por negocio.
+- Las respuestas de los atajos y las del código no quedan en el historial de la conversación guardado.
 - El catálogo en PDF solo funciona con PDFs que tengan texto.
 - `npm audit` marca vulnerabilidades moderadas en herramientas de desarrollo; no afectan lo que usa el cliente.
