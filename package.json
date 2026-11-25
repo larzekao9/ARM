@@ -16,6 +16,14 @@
     "prueba:entrada": "tsx scripts/prueba-entrada.ts",
     "prueba:pagos": "tsx --env-file=.env.local scripts/prueba-pagos.ts",
     "prueba:vision": "tsx --env-file=.env.local scripts/prueba-vision.ts",
+    "prueba:rubros": "tsx --env-file=.env.local scripts/prueba-rubros.ts",
+    "prueba:conocimiento": "tsx --env-file=.env.local scripts/prueba-conocimiento.ts",
+    "prueba:media": "tsx --env-file=.env.local scripts/prueba-media.ts",
+    "prueba:agenda": "tsx --env-file=.env.local scripts/prueba-agenda.ts",
+    "prueba:estado": "tsx --env-file=.env.local scripts/prueba-estado-pedido.ts",
+    "prueba:privacidad": "tsx scripts/prueba-privacidad.ts",
+    "prueba:atajos": "tsx --env-file=.env.local scripts/prueba-atajos.ts",
+    "prueba:roles": "tsx --env-file=.env.local scripts/prueba-roles.ts",
     "prueba:guardia": "tsx scripts/prueba-guardia.ts",
     "prueba:cuentas": "tsx --env-file=.env.local scripts/prueba-cuentas.ts",
     "prueba:configuracion": "tsx scripts/prueba-configuracion.ts",
@@ -24,7 +32,10 @@
     "prueba:pdf": "tsx --env-file=.env.local scripts/prueba-pdf.ts",
     "prueba:pdf-ia": "tsx --env-file=.env.local scripts/prueba-pdf-ia.ts",
     "prueba:configurador": "tsx --env-file=.env.local scripts/prueba-configurador.ts",
-    "pruebas": "npm run -s prueba:tools && npm run -s prueba:entrada && npm run -s prueba:guardia && npm run -s prueba:pagos && npm run -s prueba:cuentas && npm run -s prueba:configuracion && npm run -s prueba:importador && npm run -s prueba:catalogo && npm run -s prueba:pdf && npm run -s prueba:configurador"
+    "verificar": "tsx --env-file=.env.local scripts/verificar.ts",
+    "verificar:rapido": "tsx --env-file=.env.local scripts/verificar.ts --rapido",
+    "uso": "tsx --env-file=.env.local scripts/uso.ts",
+    "pruebas": "npm run -s prueba:tools && npm run -s prueba:entrada && npm run -s prueba:guardia && npm run -s prueba:pagos && npm run -s prueba:cuentas && npm run -s prueba:configuracion && npm run -s prueba:importador && npm run -s prueba:catalogo && npm run -s prueba:pdf && npm run -s prueba:configurador && npm run -s prueba:rubros && npm run -s prueba:conocimiento && npm run -s prueba:media && npm run -s prueba:agenda && npm run -s prueba:estado && npm run -s prueba:privacidad && npm run -s prueba:atajos && npm run -s prueba:roles"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.186",
