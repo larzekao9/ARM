@@ -19,10 +19,23 @@ function Texto({ texto }: { texto: string }) {
   );
 }
 
+function aDataUrl(blob: Blob): Promise<string> {
+  return new Promise((ok, mal) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result));
+    r.onerror = () => mal(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
 function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { sessionId: string; onNueva: () => void; endpoint: string; titulo: string; subtitulo: string; ejemplo: string }) {
   const [entrada, setEntrada] = useState("");
   const archivoRef = useRef<HTMLInputElement>(null);
   const fin = useRef<HTMLDivElement>(null);
+  const [grabando, setGrabando] = useState(false);
+  const [segundos, setSegundos] = useState(0);
+  const [aviso, setAviso] = useState("");
+  const grabadora = useRef<MediaRecorder | null>(null);
 
   const transport = useMemo(
     () =>
@@ -57,6 +70,42 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
     e.target.value = "";
   }
 
+  // Nota de voz: se graba con el micrófono del navegador y se envía igual que un audio de WhatsApp.
+  useEffect(() => {
+    if (!grabando) return;
+    const t = setInterval(() => setSegundos((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, [grabando]);
+
+  async function alternarGrabacion(cancelar = false) {
+    if (grabando) {
+      if (cancelar) grabadora.current?.stream.getTracks().forEach((t) => t.stop());
+      grabadora.current && ((grabadora.current as MediaRecorder & { cancelada?: boolean }).cancelada = cancelar);
+      grabadora.current?.stop();
+      return;
+    }
+    setAviso("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream) as MediaRecorder & { cancelada?: boolean };
+      const trozos: Blob[] = [];
+      mr.ondataavailable = (e) => e.data.size && trozos.push(e.data);
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setGrabando(false);
+        const blob = new Blob(trozos, { type: mr.mimeType || "audio/webm" });
+        if (mr.cancelada || blob.size < 1500) return;
+        sendMessage({ files: [{ type: "file", mediaType: blob.type.split(";")[0], url: await aDataUrl(blob), filename: "nota-de-voz" }] });
+      };
+      mr.start();
+      grabadora.current = mr;
+      setSegundos(0);
+      setGrabando(true);
+    } catch {
+      setAviso("No pude usar el micrófono: permita el acceso en el navegador.");
+    }
+  }
+
   function enviar(e: React.FormEvent) {
     e.preventDefault();
     const texto = entrada.trim();
@@ -88,6 +137,7 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
           const herramientas = m.parts.filter((p) => p.type.startsWith("tool-")).map((p) => p.type.replace("tool-", ""));
           const imagenes = m.parts.filter((p) => p.type === "file" && "url" in p && p.mediaType?.startsWith("image/"));
           const audios = m.parts.filter((p) => p.type === "file" && "url" in p && p.mediaType?.startsWith("audio/"));
+          const documentos = m.parts.filter((p) => p.type === "file" && p.mediaType === "application/pdf");
           const texto = m.parts.filter((p) => p.type === "text").map((p) => ("text" in p ? p.text : "")).join("");
           return (
             <div key={m.id} className={`flex flex-col ${mio ? "items-end" : "items-start"}`}>
@@ -100,6 +150,11 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
               ))}
               {audios.map((p, i) => (
                 <audio key={i} controls src={(p as { url: string }).url} className="mb-1 max-w-[80%]" />
+              ))}
+              {documentos.map((p, i) => (
+                <div key={i} className="mb-1 max-w-[80%] rounded-lg bg-[#d9fdd3] px-3 py-2 text-sm text-neutral-900 shadow-sm">
+                  📄 {(p as { filename?: string }).filename ?? "documento.pdf"}
+                </div>
               ))}
               {texto && (
                 <div className={`max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm text-neutral-900 shadow-sm ${mio ? "bg-[#d9fdd3]" : "bg-white"}`}>
@@ -114,10 +169,18 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
       </main>
 
       <form onSubmit={enviar} className="flex gap-2 bg-[#f0f2f5] p-2">
-        <input ref={archivoRef} type="file" accept="image/png,image/jpeg,image/webp,audio/ogg,audio/mpeg,audio/mp4,audio/wav,audio/webm" onChange={adjuntar} className="hidden" />
-        <button type="button" onClick={() => archivoRef.current?.click()} disabled={ocupado} title="Adjuntar una imagen (comprobante o pieza) o un audio" className="rounded-full bg-white px-3 py-2 text-lg disabled:opacity-40">
+        <input ref={archivoRef} type="file" accept="application/pdf,image/png,image/jpeg,image/webp,audio/ogg,audio/mpeg,audio/mp4,audio/wav,audio/webm" onChange={adjuntar} className="hidden" />
+        <button type="button" onClick={() => archivoRef.current?.click()} disabled={ocupado} title="Adjuntar una imagen (comprobante o foto de un producto), un PDF o un audio" className="rounded-full bg-white px-3 py-2 text-lg disabled:opacity-40">
           📎
         </button>
+        {grabando ? (
+          <>
+            <button type="button" onClick={() => alternarGrabacion(true)} title="Cancelar la grabación" className="rounded-full bg-white px-3 py-2 text-lg">🗑️</button>
+            <p className="flex-1 animate-pulse rounded-full bg-white px-4 py-2 text-sm text-red-600">● Grabando… {Math.floor(segundos / 60)}:{String(segundos % 60).padStart(2, "0")}</p>
+            <button type="button" onClick={() => alternarGrabacion()} className="rounded-full bg-[#075e54] px-5 py-2 text-sm font-medium text-white">Enviar nota</button>
+          </>
+        ) : (
+          <>
         <input
           value={entrada}
           onChange={(e) => setEntrada(e.target.value)}
@@ -132,7 +195,11 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
         >
           Enviar
         </button>
+        <button type="button" onClick={() => alternarGrabacion()} disabled={ocupado} title="Grabar una nota de voz" className="rounded-full bg-white px-3 py-2 text-lg disabled:opacity-40">🎤</button>
+          </>
+        )}
       </form>
+      {aviso && <p className="bg-red-100 px-3 py-1 text-xs text-red-700">{aviso}</p>}
     </div>
   );
 }

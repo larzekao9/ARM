@@ -1,7 +1,7 @@
 import { toAISdkMessages } from "@mastra/ai-sdk/ui";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { mastra } from "@/mastra";
-import { decodificarAudio, decodificarImagen } from "@/mastra/comprobantes";
+import { decodificarAudio, decodificarDocumento, decodificarImagen } from "@/mastra/comprobantes";
 import { procesarMensaje, type Media } from "@/mastra/pipeline";
 
 /**
@@ -40,10 +40,11 @@ export async function postChat(req: Request, TENANT_ID: string) {
 
   let media: Media[] = [];
   if (archivo) {
-    const esAudio = String(archivo.url).startsWith("data:audio/");
-    const bytes = esAudio ? decodificarAudio(archivo.url) : decodificarImagen(archivo.url);
-    if (!bytes) return textoComoStream("No pude abrir ese archivo. Envíe una imagen (JPG, PNG o WEBP) o un audio.");
-    media = [{ tipo: esAudio ? "audio" : "imagen", bytes }];
+    const url = String(archivo.url);
+    const tipo = url.startsWith("data:audio/") ? "audio" : url.startsWith("data:application/pdf") ? "documento" : "imagen";
+    const bytes = tipo === "audio" ? decodificarAudio(url) : tipo === "documento" ? decodificarDocumento(url) : decodificarImagen(url);
+    if (!bytes) return textoComoStream("No pude abrir ese archivo. Envíe una imagen (JPG, PNG o WEBP), un PDF o un audio.");
+    media = [{ tipo, bytes }];
   }
 
   // Todo el trabajo (comprobantes, pase a humano, contexto, agente, guardia) lo hace el pipeline, igual para todo canal.
