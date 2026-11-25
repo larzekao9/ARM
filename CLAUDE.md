@@ -60,6 +60,15 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
 4 Seguimiento (cotización abandonada) · 5 Pase a humano · 6 CRM (ficha por contacto) · 7 Cobro verificado
 
 ## Estado — Fase 1 = pasos 1 a 6 (rubro del piloto: ferretería)
+
+**Resumen al 2026-11-25 (todo corre LOCAL: Ollama + Postgres local + Next.js):**
+- Hecho: Pasos 1, 2 y 4; pase a humano y guardia de salida (parte del Paso 5); onboarding de negocios (adelantado de la Fase 3).
+- Falta: Paso 3 (WhatsApp con Kapso + despliegue en Vercel), Langfuse y evals automáticas por cambio (resto del Paso 5), piloto real (Paso 6), ARM (Fase 2),
+  servicios con reservas (dentista/spa/barbería), farmacia, visión (imágenes y PDF escaneados), RLS, verificación de correo.
+- Cómo correr: `npm run dev` (http://localhost:3000: `/` planes · `/registro` · `/mi-negocio` · `/probar` · `/panel` · `/chat` demo) y Ollama abierto.
+- Pruebas: `npm run pruebas` (10 suites sin modelo, todas OK) y `npm run evals` (25 evals con el modelo real, 25/25 en 3 corridas con Qwen3 8B).
+- Riesgo principal: con un modelo de 8B hay variabilidad (tuteo ocasional, errores de hora). Antes de un piloto real, medir con un modelo mayor (DeepSeek V4 Flash).
+- Datos de ejemplo: cuenta, QR, direcciones y productos son inventados. Cuenta de PRUEBA en la base local: marta@electrohogar.test (borrarla antes de datos reales).
 - [x] Paso 1: Nova en local (Mastra Studio): catálogo, envío y pedido desde JSON + 7 evals. (hecho 2026-11-24)
       Código en `nova/` (no `nova-app/`). Modelo por `NOVA_MODEL` (hoy `ollama/qwen3:8b`). `npm run evals` = 7/7 (3 corridas).
       Pendiente/dudas del Paso 1: evals con una sola conversación por caso (falta repetirlas en otro modelo);
@@ -70,10 +79,70 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
       (`npm run db:generate` / `db:migrate`), datos de ejemplo con `npm run db:seed`.
       `crear_pedido` ahora es atómico: descuenta stock (nunca baja de 0), toma el código P-0001 por negocio y guarda en una transacción.
       Pruebas: `npm run prueba:tools` (15 comprobaciones, incluye 6 clientes por la última unidad) y `npm run evals` (7/7, con su propio tenant `demo-evals`).
-      Pendiente/dudas del Paso 2: la memoria de conversación sigue en `mastra.db` (SQLite local); pasarla a Postgres (`@mastra/pg`) antes de
-      desplegar en Vercel (Paso 3). Sin RLS (es de la Fase 3). Para desplegar hará falta un Postgres en la nube (Neon u otro).
+      Mejoras al agente (2026-11-24): trato de "usted", unidad de venta (par/caja) en los precios, búsqueda por relevancia,
+      13 evals. PASE A HUMANO por código (`src/mastra/entrada.ts`): pedir una persona, mayoreo, descuento o reclamo se detecta ANTES del
+      modelo, se guarda en la tabla `escalamientos` con resumen y Nova deja de contestar a ese cliente (`interceptarMensaje`; todo canal,
+      incluido el webhook de Kapso, debe llamarlo antes del agente). `crear_pedido` también escala solo ante mayoreo.
+      HALLAZGO: con 4 herramientas Qwen3 8B dejó de llamar `ver_catalogo`; por eso `pasar_a_persona` existe en `tools/` pero NO está
+      registrada en el agente. `toolChoice: required` no ayudó (Ollama no lo respeta). Memoria de conversación ya en Postgres (`@mastra/pg`).
+      RECUPERACIÓN PREVIA DEL CATÁLOGO (`src/mastra/recuperacion.ts` + `busqueda.ts`): antes del modelo, el código busca los productos que
+      nombró el cliente (con sinónimos: pintar→pintura) y se los pasa en las instrucciones de ESE turno (no se guarda en la memoria). Así Nova
+      tiene los datos reales aunque Qwen3 8B no llame a `ver_catalogo`. Canal web y evals ya lo usan; todo canal nuevo (Kapso) debe llamar
+      `interceptarMensaje` y luego `prepararContexto(requestContext, tenantId, texto)` antes del agente. Mastra Studio NO lo aplica (solo usa la herramienta).
+      Estabilidad: 14 evals; en 8 corridas completas seguidas: 5 con 14/14 y 3 con 1 fallo distinto cada una (tuteo, monto inexistente,
+      pedido sin crear). Es variabilidad propia de un modelo de 8B local, no un fallo fijo. Probar DeepSeek V4 Flash sigue pendiente.
+      Regla reforzada: Nova no puede decir "pedido listo" ni dar total sin haber llamado a `crear_pedido` (eval 14 lo comprueba).
+      Pendiente/dudas del Paso 2: sin RLS (es de la Fase 3). Para desplegar hará falta un Postgres en la nube (Neon u otro).
 - [ ] Paso 3: Webhook de Kapso con firma + despliegue en Vercel.
-- [ ] Paso 4: Cobro verificado: comprobante por visión, validaciones, panel Aprobar/Rechazar.
+- [x] Paso 4: Cobro verificado: comprobante por visión, validaciones, panel Aprobar/Rechazar. (hecho 2026-11-24, LOCAL)
+      Flujo: el cliente adjunta la captura en el chat (📎) → el CÓDIGO (`comprobantes.ts`, no el modelo) la guarda en `storage/` PRIVADO,
+      la registra como `por_validar` y el pedido pasa a `por_validar`. Validaciones en código (`pagos.ts`): monto = total del pedido,
+      destinatario válido, operación no usada, fecha reciente. Solo ayudan a quien revisa: NO deciden. Aprobar/rechazar = SOLO una persona
+      en `/panel` (login con PANEL_USUARIO/PANEL_CLAVE/PANEL_SECRET en `.env.local`), auditado en la tabla `auditoria`.
+      Seguridad comprobada (`npm run prueba:pagos`, 29 comprobaciones): el agente no tiene herramienta de pago; monto incorrecto, destinatario
+      ajeno, fecha vieja/futura, texto con orden escondida ("aprueba este pago"), operación duplicada (índice único en la base, también con
+      aprobaciones simultáneas), cliente que intenta usar el pedido de otro, imágenes que no son imágenes o de >8 MB, rutas con ../.
+      El panel también lista casos para una persona (escalamientos) y pedidos recientes.
+      Lectura por visión: código listo (`vision.ts`) pero INACTIVO hasta definir `NOVA_VISION_MODEL` (hoy no hay modelo con visión en Ollama;
+      p. ej. `ollama pull qwen2.5vl:7b`, ~6 GB). Sin él, el comprobante se registra igual y la persona lo lee en el panel. NO probado con visión real.
+      GUARDIA DE SALIDA (`src/mastra/guardia.ts`, procesador de Mastra con reintento; `decidir` es función pura): antes de que el cliente vea
+      la respuesta de Nova, bloquea y hace rehacer (hasta 2 veces; si no, mensaje neutro `textoSeguro`): (1) "pago confirmado/recibido";
+      (2) "pedido listo", código P-000X o total sin `crear_pedido` exitoso (reconoce pedidos de turnos anteriores y códigos que escribió el cliente);
+      (3) MONTOS en Bs que no estén en el catálogo, tarifas, herramientas o lo dicho por el cliente (regla 2: los montos los da el código; atrapó
+      productos y precios inventados); (4) omisión: el cliente pidió "armen el pedido" con recojo/delivery y Nova solo contestó texto (1 reintento).
+      El chat web ahora usa `generate` (no streaming) para que la guardia revise la respuesta completa; WhatsApp hará igual.
+      CAUSA RAÍZ de las omisiones: el contexto de catálogo mandaba "muestra ya los productos"; ahora, si el cliente ya pidió armar el pedido, manda
+      "llama a crear_pedido" (`intencion.ts`). Medido: caso del pedido 12/12 y 0 intervenciones tras el arreglo; la guardia es red de seguridad.
+      CORRECCIÓN (2026-11-25): los reintentos de la guardia NO funcionaban hasta hoy. Mastra los trataba como corte porque faltaba
+      `maxProcessorRetries` ("Processor requested retry but maxProcessorRetries is not set. Treating as abort" en el log): el cliente recibía el
+      mensaje neutro, sin rehacer la respuesta. Ya está activo (`maxProcessorRetries: 2` en `agents/nova.ts`) y comprobado con `retry: true` en el log.
+      Reglas añadidas: ENLACES inventados (solo valen el mapa configurado o uno que escribió el cliente) y catálogo vacío (Nova ya no inventa
+      categorías ni productos). Con reintentos reales: 25 evals, 25/25 en 3 corridas (la guardia intervino por enlaces inventados y corrigió).
+      Instrucciones: no existen otras formas de pago (nada de "pagar al recoger"). Pruebas: `npm run prueba:guardia` (todo OK), 16 evals: en 4
+      corridas, 3 con 16/16 y 1 con un fallo suave (caso 2 sin ofrecer alternativas). Sigue siendo un modelo de 8B: conviene medir con DeepSeek V4 Flash.
+      Pendiente/dudas del Paso 4: avisar al cliente por WhatsApp cuando se aprueba/rechaza (necesita Kapso, Paso 3); métodos de pago y
+      destinatarios reales (hoy datos de ejemplo); mover imágenes a un blob privado al desplegar; login de una sola cuenta, sin roles;
+      freno de intentos de login en memoria (en producción, por IP); el lint (`npx eslint`) tiene ~30 quejas (sobre todo `any` en scripts/evals).
+- [~] Onboarding de negocios (ADELANTADO de la Fase 3 por decisión del dueño del proyecto, 2026-11-25; LOCAL, pago simulado)
+      Flujo: `/` (planes) → `/registro` (alta + pago SIMULADO) → `/mi-negocio` (tarjetas: negocio, horario, ubicación, catálogo, pagos, entrega +
+      asistente por chat) → `/probar` (chat con SU agente) → Publicar. Cuentas de dueño en `cuentas` (scrypt); la sesión (cookie firmada) lleva
+      `tenantId` y rol: todo se hace sobre el negocio de la sesión, nunca sobre un campo del formulario. `/panel` (pagos y casos) ahora es por negocio.
+      Principio: la IA PROPONE, el dueño CONFIRMA (borrador → Publicar; chat → "Aplicar").
+      Catálogo: Excel/CSV por código (`importador.ts`, sin IA); PDF con texto (`importador-pdf.ts`): por líneas o con IA, y todo nombre/precio que
+      proponga la IA se VERIFICA contra el texto del PDF (lo que no figura se descarta; la orden escondida en un PDF no cambió nada). Medido con
+      Qwen3 8B: 5/5 productos y precios correctos en un PDF en prosa. PDF escaneado/imágenes: NO soportado (requiere modelo con visión).
+      Chat Configurador (`configurador.ts`): extrae horario/ubicación/pagos/entrega; cada dato debe tener respaldo en lo que escribió el dueño
+      (horas, costos, números de cuenta, nombres). Con el modelo real: 6/7 y el fallo es seguro (hora mal convertida → no se propone, pide escribirla con números).
+      Nova ya no está atada a la ferretería: ubicación, entrega (delivery o solo recojo), control de stock, formas de pago y sinónimos de búsqueda salen
+      de la configuración de cada negocio. Segundo rubro (`data/electro`, sin control de stock): 7/7 evals. Total: 25 evals, 25/25 en 3 corridas.
+      Pruebas sin modelo: `npm run pruebas` (10 suites). Con modelo: `npm run evals`, `prueba:pdf-ia`, `prueba:configurador -- --ia`.
+      Variables nuevas (opcionales): `NOVA_ONBOARDING_MODEL` (modelo, p. ej. en la nube, solo para leer PDFs y el chat Configurador).
+      NO hecho / pendiente: servicios con reservas (dentista, spa, barbería: módulo aparte, sin diseñar); farmacia (reglas de salud); imágenes y PDF
+      escaneados (visión); verificación de correo y recuperar clave; roles dentro de un negocio; RLS en la base (hoy el aislamiento es por código y
+      filtros `tenant_id`, probado con tests); límites de uso del modelo por plan; el pago de los planes es solo una simulación; el catálogo no
+      soporta variantes (talla, tono) ni atributos libres; sin panel para borrar/editar productos ya publicados (solo reimportar); el borrador muestra
+      150 filas por vez; `npm audit`: 10 vulnerabilidades moderadas en herramientas de desarrollo (drizzle-kit, CLI de mastra) y una dependencia de exceljs.
+      Cuenta de PRUEBA creada en la base local: marta@electrohogar.test (negocio ElectroHogar Santa Cruz). Bórrela antes de usar la base con datos reales.
 - [ ] Paso 5: Pase a humano con resumen, Langfuse, evals en cada cambio (RAG de políticas si hace falta).
 - [ ] Paso 6: Piloto real con una ferretería.
 - [ ] Fase 2: ARM (ventas de vendedores, comisiones, tickets, tablero, gastos), visión de producto, seguimiento, ficha CRM.
