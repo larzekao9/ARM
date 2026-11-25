@@ -1,0 +1,21 @@
+import { ImagenInvalida, leerImagenPrivada } from "@/mastra/almacen";
+import { leerComprobanteDe } from "@/mastra/pagos";
+import { sesionActual } from "@/panel/sesion";
+
+/** Las imágenes de comprobantes son PRIVADAS: solo se sirven a una persona con sesión del panel. */
+export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+  const sesion = await sesionActual();
+  if (!sesion) return new Response("No autorizado", { status: 401 });
+  const id = Number((await params).id);
+  if (!Number.isInteger(id)) return new Response("No encontrado", { status: 404 });
+
+  const c = await leerComprobanteDe(sesion.tenantId, id);
+  if (!c) return new Response("No encontrado", { status: 404 });
+  try {
+    return new Response(new Uint8Array(leerImagenPrivada(c.imagenRef)), {
+      headers: { "content-type": c.imagenMime, "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+    });
+  } catch (e) {
+    return new Response(e instanceof ImagenInvalida ? "No permitido" : "No encontrado", { status: 404 });
+  }
+}
