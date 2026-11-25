@@ -1,0 +1,45 @@
+{
+  "tenantId": "electro",
+  "negocio": {
+    "nombre": "ElectroHogar Santa Cruz",
+    "rubro": "venta de electrodomésticos",
+    "ciudad": "Santa Cruz",
+    "moneda": "Bs"
+  },
+  "agente": {
+    "nombre": "Nova",
+    "tono": "Cercano y respetuoso, trato de usted, mensajes cortos y completos."
+  },
+  "horario_atencion": {
+    "texto": "Lunes a Viernes 9:00 a 12:30 y 14:30 a 19:00; Sábado 9:00 a 13:00; Domingo cerrado",
+    "fuera_de_horario": "Nova atiende las 24 horas; las personas del equipo responden en horario de atención."
+  },
+  "metodos_pago": [
+    {
+      "tipo": "qr",
+      "nombre": "Pago con QR",
+      "detalle": "QR a nombre de Marta Rojas (datos de ejemplo)"
+    },
+    {
+      "tipo": "transferencia",
+      "nombre": "Transferencia bancaria",
+      "detalle": "Banco Ejemplo, cuenta 5551234, titular Marta Rojas (datos de ejemplo)"
+    }
+  ],
+  "destinatarios_validos": [
+    "Marta Rojas",
+    "ElectroHogar Santa Cruz"
+  ],
+  "politicas": {
+    "mayoreo_desde_unidades_default": 5,
+    "mayoreo": "Desde 5 unidades, o ante un pedido grande, lo decide una persona.",
+    "descuentos": "Nova no ofrece ni negocia descuentos. Los decide una persona.",
+    "pago": "Nova nunca confirma pagos: una persona valida el comprobante."
+  },
+  "inventario": {
+    "controla_stock": false
+  },
+  "entrega": {
+    "delivery": true
+  }
+}

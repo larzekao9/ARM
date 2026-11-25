@@ -93,6 +93,7 @@ export const crearPedido = createTool({
     try {
       // Descuenta el stock y crea el pedido en una sola transacción.
       pedido = await guardarPedido(tenantId, {
+        resourceId: ctx.agent?.resourceId ?? null,
         tipoEntrega,
         zona: zonaNombre,
         items: lineas,

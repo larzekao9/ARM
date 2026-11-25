@@ -1,0 +1,21 @@
+{
+  "moneda": "Bs",
+  "zonas": [
+    {
+      "id": "centro",
+      "nombre": "Centro",
+      "costo_bs": 15,
+      "descripcion": ""
+    },
+    {
+      "id": "norte",
+      "nombre": "Zona Norte",
+      "costo_bs": 30,
+      "descripcion": ""
+    }
+  ],
+  "recojo": {
+    "direccion": "Av. San Martín 450, esquina Libertad (datos de ejemplo)",
+    "horario": "Lunes a Viernes 9:00 a 12:30 y 14:30 a 19:00; Sábado 9:00 a 13:00"
+  }
+}

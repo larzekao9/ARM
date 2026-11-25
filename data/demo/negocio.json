@@ -26,10 +26,102 @@
       "detalle": "Banco Ejemplo, cuenta corriente 000-0000000-0-00, titular Ferretería El Tornillo Feliz S.R.L., NIT 0000000000 (datos de ejemplo)"
     }
   ],
+  "destinatarios_validos": [
+    "Ferretería El Tornillo Feliz S.R.L.",
+    "El Tornillo Feliz"
+  ],
   "politicas": {
     "mayoreo_desde_unidades_default": 5,
     "mayoreo": "Cada producto tiene su umbral de mayoreo (campo precio_mayoreo_desde_unidades del catálogo). Desde ese número de unidades, o ante un pedido grande, lo decide una persona: Nova no fija precio especial.",
     "descuentos": "Nova no ofrece ni negocia descuentos. Los decide una persona.",
     "pago": "Nova nunca confirma pagos: una persona valida el comprobante."
+  },
+  "sinonimos": {
+    "pintar": [
+      "pintura",
+      "rodillo",
+      "esmalte"
+    ],
+    "pintando": [
+      "pintura",
+      "rodillo",
+      "esmalte"
+    ],
+    "pinte": [
+      "pintura",
+      "rodillo",
+      "esmalte"
+    ],
+    "pintado": [
+      "pintura",
+      "rodillo",
+      "esmalte"
+    ],
+    "repintar": [
+      "pintura",
+      "esmalte"
+    ],
+    "brocha": [
+      "rodillo",
+      "pintura"
+    ],
+    "perforar": [
+      "taladro",
+      "rotomartillo"
+    ],
+    "agujerear": [
+      "taladro",
+      "rotomartillo"
+    ],
+    "taladrar": [
+      "taladro",
+      "rotomartillo"
+    ],
+    "asegurar": [
+      "cerradura",
+      "candado"
+    ],
+    "seguridad": [
+      "cerradura",
+      "candado"
+    ],
+    "proteger": [
+      "cerradura",
+      "candado"
+    ],
+    "trancar": [
+      "cerradura",
+      "candado"
+    ],
+    "fuga": [
+      "llave",
+      "paso",
+      "teflon"
+    ],
+    "gotea": [
+      "llave",
+      "paso",
+      "teflon"
+    ],
+    "gotera": [
+      "llave",
+      "paso",
+      "teflon"
+    ],
+    "cortar": [
+      "amoladora"
+    ],
+    "pulir": [
+      "amoladora"
+    ],
+    "lijar": [
+      "amoladora"
+    ]
+  },
+  "entrega": {
+    "delivery": true
+  },
+  "inventario": {
+    "controla_stock": true
   }
 }

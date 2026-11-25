@@ -1,0 +1,92 @@
+[
+  {
+    "id": "EL-001",
+    "nombre": "Licuadora Oster 600W",
+    "categoria": "cocina",
+    "marca": "Oster",
+    "descripcion": "Vaso de vidrio de 1.5 litros, 600 W, 2 velocidades.",
+    "precio_bs": 450,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-002",
+    "nombre": "Refrigerador LG 300L No Frost",
+    "categoria": "línea blanca",
+    "marca": "LG",
+    "descripcion": "300 litros, No Frost, color gris, clase A.",
+    "precio_bs": 3299,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-003",
+    "nombre": "Lavadora Samsung 8kg",
+    "categoria": "línea blanca",
+    "marca": "Samsung",
+    "descripcion": "Carga superior de 8 kg, 10 programas.",
+    "precio_bs": 2850,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-004",
+    "nombre": "Microondas Daewoo 20L",
+    "categoria": "cocina",
+    "marca": "Daewoo",
+    "descripcion": "20 litros, 700 W, 6 niveles de potencia.",
+    "precio_bs": 899,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-005",
+    "nombre": "Plancha a vapor Philips",
+    "categoria": "hogar",
+    "marca": "Philips",
+    "descripcion": "2200 W, base antiadherente, golpe de vapor.",
+    "precio_bs": 129.9,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-006",
+    "nombre": "Ventilador de pie 18 pulgadas",
+    "categoria": "hogar",
+    "marca": "Liliana",
+    "descripcion": "3 velocidades, altura regulable, oscilante.",
+    "precio_bs": 250,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-007",
+    "nombre": "Televisor 50 pulgadas 4K",
+    "categoria": "tv y audio",
+    "marca": "TCL",
+    "descripcion": "Smart TV 4K UHD de 50 pulgadas, 3 puertos HDMI.",
+    "precio_bs": 2999,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-008",
+    "nombre": "Aire acondicionado 12000 BTU",
+    "categoria": "climatización",
+    "marca": "Midea",
+    "descripcion": "Split frío/calor de 12000 BTU, bajo consumo.",
+    "precio_bs": 4500,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  },
+  {
+    "id": "EL-009",
+    "nombre": "Cocina a gas 4 hornallas",
+    "categoria": "cocina",
+    "marca": "Mademsa",
+    "descripcion": "4 hornallas, horno con grill, encendido eléctrico.",
+    "precio_bs": 1750,
+    "stock": 100000,
+    "precio_mayoreo_desde_unidades": 5
+  }
+]
