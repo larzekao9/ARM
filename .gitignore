@@ -44,3 +44,7 @@ mastra.db*
 data/*/pedidos.json
 
 .mastra/
+storage/
+
+# Restos de SQLite de una sesión anterior (la memoria ya vive en Postgres)
+mastra *.db*
