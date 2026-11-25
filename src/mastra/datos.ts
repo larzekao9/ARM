@@ -15,6 +15,8 @@ export type Producto = {
   precio_bs: number;
   stock: number;
   precio_mayoreo_desde_unidades: number;
+  /** Atributos del rubro (medida, talla...). Vacío si el negocio no los usa. */
+  atributos: Record<string, string>;
 };
 
 export type Zona = { id: string; nombre: string; costo_bs: number; descripcion: string };
@@ -67,6 +69,7 @@ export async function leerCatalogo(tenantId: string): Promise<Producto[]> {
     precio_bs: p.precioBs,
     stock: p.stock,
     precio_mayoreo_desde_unidades: p.mayoreoDesdeUnidades,
+    atributos: (p.atributos ?? {}) as Record<string, string>,
   }));
 }
 

@@ -20,6 +20,9 @@ function tipoReal(b: Buffer): string | null {
   return null;
 }
 
+/** Tipo real de una imagen por sus primeros bytes (null si no es JPG, PNG ni WEBP). */
+export const tipoDeImagen = tipoReal;
+
 export class ImagenInvalida extends Error {}
 
 export function guardarImagenPrivada(tenantId: string, bytes: Buffer): { ref: string; mime: string } {
@@ -42,7 +45,7 @@ export function leerImagenPrivada(ref: string): Buffer {
 }
 
 /** Guarda un archivo cualquiera (ya validado por quien llama) en storage/<carpeta>/<tenant>/ con nombre aleatorio. */
-export function guardarArchivoPrivado(tenantId: string, carpeta: "catalogos", bytes: Buffer, ext: "csv" | "xlsx" | "pdf"): string {
+export function guardarArchivoPrivado(tenantId: string, carpeta: "catalogos" | "conocimiento" | "audios", bytes: Buffer, ext: "csv" | "xlsx" | "pdf" | "ogg" | "mp3" | "m4a" | "wav" | "webm"): string {
   if (!/^[a-z0-9_-]+$/i.test(tenantId)) throw new ImagenInvalida("tenantId inválido");
   const ref = `${carpeta}/${tenantId}/${randomUUID()}.${ext}`;
   const destino = path.join(raizStorage(), ref);

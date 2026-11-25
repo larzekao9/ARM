@@ -11,14 +11,30 @@ import { createOllama } from "ollama-ai-provider-v2";
 const DEFAULT_MODEL = "ollama/qwen3:8b";
 const DEFAULT_OLLAMA_URL = "http://localhost:11434/api";
 
-export function resolveModel() {
-  return resolveSpec(process.env.NOVA_MODEL?.trim() || DEFAULT_MODEL);
+/**
+ * Modelo del agente. Con `nivel: "rapido"` usa NOVA_MODEL_FAST (más barato) si está definido; si no, el principal.
+ * Quién decide el nivel es el código (router.ts), nunca el cliente.
+ */
+export function resolveModel(nivel?: "rapido" | "completo" | null) {
+  const rapido = nivel === "rapido" ? process.env.NOVA_MODEL_FAST?.trim() : "";
+  return resolveSpec(rapido || process.env.NOVA_MODEL?.trim() || DEFAULT_MODEL);
+}
+
+/** Nombre del modelo (para el registro de uso, sin claves). */
+export function nombreDeModelo(nivel?: "rapido" | "completo" | null): string {
+  const rapido = nivel === "rapido" ? process.env.NOVA_MODEL_FAST?.trim() : "";
+  return rapido || process.env.NOVA_MODEL?.trim() || DEFAULT_MODEL;
 }
 
 /** Modelo con VISIÓN para leer comprobantes (NOVA_VISION_MODEL). Sin la variable, no hay lectura automática. */
 export function resolveVisionModel() {
   const spec = process.env.NOVA_VISION_MODEL?.trim();
   return spec ? resolveSpec(spec) : null;
+}
+
+/** Modelo de transcripción de AUDIO (NOVA_AUDIO_MODEL), p. ej. un modelo de voz a texto en la nube. Sin la variable no se escuchan audios. */
+export function resolveAudioModel(): string | null {
+  return process.env.NOVA_AUDIO_MODEL?.trim() || null;
 }
 
 function resolveSpec(spec: string) {

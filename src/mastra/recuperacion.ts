@@ -3,6 +3,8 @@ import { buscarProductos, categoriasDe, sinTildes } from "./busqueda";
 import { leerCatalogo } from "./datos";
 import { cargarNegocio } from "./negocio";
 import { pideArmarPedido } from "./intencion";
+import { contextoPoliticas } from "./conocimiento";
+import { contextoEstadoPedido } from "./estado-pedido";
 
 /**
  * Recuperación PREVIA del catálogo (estilo RAG, RF-02): antes de llamar al modelo, el código busca en el
@@ -34,7 +36,8 @@ export async function contextoCatalogo(tenantId: string, texto: string): Promise
         (p) =>
           `* (id ${p.id}) ${p.nombre}, marca ${p.marca}: Bs ${p.precio_bs} por ${p.se_vende_por}; ` +
           (p.disponible ? (p.controla_stock ? `hay ${p.stock} en stock` : "disponible (no se informa la cantidad)") : "AGOTADO, no se puede vender") +
-          `; mayoreo desde ${p.mayoreo_desde_unidades} unidades. ${p.descripcion}`,
+          `; mayoreo desde ${p.mayoreo_desde_unidades} unidades. ${p.descripcion}` +
+          (Object.keys(p.atributos).length ? ` Atributos: ${Object.entries(p.atributos).map(([k, v]) => `${k}: ${v}`).join(", ")}.` : ""),
       ),
       "",
       instruccion ??
@@ -52,9 +55,26 @@ export async function contextoCatalogo(tenantId: string, texto: string): Promise
   return null;
 }
 
-/** Deja el contexto en el RequestContext del turno. Devuelve true si se agregó. */
-export async function prepararContexto(requestContext: RequestContext, tenantId: string, texto: string): Promise<boolean> {
-  const contexto = await contextoCatalogo(tenantId, texto);
-  if (contexto) requestContext.set("contextoCatalogo", contexto);
-  return contexto !== null;
+/**
+ * Deja el contexto del turno en el RequestContext: catálogo, políticas y estado del pedido del cliente, buscados por CÓDIGO antes
+ * del modelo. Devuelve true si se agregó algo. `politicasPermitidas` es el texto del que la guardia deja sacar cifras de política;
+ * `pedidoPagadoVerificado` le dice a la guardia que decir «pago confirmado» es cierto (lo confirmó una persona).
+ * `resourceId` (el cliente) es opcional: sin él no se consulta el estado de pedidos.
+ */
+export async function prepararContexto(requestContext: RequestContext, tenantId: string, texto: string, resourceId?: string): Promise<boolean> {
+  const [catalogo, politicas, estado] = await Promise.all([
+    contextoCatalogo(tenantId, texto),
+    contextoPoliticas(tenantId, texto),
+    resourceId ? contextoEstadoPedido(tenantId, resourceId, texto) : Promise.resolve(null),
+  ]);
+  if (catalogo) requestContext.set("contextoCatalogo", catalogo);
+  if (politicas) {
+    requestContext.set("contextoPoliticas", politicas.contexto);
+    requestContext.set("politicasPermitidas", politicas.textoPermitido);
+  }
+  if (estado) {
+    requestContext.set("contextoPedido", estado.contexto);
+    requestContext.set("pedidoPagadoVerificado", estado.hayPagadoVerificado);
+  }
+  return catalogo !== null || politicas !== null || estado !== null;
 }

@@ -1,4 +1,5 @@
 import { abrirEscalamiento, escalamientoAbierto, type MotivoEscalamiento } from "./datos";
+import { buscarConocimiento, pareceConsultaDePolitica, tieneProblemaDeclarado } from "./conocimiento";
 import { cargarNegocio } from "./negocio";
 
 /**
@@ -52,6 +53,12 @@ export async function interceptarMensaje(p: {
   // 2) ¿Lo decide una persona? Se escala desde el código.
   const motivo = detectarEscalamiento(p.texto);
   if (!motivo) return null;
+
+  // «¿Tienen garantía?», «¿cuántos días para devolver?» es una duda de política, no un reclamo: si el dueño cargó la
+  // política que lo responde, se atiende con Nova. Un problema declarado ("compré", "no funciona", "quiero devolver") sigue yendo a una persona.
+  if (motivo === "reclamo" && pareceConsultaDePolitica(p.texto) && !tieneProblemaDeclarado(p.texto) && (await buscarConocimiento(p.tenantId, p.texto, 1)).length > 0) {
+    return null;
+  }
 
   const negocio = await cargarNegocio(p.tenantId);
   await abrirEscalamiento(p.tenantId, {

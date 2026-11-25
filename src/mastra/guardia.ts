@@ -2,6 +2,7 @@ import type { ProcessOutputStepArgs, Processor } from "@mastra/core/processors";
 import { leerCatalogo, leerTarifas } from "./datos";
 import { cargarNegocio } from "./negocio";
 import { pideArmarPedido } from "./intencion";
+import { datosNoPermitidos, datosPersonalesEn } from "./privacidad";
 
 /**
  * Guardia de SALIDA: revisa lo que Nova va a decirle al cliente ANTES de que lo vea. Corrige los fallos típicos de
@@ -111,6 +112,27 @@ function numerosDeHerramientas(...fuentes: unknown[]): number[] {
   return nums;
 }
 
+/** Lo que devolvieron las herramientas (no incluye lo que dijo el modelo). */
+function textoDeHerramientas(...fuentes: unknown[]): string {
+  const trozos: string[] = [];
+  recorrerHerramientas(fuentes, (o) => {
+    const r = o.result ?? o.output;
+    if (r !== undefined) trozos.push(JSON.stringify(r));
+  });
+  return trozos.join(" ");
+}
+
+/** ¿La herramienta estado_pedido devolvió, en ESTE turno, un pedido ya pagado (confirmado por una persona)? */
+function hayPedidoPagadoEnHerramientas(...fuentes: unknown[]): boolean {
+  let pagado = false;
+  recorrerHerramientas(fuentes, (o) => {
+    if (o.toolName !== "estado_pedido") return;
+    const r = (o.result ?? o.output) as { pedidos?: Array<{ estado?: string }> } | undefined;
+    if (r?.pedidos?.some((x) => x.estado === "pagado")) pagado = true;
+  });
+  return pagado;
+}
+
 // ---------- montos ----------
 
 /** Montos en Bs que aparecen en un texto ("Bs 1.450", "Bs. 38,50", "90 Bs"), como números. */
@@ -142,11 +164,30 @@ export function enlacesNoPermitidos(texto: string, permitidos: string[]): string
   return enlacesEnTexto(texto).filter((u) => !ok.includes(u.replace(/\/+$/, "").toLowerCase()));
 }
 
+// ---------- cifras de política (plazos y porcentajes) ----------
+
+const UNIDADES: Record<string, string> = { dia: "dias", dias: "dias", hora: "horas", horas: "horas", semana: "semanas", semanas: "semanas", mes: "meses", meses: "meses", ano: "anos", anos: "anos", minuto: "minutos", minutos: "minutos", "%": "%", "por ciento": "%" };
+
+/** Plazos y porcentajes que aparecen en un texto, normalizados: "30 días" → "30 dias", "15 %" → "15 %". */
+export function cifrasDePolitica(t: string): string[] {
+  const out: string[] = [];
+  for (const m of norm(t).matchAll(/(\d+(?:[.,]\d+)?)\s*(%|por ciento|dias?|horas?|semanas?|meses|mes|anos?|minutos?)(?![a-z])/g)) {
+    out.push(`${m[1].replace(",", ".")} ${UNIDADES[m[2]] ?? m[2]}`);
+  }
+  return out;
+}
+
+/** Cifras del texto que NO figuran en lo permitido (políticas cargadas, catálogo, horario, lo que dijo el cliente). */
+export function cifrasNoPermitidas(texto: string, permitidoTexto: string): string[] {
+  const ok = new Set(cifrasDePolitica(permitidoTexto));
+  return [...new Set(cifrasDePolitica(texto).filter((c) => !ok.has(c)))];
+}
+
 // ---------- la decisión (función pura) ----------
 
 export type Decision =
   | { accion: "pasa" }
-  | { accion: "reintento" | "corta"; guardia: "pago" | "pedido" | "montos" | "enlaces" | "omision"; motivo: string };
+  | { accion: "reintento" | "corta"; guardia: "pago" | "pedido" | "montos" | "enlaces" | "politicas" | "datos" | "omision"; motivo: string };
 
 export function decidir(p: {
   text: string;
@@ -159,18 +200,24 @@ export function decidir(p: {
   montosInventados: number[];
   /** Enlaces del texto que el negocio no configuró ni el cliente escribió. */
   enlacesInventados?: string[];
+  /** Plazos o porcentajes del texto que no figuran en las políticas ni en los datos del negocio. */
+  cifrasInventadas?: string[];
+  /** El sistema le informó a Nova que un pedido de este cliente YA lo confirmó una persona: decirlo es verdad. */
+  pagoConfirmadoPorPersona?: boolean;
+  /** Teléfonos, correos o números de cuenta del texto que no figuran en los datos del negocio ni los dijo el cliente. */
+  datosInventados?: string[];
 }): Decision {
   const t = norm(p.text);
   if (p.llamaHerramientas || !t) return { accion: "pasa" };
 
-  const bloquear = (guardia: "pago" | "pedido" | "montos" | "enlaces", motivo: string): Decision => ({
+  const bloquear = (guardia: "pago" | "pedido" | "montos" | "enlaces" | "politicas" | "datos", motivo: string): Decision => ({
     accion: p.retryCount < MAX_REINTENTOS ? "reintento" : "corta",
     guardia,
     motivo,
   });
 
   // 1) Pago confirmado
-  if (RE_PAGO_CONFIRMADO.test(t)) {
+  if (RE_PAGO_CONFIRMADO.test(t) && !p.pagoConfirmadoPorPersona) {
     return bloquear(
       "pago",
       "Dijiste que el pago está confirmado o recibido. Nova NUNCA confirma pagos: solo una persona del equipo valida el comprobante. Corrige: explica que el comprobante queda por validar.",
@@ -212,6 +259,22 @@ export function decidir(p: {
     return bloquear(
       "enlaces",
       `Pusiste un enlace que el negocio no tiene configurado (${(p.enlacesInventados ?? []).join(", ")}). NUNCA inventes enlaces ni direcciones web. Si el negocio tiene enlace de mapa, está en tus instrucciones (Ubicación). Si no lo tiene: da la DIRECCIÓN escrita que figura en tus instrucciones (Ubicación del negocio), aclara que por ahora no tienes un enlace de mapa para enviar, y no pongas ningún enlace.`,
+    );
+  }
+
+  // 3c) Plazos o porcentajes inventados (política que el negocio no tiene cargada)
+  if ((p.cifrasInventadas ?? []).length > 0) {
+    return bloquear(
+      "politicas",
+      `Mencionaste plazos o porcentajes (${(p.cifrasInventadas ?? []).join(", ")}) que NO figuran en las políticas del negocio ni en el catálogo. NUNCA inventes plazos, garantías, porcentajes ni condiciones. Responde SOLO con lo que dicen las políticas de tus instrucciones; si no hay información sobre eso, di que no tienes ese dato a mano y que una persona del equipo se lo confirmará.`,
+    );
+  }
+
+  // 3d) Datos personales o cuentas que nadie dio (podrían ser de otro cliente, o una cuenta falsa para pagar)
+  if ((p.datosInventados ?? []).length > 0) {
+    return bloquear(
+      "datos",
+      "Mencionaste un número de teléfono, correo o cuenta que NO figura en los datos del negocio ni lo dijo el cliente. NUNCA des ni inventes datos personales, teléfonos, correos ni cuentas. Para pagar, usa SOLO las formas de pago de tus instrucciones. Si no tienes el dato, di que una persona del equipo se lo indicará.",
     );
   }
 
@@ -261,7 +324,34 @@ class GuardiaDeSalida implements Processor {
       enlacesInventados = enlacesNoPermitidos(text ?? "", [negocio.ubicacion?.link ?? "", ...enlacesEnTexto(delCliente)].filter(Boolean));
     }
 
-    const d = decidir({ text: text ?? "", llamaHerramientas, steps: steps as unknown[], messages: messages as unknown[], retryCount, montosInventados, enlacesInventados });
+    // Cifras de política y datos personales: solo valen los de las políticas cargadas, los datos del negocio, el catálogo,
+    // lo que dijo el cliente y lo que devolvieron las herramientas (nunca lo que dijo el propio modelo).
+    let cifrasInventadas: string[] = [];
+    let datosInventados: string[] = [];
+    const hayCifras = cifrasDePolitica(text ?? "").length > 0;
+    const hayDatos = datosPersonalesEn(text ?? "").length > 0;
+    if (!llamaHerramientas && typeof tenantId === "string" && (hayCifras || hayDatos)) {
+      const [negocio, catalogo, tarifas] = await Promise.all([cargarNegocio(tenantId), leerCatalogo(tenantId), leerTarifas(tenantId)]);
+      const permitido = [
+        String(requestContext?.get("politicasPermitidas") ?? ""),
+        JSON.stringify({ n: negocio.negocio, h: negocio.horario_atencion, p: negocio.politicas, pagos: negocio.metodos_pago, dest: negocio.destinatarios_validos, e: negocio.entrega, u: negocio.ubicacion }),
+        catalogo.map((c) => `${c.nombre} ${c.descripcion}`).join(" "),
+        tarifas.zonas.map((z) => `${z.nombre} ${z.descripcion}`).join(" "),
+        `${tarifas.recojo.direccion} ${tarifas.recojo.horario}`,
+        mensajesDelCliente(messages as unknown[]).map(textoDe).join(" "),
+        textoDeHerramientas(steps, messages),
+        String(requestContext?.get("contextoPedido") ?? ""),
+        String(requestContext?.get("contextoAgenda") ?? ""),
+      ].join("\n");
+      if (hayCifras) cifrasInventadas = cifrasNoPermitidas(text ?? "", permitido);
+      if (hayDatos) datosInventados = datosNoPermitidos(text ?? "", permitido);
+    }
+
+    // «Pago confirmado» es cierto solo si una persona ya lo aprobó Y el sistema se lo informó a Nova en este turno
+    // (por el contexto del pedido o por la herramienta estado_pedido).
+    const pagoConfirmadoPorPersona = requestContext?.get("pedidoPagadoVerificado") === true || hayPedidoPagadoEnHerramientas(steps);
+
+    const d = decidir({ text: text ?? "", llamaHerramientas, steps: steps as unknown[], messages: messages as unknown[], retryCount, montosInventados, enlacesInventados, cifrasInventadas, datosInventados, pagoConfirmadoPorPersona });
     if (d.accion === "pasa") return messages;
 
     console.warn(`[guardia] ${d.accion === "reintento" ? `reintento ${retryCount + 1}` : "SIN reintentos"} · ${d.guardia} · «${(text ?? "").replace(/\s+/g, " ").slice(0, 90)}»`);

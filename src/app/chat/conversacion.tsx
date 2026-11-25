@@ -53,7 +53,7 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
   function adjuntar(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
     if (!files || files.length === 0 || ocupado) return;
-    sendMessage({ text: "Comprobante de pago", files });
+    sendMessage({ files });
     e.target.value = "";
   }
 
@@ -87,6 +87,7 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
           const mio = m.role === "user";
           const herramientas = m.parts.filter((p) => p.type.startsWith("tool-")).map((p) => p.type.replace("tool-", ""));
           const imagenes = m.parts.filter((p) => p.type === "file" && "url" in p && p.mediaType?.startsWith("image/"));
+          const audios = m.parts.filter((p) => p.type === "file" && "url" in p && p.mediaType?.startsWith("audio/"));
           const texto = m.parts.filter((p) => p.type === "text").map((p) => ("text" in p ? p.text : "")).join("");
           return (
             <div key={m.id} className={`flex flex-col ${mio ? "items-end" : "items-start"}`}>
@@ -95,9 +96,12 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
               )}
               {imagenes.map((p, i) => (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img key={i} src={(p as { url: string }).url} alt="Comprobante enviado" className="mb-1 max-h-56 max-w-[70%] rounded-lg shadow-sm" />
+                <img key={i} src={(p as { url: string }).url} alt="Imagen enviada" className="mb-1 max-h-56 max-w-[70%] rounded-lg shadow-sm" />
               ))}
-              {texto && !(imagenes.length > 0 && texto === "Comprobante de pago") && (
+              {audios.map((p, i) => (
+                <audio key={i} controls src={(p as { url: string }).url} className="mb-1 max-w-[80%]" />
+              ))}
+              {texto && (
                 <div className={`max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm text-neutral-900 shadow-sm ${mio ? "bg-[#d9fdd3]" : "bg-white"}`}>
                   <Texto texto={texto} />
                 </div>
@@ -110,8 +114,8 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
       </main>
 
       <form onSubmit={enviar} className="flex gap-2 bg-[#f0f2f5] p-2">
-        <input ref={archivoRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={adjuntar} className="hidden" />
-        <button type="button" onClick={() => archivoRef.current?.click()} disabled={ocupado} title="Adjuntar comprobante de pago" className="rounded-full bg-white px-3 py-2 text-lg disabled:opacity-40">
+        <input ref={archivoRef} type="file" accept="image/png,image/jpeg,image/webp,audio/ogg,audio/mpeg,audio/mp4,audio/wav,audio/webm" onChange={adjuntar} className="hidden" />
+        <button type="button" onClick={() => archivoRef.current?.click()} disabled={ocupado} title="Adjuntar una imagen (comprobante o pieza) o un audio" className="rounded-full bg-white px-3 py-2 text-lg disabled:opacity-40">
           📎
         </button>
         <input

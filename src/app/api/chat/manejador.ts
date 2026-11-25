@@ -1,12 +1,8 @@
 import { toAISdkMessages } from "@mastra/ai-sdk/ui";
-import { RequestContext } from "@mastra/core/request-context";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { mastra } from "@/mastra";
-import { decodificarImagen, procesarImagenDePago } from "@/mastra/comprobantes";
-import { interceptarMensaje } from "@/mastra/entrada";
-import { textoSeguro } from "@/mastra/guardia";
-import { extraerConVision, visionActiva } from "@/mastra/vision";
-import { prepararContexto } from "@/mastra/recuperacion";
+import { decodificarAudio, decodificarImagen } from "@/mastra/comprobantes";
+import { procesarMensaje, type Media } from "@/mastra/pipeline";
 
 /**
  * Chat web de PRUEBA (no es el canal del cliente: ese será WhatsApp por Kapso, Paso 3).
@@ -37,44 +33,29 @@ export async function postChat(req: Request, TENANT_ID: string) {
   const sesion = ids(TENANT_ID, body?.sessionId);
   if (!sesion) return Response.json({ error: "sessionId inválido" }, { status: 400 });
 
-  // Imagen adjunta = comprobante de pago. Lo procesa el CÓDIGO (el modelo conversacional nunca ve la imagen):
-  // se guarda en privado y queda "por validar". Una persona aprueba desde el panel.
-  const ultimoMsg = body.messages?.at(-1);
-  const archivo = (ultimoMsg?.parts ?? []).find((p: any) => p.type === "file" && typeof p.url === "string");
-  if (archivo) {
-    const bytes = decodificarImagen(archivo.url);
-    const { respuesta } = bytes
-      ? await procesarImagenDePago({ tenantId: TENANT_ID, resourceId: sesion.resource, bytes, extraer: visionActiva() ? extraerConVision : undefined })
-      : { respuesta: "No pude abrir ese archivo. Por favor envíe la captura del comprobante como imagen (JPG, PNG o WEBP)." };
-    return textoComoStream(respuesta);
-  }
-
-  // Capa de entrada (antes del modelo): pase a humano por código y silencio si una persona ya tiene el caso.
-  // En WhatsApp (Paso 3) el webhook hará esta misma llamada; con "silencio" simplemente no enviará nada.
+  // El navegador solo aporta el último mensaje (texto y/o archivo); el historial lo pone la memoria del servidor.
   const ultimo = body.messages?.at(-1);
+  const archivo = (ultimo?.parts ?? []).find((p: any) => p.type === "file" && typeof p.url === "string");
   const texto: string = (ultimo?.parts ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join(" ");
-  const entrada = await interceptarMensaje({ tenantId: TENANT_ID, resourceId: sesion.resource, threadId: sesion.thread, texto });
-  if (entrada) {
-    const aviso =
-      entrada.tipo === "escalado"
-        ? entrada.respuesta
-        : "Una persona del equipo ya tiene su caso y le escribirá pronto. Gracias por su paciencia."; // solo para este chat de prueba
-    return textoComoStream(aviso);
+
+  let media: Media[] = [];
+  if (archivo) {
+    const esAudio = String(archivo.url).startsWith("data:audio/");
+    const bytes = esAudio ? decodificarAudio(archivo.url) : decodificarImagen(archivo.url);
+    if (!bytes) return textoComoStream("No pude abrir ese archivo. Envíe una imagen (JPG, PNG o WEBP) o un audio.");
+    media = [{ tipo: esAudio ? "audio" : "imagen", bytes }];
   }
 
-  const requestContext = new RequestContext();
-  requestContext.set("tenantId", TENANT_ID);
-  await prepararContexto(requestContext, TENANT_ID, texto); // catálogo relevante, buscado por código
+  // Todo el trabajo (comprobantes, pase a humano, contexto, agente, guardia) lo hace el pipeline, igual para todo canal.
+  const r = await procesarMensaje({ tenantId: TENANT_ID, resourceId: sesion.resource, threadId: sesion.thread, texto, media });
 
-  // Se usa generate (no streaming): así la guardia de salida revisa la respuesta COMPLETA antes de que el cliente la vea
-  // y puede pedirle al modelo que la rehaga. WhatsApp funcionará igual (se envía el mensaje final).
-  // El navegador solo aporta el texto del último mensaje; el historial lo pone la memoria del servidor.
-  const r = await mastra.getAgent("nova").generate(texto, { memory: sesion, requestContext });
+  if (r.tipo === "silencio") return textoComoStream("Una persona del equipo ya tiene su caso y le escribirá pronto. Gracias por su paciencia."); // solo para este chat de prueba
+  if (r.tipo === "codigo") return textoComoStream(r.texto);
 
   const stream = createUIMessageStream({
     execute: ({ writer }) => {
       // Etiquetas 🔧 de las herramientas usadas (solo para este chat de prueba).
-      for (const paso of r.steps ?? []) {
+      for (const paso of r.bruto.steps ?? []) {
         for (const tr of paso.toolResults ?? []) {
           const t = (tr as { payload?: { toolCallId?: string; toolName?: string; args?: unknown; result?: unknown } }).payload;
           if (!t?.toolName) continue;
@@ -84,7 +65,7 @@ export async function postChat(req: Request, TENANT_ID: string) {
         }
       }
       writer.write({ type: "text-start", id: "resp" });
-      writer.write({ type: "text-delta", id: "resp", delta: textoSeguro(r) });
+      writer.write({ type: "text-delta", id: "resp", delta: r.texto });
       writer.write({ type: "text-end", id: "resp" });
     },
   });

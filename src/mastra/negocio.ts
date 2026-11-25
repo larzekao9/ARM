@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db";
+import { plantillaDe } from "./rubros";
 
 export type MetodoPago = { tipo: string; nombre: string; detalle: string };
 
@@ -25,6 +26,8 @@ export type Negocio = {
   entrega?: { delivery: boolean };
   /** Palabras del cliente → palabras del catálogo (ej. pintar → pintura). Propias de cada rubro. */
   sinonimos?: Record<string, string[]>;
+  /** Plantilla de rubro elegida a mano (opcional); si falta, se deduce del texto del rubro. */
+  plantilla?: string;
   ubicacion?: Ubicacion | null;
   estado?: string;
 };
@@ -33,5 +36,8 @@ export type Negocio = {
 export async function cargarNegocio(tenantId: string): Promise<Negocio> {
   const [fila] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
   if (!fila) throw new Error(`No existe el negocio "${tenantId}". ¿Corriste npm run db:seed?`);
-  return { ...(fila.config as Negocio), ubicacion: (fila.ubicacion as Ubicacion | null) ?? null, estado: fila.estado };
+  const config = fila.config as Negocio;
+  // Los sinónimos del rubro se suman a los del negocio; si chocan, mandan los del negocio.
+  const sinonimos = { ...plantillaDe(config.negocio?.rubro, config.plantilla).sinonimos, ...(config.sinonimos ?? {}) };
+  return { ...config, sinonimos, ubicacion: (fila.ubicacion as Ubicacion | null) ?? null, estado: fila.estado };
 }

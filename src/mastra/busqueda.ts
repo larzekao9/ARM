@@ -17,7 +17,7 @@ export function unidadDeVenta(nombre: string): string {
 function puntaje(p: Producto, palabras: string[]): number {
   const nombre = sinTildes(p.nombre);
   const categoria = sinTildes(p.categoria);
-  const resto = sinTildes(`${p.marca} ${p.descripcion}`);
+  const resto = sinTildes(`${p.marca} ${p.descripcion} ${Object.values(p.atributos ?? {}).join(" ")}`);
   // Nombre pesa más que categoría, y categoría más que la descripción.
   return palabras.reduce((acc, w) => acc + (nombre.includes(w) ? 3 : categoria.includes(w) ? 2 : resto.includes(w) ? 1 : 0), 0);
 }
@@ -36,6 +36,8 @@ export type ProductoEncontrado = {
   /** false = el negocio no lleva control de cantidades: no se debe decir cuántas hay. */
   controla_stock: boolean;
   mayoreo_desde_unidades: number;
+  /** Atributos del rubro (medida, talla...). Son datos del catálogo. */
+  atributos: Record<string, string>;
 };
 
 export function buscarProductos(catalogo: Producto[], texto: string, sinonimos: Record<string, string[]> = {}): ProductoEncontrado[] {
@@ -66,6 +68,7 @@ export function buscarProductos(catalogo: Producto[], texto: string, sinonimos: 
       disponible: p.stock > 0,
       controla_stock: p.stock < SIN_CONTROL_STOCK,
       mayoreo_desde_unidades: p.precio_mayoreo_desde_unidades,
+      atributos: p.atributos ?? {},
     }));
 }
 

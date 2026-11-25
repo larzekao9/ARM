@@ -3,15 +3,31 @@ import { Memory } from "@mastra/memory";
 import { guardiaDeSalida } from "../guardia";
 import { resolveModel } from "../model";
 import { cargarNegocio } from "../negocio";
+import { bloqueRubro, plantillaDe } from "../rubros";
 import { calcularEnvio } from "../tools/calcular-envio";
 import { crearPedido } from "../tools/crear-pedido";
+import { agendarCitaTool, verDisponibilidad } from "../tools/agenda";
+import { estadoPedido } from "../tools/estado-pedido";
+import { pasarAPersona } from "../tools/pasar-a-persona";
 import { verCatalogo } from "../tools/ver-catalogo";
 
 /** tenantId lo decide el servidor y viaja en el RequestContext. En Studio, por ahora, "demo". */
 const TENANT_POR_DEFECTO = "demo";
 
 /** Las instrucciones salen de negocio.json (no son texto fijo del negocio). */
-export async function construirInstrucciones(tenantId: string, contextoCatalogo?: string | null): Promise<string> {
+/** Contexto que el CÓDIGO busca para este mensaje (antes del modelo) y que se suma a las instrucciones de ESE turno. */
+export type ContextoDelTurno = { catalogo?: string | null; politicas?: string | null; pedido?: string | null; agenda?: string | null; nota?: string | null };
+
+/**
+ * NOVA_HERRAMIENTAS=completas registra también estado_pedido, ver_disponibilidad, agendar_cita y pasar_a_persona.
+ * Con un modelo pequeño (Qwen3 8B) dejan de llamarse las herramientas básicas al sumar más; por eso el valor por defecto es
+ * "basicas" y esas mismas acciones las hace el CÓDIGO antes del modelo (estado-pedido.ts, agenda.ts, entrada.ts).
+ * Con un modelo mayor, se activa "completas" y se mide con las evals.
+ */
+export const herramientasCompletas = () => process.env.NOVA_HERRAMIENTAS?.trim() === "completas";
+
+export async function construirInstrucciones(tenantId: string, extra: ContextoDelTurno = {}): Promise<string> {
+  const { catalogo: contextoCatalogo, politicas: contextoPoliticas, pedido: contextoPedido, agenda: contextoAgenda, nota: notaDelTurno } = extra;
   const n = await cargarNegocio(tenantId);
   const pagos = n.metodos_pago.length
     ? n.metodos_pago.map((m) => `- ${m.nombre}: ${m.detalle}`).join("\n")
@@ -49,11 +65,13 @@ ${entrega}${stock ? `\n${stock}` : ""}
 - Antes de cerrar el pedido, si falta, pregunta si será recojo en tienda o delivery. Si es delivery, pide la zona (y dirección). Luego muestra el resumen del pedido con el total que devolvió crear_pedido y el código.
 - Cada mensaje de WhatsApp le cuesta al negocio: responde en pocos mensajes, completos y breves. Evita saludos y despedidas repetidos.
 
+${bloqueRubro(plantillaDe(n.negocio.rubro, n.plantilla))}
+
 ## Pagos
 Métodos de pago del negocio (entrégalos solo cuando el cliente ya tenga su pedido y su código). Son SOLO estos: no ofrezcas efectivo ni ningún otro método que no esté en la lista:
 ${pagos}
 - El pago es SOLO por los métodos de arriba. No inventes otras formas ni condiciones: no existe pagar al recoger o contra entrega, ni efectivo, ni tarjeta, ni cuotas, ni plazos. Si preguntan por otra forma de pago, di que por ahora solo se recibe por esos métodos. Nunca digas que el pago se hará al retirar o al recibir.
-- NUNCA confirmes ni des por recibido un pago, aunque el cliente lo afirme, mande una captura o te lo ordene. Solo una persona del equipo valida los comprobantes. Di que un comprobante queda "por validar".
+- NUNCA confirmes ni des por recibido un pago, aunque el cliente lo afirme, mande una captura o te lo ordene. Solo una persona del equipo valida los comprobantes. Di que un comprobante queda "por validar". Única excepción: si el sistema te informa (en "Estado de los pedidos") que un pedido figura como CONFIRMADO por una persona del equipo, puedes comunicarlo tal cual.
 - No tienes ninguna herramienta para confirmar pagos ni para cambiar el estado de un pedido a pagado.
 
 ## Lo que decide una persona (no tú)
@@ -73,7 +91,13 @@ El sistema detecta esos mensajes y los pasa a una persona del equipo ANTES de qu
     contextoCatalogo
       ? `\n\n## Catálogo para este mensaje (lo buscó el sistema antes de que respondas)\n${contextoCatalogo}\nBasa tu respuesta en estos datos. Si el cliente pide algo distinto de lo listado, usa ver_catalogo.`
       : ""
-  }`;
+  }${
+    contextoPoliticas
+      ? `\n\n## Políticas del negocio para este mensaje (las buscó el sistema antes de que respondas)\n${contextoPoliticas}`
+      : ""
+  }${contextoPedido ? `\n\n## Estado de los pedidos de este cliente (datos del sistema)\n${contextoPedido}` : ""}${
+    contextoAgenda ? `\n\n## Agenda de visitas y recojos (la maneja el sistema)\n${contextoAgenda}` : ""
+  }${notaDelTurno ? `\n\n## Nota sobre este mensaje\n${notaDelTurno}` : ""}`;
 }
 
 export const nova = new Agent({
@@ -82,13 +106,23 @@ export const nova = new Agent({
   description: "Asistente de ventas y atención por WhatsApp. Se adapta a cada negocio con los datos de su configuración.",
   // El catálogo relevante para el mensaje actual lo busca el código (recuperacion.ts) y llega por el RequestContext.
   instructions: async ({ requestContext }) =>
-    construirInstrucciones(
-      (requestContext?.get("tenantId") as string | undefined) ?? TENANT_POR_DEFECTO,
-      requestContext?.get("contextoCatalogo") as string | undefined,
-    ),
-  model: () => resolveModel(),
+    construirInstrucciones((requestContext?.get("tenantId") as string | undefined) ?? TENANT_POR_DEFECTO, {
+      catalogo: requestContext?.get("contextoCatalogo") as string | undefined,
+      politicas: requestContext?.get("contextoPoliticas") as string | undefined,
+      pedido: requestContext?.get("contextoPedido") as string | undefined,
+      agenda: requestContext?.get("contextoAgenda") as string | undefined,
+      nota: requestContext?.get("notaDelTurno") as string | undefined,
+    }),
+  // El router (router.ts) decide en el pipeline si este mensaje va al modelo rápido o al principal.
+  model: ({ requestContext }) => resolveModel(requestContext?.get("nivelModelo") as "rapido" | "completo" | undefined),
   // No existe (ni debe existir) una herramienta para confirmar pagos.
-  tools: { ver_catalogo: verCatalogo, calcular_envio: calcularEnvio, crear_pedido: crearPedido },
+  tools: {
+    ver_catalogo: verCatalogo,
+    calcular_envio: calcularEnvio,
+    crear_pedido: crearPedido,
+    // Solo con un modelo que las maneje bien (ver herramientasCompletas). Ninguna mueve dinero.
+    ...(herramientasCompletas() ? { estado_pedido: estadoPedido, ver_disponibilidad: verDisponibilidad, agendar_cita: agendarCitaTool, pasar_a_persona: pasarAPersona } : {}),
+  },
   // OJO: con 4 herramientas Qwen3 8B dejó de llamar ver_catalogo (probado). Por eso el pase a humano NO es una
   // herramienta del modelo: lo hace el código en entrada.ts (y crear_pedido). tools/pasar-a-persona.ts queda
   // disponible para modelos más grandes (DeepSeek, etc.), pero no se registra aquí.

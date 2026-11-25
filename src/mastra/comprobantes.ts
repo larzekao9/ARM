@@ -10,10 +10,17 @@ import { registrarComprobante, type DatosExtraidos } from "./pagos";
 export type ExtraerDatos = (bytes: Buffer, mime: string) => Promise<DatosExtraidos | null>;
 
 const DATA_URL = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$/;
+const DATA_URL_AUDIO = /^data:(audio\/(?:ogg|mpeg|mp3|mp4|x-m4a|m4a|wav|x-wav|webm))(?:;[a-z0-9=.+-]+)*;base64,([A-Za-z0-9+/=\s]+)$/i;
 
 /** Decodifica una imagen enviada como data URL. Devuelve null si no es una imagen válida. */
 export function decodificarImagen(url: string): Buffer | null {
   const m = DATA_URL.exec(url);
+  return m ? Buffer.from(m[2].replace(/\s/g, ""), "base64") : null;
+}
+
+/** Decodifica un audio enviado como data URL. Devuelve null si no es un audio con un tipo permitido. */
+export function decodificarAudio(url: string): Buffer | null {
+  const m = DATA_URL_AUDIO.exec(url);
   return m ? Buffer.from(m[2].replace(/\s/g, ""), "base64") : null;
 }
 
