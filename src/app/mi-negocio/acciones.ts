@@ -1,0 +1,307 @@
+"use server";
+
+import { and, count, eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { redirect } from "next/navigation";
+import { db, schema } from "@/db";
+import {
+  DIAS, armarUbicacion, horarioATexto, horarioVacio, idDeZona, limpiarTexto, validarHorario, validarMetodosPago, validarZonas, type Horario,
+} from "@/mastra/configuracion";
+import { guardarArchivoPrivado } from "@/mastra/almacen";
+import { actualizarBorrador, agregarABorrador, descartarTodoElBorrador, guardarDocumento, publicarBorrador, type CambioBorrador } from "@/mastra/catalogo";
+import { MAX_BYTES_ARCHIVO, detectarTipo, importarArchivo } from "@/mastra/importador";
+import { importarPdf } from "@/mastra/importador-pdf";
+import { PLANES, type Plan } from "@/panel/cuentas";
+import { interpretar, pendientesEnTexto, proponerConIA, type Cambio } from "@/mastra/configurador";
+import { sesionActual } from "@/panel/sesion";
+
+/**
+ * Acciones del dueño. TODAS toman el negocio de la SESIÓN (cookie firmada), nunca de un campo del formulario:
+ * un dueño no puede tocar los datos de otro negocio aunque altere lo que envía el navegador.
+ */
+export type Resultado = { ok?: string; error?: string } | null;
+
+async function negocioDeLaSesion() {
+  const s = await sesionActual();
+  if (!s) redirect("/panel/login");
+  const [n] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, s.tenantId));
+  if (!n) redirect("/panel/login");
+  return { sesion: s, negocio: n };
+}
+
+type Config = Record<string, any>;
+
+/** Guarda cambios en `config` (mezclando) y marca la sección como confirmada por el dueño. */
+async function guardar(tenantId: string, seccion: string, cambios: { config?: (c: Config) => Config; columnas?: Partial<typeof schema.negocios.$inferInsert> }) {
+  await db.transaction(async (tx) => {
+    const [n] = await tx.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId)).for("update");
+    const config = cambios.config ? cambios.config((n.config ?? {}) as Config) : (n.config as Config);
+    await tx
+      .update(schema.negocios)
+      .set({ ...(cambios.columnas ?? {}), config, onboarding: { ...((n.onboarding ?? {}) as Config), [seccion]: true } })
+      .where(eq(schema.negocios.tenantId, tenantId));
+    await tx.insert(schema.auditoria).values({ tenantId, quien: "dueno", accion: `config_${seccion}`, entidad: "negocio", entidadId: tenantId });
+  });
+  revalidatePath("/mi-negocio");
+}
+
+// ---------- Ayudantes compartidos (los usan los formularios Y el chat Configurador) ----------
+
+type DatosNegocio = { nombre?: string; rubro?: string; ciudad?: string; agente?: string; tono?: string; controlaStock?: boolean };
+
+async function aplicarNegocio(tenantId: string, d: DatosNegocio): Promise<Resultado> {
+  const [actual] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
+  const c = (actual?.config ?? {}) as Config;
+  const nombre = limpiarTexto(d.nombre ?? actual?.nombre, 80);
+  const rubro = limpiarTexto(d.rubro ?? c.negocio?.rubro, 60);
+  if (nombre.length < 2 || rubro.length < 2) return { error: "Indique el nombre y a qué se dedica el negocio." };
+  const agente = limpiarTexto(d.agente ?? c.agente?.nombre, 30) || "Nova";
+  const tono = limpiarTexto(d.tono ?? c.agente?.tono, 300) || "Cercano y respetuoso, trato de usted, mensajes cortos y completos.";
+  await guardar(tenantId, "negocio", {
+    columnas: { nombre },
+    config: (cfg) => ({
+      ...cfg,
+      negocio: { ...(cfg.negocio ?? {}), nombre, rubro, ciudad: limpiarTexto(d.ciudad ?? cfg.negocio?.ciudad, 60), moneda: "Bs" },
+      agente: { nombre: agente, tono },
+      inventario: { controla_stock: d.controlaStock ?? cfg.inventario?.controla_stock ?? true },
+      destinatarios_validos: Array.from(new Set([nombre, ...((cfg.destinatarios_validos as string[]) ?? [])])).slice(0, 6),
+    }),
+  });
+  return { ok: "Datos del negocio guardados." };
+}
+
+async function aplicarHorario(tenantId: string, h: Horario): Promise<Resultado> {
+  const error = validarHorario(h);
+  if (error) return { error };
+  const texto = horarioATexto(h);
+  if (!texto) return { error: "Indique al menos un día con horario de atención." };
+  await guardar(tenantId, "horario", {
+    columnas: { horario: h, recojoHorario: texto },
+    config: (c) => ({ ...c, horario_atencion: { ...(c.horario_atencion ?? {}), texto } }),
+  });
+  return { ok: `Horario guardado: ${texto}.` };
+}
+
+async function aplicarUbicacion(tenantId: string, e: { direccion?: unknown; link?: unknown; lat?: unknown; lng?: unknown }): Promise<Resultado> {
+  const r = armarUbicacion(e);
+  if (!r.ok) return { error: r.error };
+  await guardar(tenantId, "ubicacion", { columnas: { ubicacion: r.ubicacion, recojoDireccion: r.ubicacion.direccion } });
+  return { ok: r.ubicacion.lat !== null ? "Ubicación guardada (con coordenadas)." : "Ubicación guardada." };
+}
+
+async function aplicarPagos(tenantId: string, metodos: Array<{ tipo?: unknown; nombre?: unknown; detalle?: unknown }>, destinatariosCrudos: string[]): Promise<Resultado> {
+  const v = validarMetodosPago(metodos);
+  if (!v.ok) return { error: v.error };
+  if (v.metodos.length === 0) return { error: "Agregue al menos una forma de pago." };
+  const destinatarios = destinatariosCrudos.map((x) => limpiarTexto(x, 80)).filter(Boolean).slice(0, 6);
+  if (destinatarios.length === 0) return { error: "Indique a nombre de quién llegan los pagos (se usa para validar los comprobantes)." };
+  await guardar(tenantId, "pagos", { config: (c) => ({ ...c, metodos_pago: v.metodos, destinatarios_validos: destinatarios }) });
+  return { ok: "Formas de pago guardadas." };
+}
+
+async function aplicarEnvios(tenantId: string, haceDelivery: boolean, zonas: Array<{ nombre?: unknown; costo?: unknown }>): Promise<Resultado> {
+  const v = validarZonas(zonas);
+  if (!v.ok) return { error: v.error };
+  if (haceDelivery && v.zonas.length === 0) return { error: "Si hace delivery, agregue al menos una zona con su costo." };
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.zonasEnvio).where(eq(schema.zonasEnvio.tenantId, tenantId));
+    if (haceDelivery && v.zonas.length > 0) {
+      await tx.insert(schema.zonasEnvio).values(v.zonas.map((z, i) => ({ tenantId, id: `${idDeZona(z.nombre)}-${i}`, nombre: z.nombre, costoBs: z.costoBs, descripcion: "" })));
+    }
+  });
+  await guardar(tenantId, "envios", { config: (c) => ({ ...c, entrega: { delivery: haceDelivery } }) });
+  return { ok: haceDelivery ? `Delivery guardado (${v.zonas.length} zonas).` : "Guardado: solo recojo en tienda." };
+}
+
+// ---------- Acciones de los formularios ----------
+
+export async function guardarNegocio(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  return aplicarNegocio(negocio.tenantId, {
+    nombre: String(f.get("nombre") ?? ""), rubro: String(f.get("rubro") ?? ""), ciudad: String(f.get("ciudad") ?? ""),
+    agente: String(f.get("agente") ?? ""), tono: String(f.get("tono") ?? ""), controlaStock: f.get("controla_stock") === "on",
+  });
+}
+
+export async function guardarHorario(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const h: Horario = horarioVacio();
+  for (const d of DIAS) {
+    if (f.get(`${d}_cerrado`) === "on") continue;
+    for (const n of ["1", "2"]) {
+      const desde = String(f.get(`${d}_d${n}`) ?? "");
+      const hasta = String(f.get(`${d}_h${n}`) ?? "");
+      if (desde || hasta) h[d].push({ desde, hasta });
+    }
+  }
+  return aplicarHorario(negocio.tenantId, h);
+}
+
+export async function guardarUbicacion(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  return aplicarUbicacion(negocio.tenantId, { direccion: f.get("direccion"), link: f.get("link"), lat: f.get("lat"), lng: f.get("lng") });
+}
+
+export async function guardarPagos(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const filas = [0, 1, 2].map((i) => ({ tipo: f.get(`pago${i}_tipo`), nombre: f.get(`pago${i}_nombre`), detalle: f.get(`pago${i}_detalle`) }));
+  return aplicarPagos(negocio.tenantId, filas, String(f.get("destinatarios") ?? "").split(","));
+}
+
+export async function guardarEnvios(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const filas = [0, 1, 2, 3, 4, 5].map((i) => ({ nombre: f.get(`zona${i}_nombre`), costo: f.get(`zona${i}_costo`) }));
+  return aplicarEnvios(negocio.tenantId, f.get("delivery") === "on", filas);
+}
+
+// ---------- Chat Configurador ----------
+
+/** Freno por negocio: 20 mensajes por minuto al asistente (cada uno usa el modelo). */
+const usoChat = new Map<string, number[]>();
+
+export type RespuestaConfigurador = { cambios: Cambio[]; problemas: string[]; pendientes: string[]; error?: string };
+
+/** La IA PROPONE; no se guarda nada aquí. El dueño decide con "Aplicar". */
+export async function interpretarMensaje(texto: string): Promise<RespuestaConfigurador> {
+  const { negocio } = await negocioDeLaSesion();
+  const ahora = Date.now();
+  const usos = (usoChat.get(negocio.tenantId) ?? []).filter((t) => ahora - t < 60_000);
+  if (usos.length >= 20) return { cambios: [], problemas: [], pendientes: [], error: "Demasiados mensajes seguidos. Espere un minuto." };
+  usoChat.set(negocio.tenantId, [...usos, ahora]);
+
+  const limpio = limpiarTexto(texto, 1500);
+  const [{ n }] = await db.select({ n: count() }).from(schema.productos).where(eq(schema.productos.tenantId, negocio.tenantId));
+  const pendientes = pendientesEnTexto((negocio.onboarding ?? {}) as Record<string, boolean>, n > 0);
+  if (limpio.length < 3) return { cambios: [], problemas: [], pendientes };
+  try {
+    const propuesta = await proponerConIA(limpio);
+    const i = propuesta ? interpretar(propuesta, limpio) : { cambios: [], problemas: [] };
+    return { ...i, pendientes };
+  } catch {
+    return { cambios: [], problemas: [], pendientes, error: "No pude procesar el mensaje ahora. Pruebe de nuevo o use las tarjetas." };
+  }
+}
+
+/** Se vuelve a validar TODO aquí: lo que llega del navegador no es confiable aunque venga de nuestra propia pantalla. */
+const CambioEntrada = z.discriminatedUnion("tipo", [
+  z.object({ tipo: z.literal("negocio"), datos: z.object({ nombre: z.string().optional(), rubro: z.string().optional(), ciudad: z.string().optional(), agente: z.string().optional(), tono: z.string().optional() }) }),
+  z.object({ tipo: z.literal("horario"), datos: z.record(z.string(), z.array(z.object({ desde: z.string(), hasta: z.string() }))) }),
+  z.object({ tipo: z.literal("ubicacion"), datos: z.object({ direccion: z.string(), link: z.string() }) }),
+  z.object({ tipo: z.literal("pagos"), datos: z.object({ metodos: z.array(z.object({ tipo: z.string(), nombre: z.string(), detalle: z.string() })), destinatarios: z.array(z.string()) }) }),
+  z.object({ tipo: z.literal("envios"), datos: z.object({ delivery: z.boolean(), zonas: z.array(z.object({ nombre: z.string(), costoBs: z.number() })) }) }),
+]);
+
+export async function aplicarCambio(entrada: unknown): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const p = CambioEntrada.safeParse(entrada);
+  if (!p.success) return { error: "No pude aplicar ese cambio." };
+  const c = p.data;
+  switch (c.tipo) {
+    case "negocio": return aplicarNegocio(negocio.tenantId, c.datos);
+    case "horario": {
+      const h = horarioVacio();
+      for (const d of DIAS) h[d] = (c.datos[d] ?? []).slice(0, 2);
+      return aplicarHorario(negocio.tenantId, h);
+    }
+    case "ubicacion": return aplicarUbicacion(negocio.tenantId, c.datos);
+    case "pagos": return aplicarPagos(negocio.tenantId, c.datos.metodos, Array.from(new Set([negocio.nombre, ...c.datos.destinatarios])));
+    case "envios": return aplicarEnvios(negocio.tenantId, c.datos.delivery, c.datos.zonas.map((z) => ({ nombre: z.nombre, costo: z.costoBs })));
+  }
+}
+
+/** Publicar: Nova ya puede atender a los clientes de este negocio. Exige lo mínimo. */
+export async function publicar(): Promise<void> {
+  const { negocio } = await negocioDeLaSesion();
+  const ob = (negocio.onboarding ?? {}) as Record<string, boolean>;
+  const [{ n }] = await db.select({ n: count() }).from(schema.productos).where(eq(schema.productos.tenantId, negocio.tenantId));
+  if (!ob.negocio || !ob.horario || n === 0) return;
+  await db.update(schema.negocios).set({ estado: "publicado" }).where(eq(schema.negocios.tenantId, negocio.tenantId));
+  revalidatePath("/mi-negocio");
+}
+
+export async function despublicar(): Promise<void> {
+  const { negocio } = await negocioDeLaSesion();
+  await db.update(schema.negocios).set({ estado: "borrador" }).where(and(eq(schema.negocios.tenantId, negocio.tenantId)));
+  revalidatePath("/mi-negocio");
+}
+
+// ---------- Catálogo ----------
+
+export async function subirCatalogo(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const archivo = f.get("archivo");
+  if (!(archivo instanceof File) || archivo.size === 0) return { error: "Elija un archivo para subir." };
+  if (archivo.size > MAX_BYTES_ARCHIVO) return { error: "El archivo supera 8 MB. Divídalo en partes más pequeñas." };
+
+  const bytes = Buffer.from(await archivo.arrayBuffer());
+  const tipo = detectarTipo(bytes, archivo.name);
+  if (!tipo) return { error: "Formato no permitido. Suba un Excel (.xlsx), un CSV o un PDF." };
+  const ref = guardarArchivoPrivado(negocio.tenantId, "catalogos", bytes, tipo);
+
+  let r;
+  let via = "";
+  try {
+    if (tipo === "pdf") {
+      const p = await importarPdf(bytes);
+      r = p;
+      via = p.via === "ia" ? "Lo leí con IA: revise nombres y precios con cuidado. " : "";
+      if (p.sinTexto) {
+        await guardarDocumento(negocio.tenantId, { nombre: archivo.name, tipo, ref, estado: "sin_texto", resumen: "PDF escaneado" });
+        return { error: p.errores[0] };
+      }
+    } else {
+      r = await importarArchivo(bytes, tipo);
+    }
+  } catch {
+    await guardarDocumento(negocio.tenantId, { nombre: archivo.name, tipo, ref, estado: "error", resumen: "No se pudo abrir el archivo" });
+    return { error: "No pude abrir el archivo. Compruebe que no esté dañado ni protegido con clave." };
+  }
+  if (r.items.length === 0) {
+    await guardarDocumento(negocio.tenantId, { nombre: archivo.name, tipo, ref, estado: "error", resumen: r.errores.join(" ") });
+    return { error: r.errores[0] ?? "No encontré productos en el archivo." };
+  }
+  const docId = await guardarDocumento(negocio.tenantId, { nombre: archivo.name, tipo, ref, estado: "procesado", resumen: `${r.items.length} productos` });
+  await agregarABorrador(negocio.tenantId, docId, r.items);
+  revalidatePath("/mi-negocio");
+
+  const sinPrecio = r.items.filter((i) => i.precioBs === null).length;
+  const extra = [
+    sinPrecio ? `${sinPrecio} sin precio (complételos abajo)` : "",
+    r.sinReconocer.length ? `columnas que no usé: ${r.sinReconocer.slice(0, 5).join(", ")}` : "",
+    ...r.errores,
+  ].filter(Boolean);
+  return { ok: `${via}Encontré ${r.items.length} productos. Revíselos abajo y pulse Publicar.${extra.length ? ` (${extra.join("; ")})` : ""}` };
+}
+
+export async function guardarBorradorAccion(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const ids = String(f.get("ids") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 300);
+  const cambios: CambioBorrador[] = ids.map((id) => ({
+    id,
+    nombre: String(f.get(`n_${id}`) ?? ""),
+    categoria: String(f.get(`c_${id}`) ?? ""),
+    precio: String(f.get(`p_${id}`) ?? ""),
+    stock: String(f.get(`s_${id}`) ?? ""),
+    descartar: f.get(`d_${id}`) === "on",
+  }));
+  const n = await actualizarBorrador(negocio.tenantId, cambios);
+  revalidatePath("/mi-negocio");
+  return { ok: `Cambios guardados (${n} filas).` };
+}
+
+export async function publicarCatalogo(_: unknown, __: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const plan = (negocio.plan in PLANES ? negocio.plan : "prueba") as Plan;
+  const r = await publicarBorrador(negocio.tenantId, PLANES[plan].maxProductos);
+  revalidatePath("/mi-negocio");
+  if (!r.ok) return { error: r.error };
+  return { ok: `Publicado: ${r.nuevos} nuevos, ${r.actualizados} actualizados${r.omitidos ? `, ${r.omitidos} sin precio quedaron pendientes` : ""}.` };
+}
+
+export async function descartarBorrador(_: unknown, __: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  await descartarTodoElBorrador(negocio.tenantId);
+  revalidatePath("/mi-negocio");
+  return { ok: "Borrador descartado." };
+}
