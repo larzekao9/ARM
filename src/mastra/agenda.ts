@@ -123,7 +123,9 @@ export function interpretarFecha(texto: string, ahora: AhoraLocal): string | nul
 
 /** Hora pedida: «a las 10», «10:30», «3 pm», «10 de la mañana». Devuelve candidatas (sin am/pm puede ser mañana o tarde). */
 export function interpretarHora(texto: string): string[] {
-  const t = sinTildes(texto);
+  // «a las diez de la mañana» (así lo transcribe un audio) → «a las 10 de la mañana»
+  const PALABRAS_HORA: Record<string, string> = { una: "1", dos: "2", tres: "3", cuatro: "4", cinco: "5", seis: "6", siete: "7", ocho: "8", nueve: "9", diez: "10", once: "11", doce: "12" };
+  const t = sinTildes(texto).replace(/\b(a las?)\s+(una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g, (_, a, w) => `${a} ${PALABRAS_HORA[w]}`);
   const m = t.match(/\b(?:a las?\s+)?(\d{1,2})(?::|h)?(\d{2})?\s*(am|pm|a\.m\.|p\.m\.|de la manana|de la tarde|de la noche|del mediodia)?(?!\d)/g);
   if (!m) return [];
   for (const trozo of m) {

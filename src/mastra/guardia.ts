@@ -335,7 +335,7 @@ class GuardiaDeSalida implements Processor {
       const permitido = [
         String(requestContext?.get("politicasPermitidas") ?? ""),
         JSON.stringify({ n: negocio.negocio, h: negocio.horario_atencion, p: negocio.politicas, pagos: negocio.metodos_pago, dest: negocio.destinatarios_validos, e: negocio.entrega, u: negocio.ubicacion }),
-        catalogo.map((c) => `${c.nombre} ${c.descripcion}`).join(" "),
+        catalogo.map((c) => `${c.nombre} ${c.descripcion} ${Object.entries(c.atributos ?? {}).map(([k, v]) => `${k} ${v}`).join(" ")}`).join(" "),
         tarifas.zonas.map((z) => `${z.nombre} ${z.descripcion}`).join(" "),
         `${tarifas.recojo.direccion} ${tarifas.recojo.horario}`,
         mensajesDelCliente(messages as unknown[]).map(textoDe).join(" "),
