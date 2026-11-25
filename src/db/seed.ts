@@ -24,6 +24,9 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
 
   await db.transaction(async (tx) => {
     // Orden por claves foráneas: hijos primero.
+    await tx.delete(schema.citas).where(eq(schema.citas.tenantId, tenantId));
+    await tx.delete(schema.fragmentos).where(eq(schema.fragmentos.tenantId, tenantId));
+    await tx.delete(schema.fuentesConocimiento).where(eq(schema.fuentesConocimiento.tenantId, tenantId));
     await tx.delete(schema.comprobantes).where(eq(schema.comprobantes.tenantId, tenantId));
     await tx.delete(schema.auditoria).where(eq(schema.auditoria.tenantId, tenantId));
     await tx.delete(schema.escalamientos).where(eq(schema.escalamientos.tenantId, tenantId));
@@ -57,6 +60,7 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
         precioBs: p.precio_bs,
         stock: p.stock,
         mayoreoDesdeUnidades: p.precio_mayoreo_desde_unidades,
+        atributos: p.atributos ?? {},
       })),
     );
     await tx.insert(schema.zonasEnvio).values(

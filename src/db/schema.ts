@@ -53,6 +53,8 @@ export const productos = pgTable(
     precioBs: dinero("precio_bs").notNull(),
     stock: integer("stock").notNull(),
     mayoreoDesdeUnidades: integer("precio_mayoreo_desde_unidades").notNull(),
+    /** Atributos propios del rubro (medida, talla, voltaje...): { "medida": "1/2 pulgada" }. Texto corto, nunca órdenes. */
+    atributos: jsonb("atributos").notNull().default({}),
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.id] }),
@@ -218,7 +220,7 @@ export const cuentas = pgTable(
     rol: text("rol").notNull().default("dueno"),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("cuentas_email_unico").on(t.email), check("cuentas_rol_valido", sql`${t.rol} in ('dueno','admin')`)],
+  (t) => [uniqueIndex("cuentas_email_unico").on(t.email), check("cuentas_rol_valido", sql`${t.rol} in ('dueno','admin','vendedor')`)],
 );
 
 /** Archivos que el dueño sube para cargar su catálogo (en storage/ privado). */
@@ -264,4 +266,94 @@ export const catalogoBorrador = pgTable(
     index("borrador_tenant_estado").on(t.tenantId, t.estado),
     check("borrador_estado_valido", sql`${t.estado} in ('pendiente','descartado','publicado')`),
   ],
+);
+
+/**
+ * Conocimiento del negocio: políticas, garantías, devoluciones, preguntas frecuentes. Lo carga el dueño (texto o PDF) y
+ * NADA llega a Nova hasta que lo publica. Se parte en fragmentos; Nova solo afirma lo que figura en ellos.
+ */
+export const fuentesConocimiento = pgTable(
+  "fuentes_conocimiento",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    titulo: text("titulo").notNull(),
+    /** texto | pdf */
+    tipo: text("tipo").notNull().default("texto"),
+    documentoId: integer("documento_id"),
+    estado: text("estado").notNull().default("borrador"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("fuentes_tenant_estado").on(t.tenantId, t.estado),
+    check("fuentes_estado_valido", sql`${t.estado} in ('borrador','publicado')`),
+  ],
+);
+
+export const fragmentos = pgTable(
+  "fragmentos",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    fuenteId: integer("fuente_id").notNull().references(() => fuentesConocimiento.id, { onDelete: "cascade" }),
+    orden: integer("orden").notNull(),
+    texto: text("texto").notNull(),
+    /** Vector del fragmento (lista de números) si hay modelo de embeddings (NOVA_EMBED_MODEL); si no, null y se busca por palabras. */
+    embedding: jsonb("embedding"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("fragmentos_tenant_fuente").on(t.tenantId, t.fuenteId)],
+);
+
+/**
+ * Citas de visita o de recojo. Las crea el agente (o el código) en `por_confirmar`; una PERSONA del negocio las confirma
+ * desde el panel (la IA registra, una persona valida). Fecha y hora son del RELOJ DEL NEGOCIO (texto), sin husos horarios.
+ */
+export const citas = pgTable(
+  "citas",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    resourceId: text("resource_id").notNull(),
+    /** Pedido que se va a recoger (opcional). */
+    pedidoCodigo: text("pedido_codigo"),
+    tipo: text("tipo").notNull(),
+    /** YYYY-MM-DD y HH:MM, hora local del negocio. */
+    fecha: text("fecha").notNull(),
+    hora: text("hora").notNull(),
+    estado: text("estado").notNull().default("por_confirmar"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("citas_tipo_valido", sql`${t.tipo} in ('visita','recojo')`),
+    check("citas_estado_valido", sql`${t.estado} in ('por_confirmar','confirmada','cancelada')`),
+    index("citas_tenant_fecha").on(t.tenantId, t.fecha, t.estado),
+  ],
+);
+
+/**
+ * Uso del modelo por mensaje (RF-09): qué se usó, cuánto tardó y cuánto costó en tokens, por negocio. NO guarda el texto del
+ * cliente (privacidad): solo métricas. Sirve para costos, límites por plan y para ver por qué una respuesta salió lenta o falló.
+ */
+export const usoModelo = pgTable(
+  "uso_modelo",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    /** agente | atajo | codigo | vision | audio */
+    origen: text("origen").notNull(),
+    modelo: text("modelo"),
+    /** rapido | completo */
+    nivel: text("nivel"),
+    ms: integer("ms").notNull().default(0),
+    tokensEntrada: integer("tokens_entrada").notNull().default(0),
+    tokensSalida: integer("tokens_salida").notNull().default(0),
+    herramientas: jsonb("herramientas").notNull().default([]),
+    /** Cuántas veces la guardia de salida pidió rehacer la respuesta, y si el cliente recibió el mensaje neutro. */
+    reintentosGuardia: integer("reintentos_guardia").notNull().default(0),
+    cortada: integer("cortada").notNull().default(0),
+    ok: integer("ok").notNull().default(1),
+  },
+  (t) => [index("uso_tenant_creado").on(t.tenantId, t.creado)],
 );

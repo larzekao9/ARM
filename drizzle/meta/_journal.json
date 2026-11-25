@@ -29,6 +29,41 @@
       "when": 1795577924025,
       "tag": "0003_wide_the_call",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795626325105,
+      "tag": "0004_lovely_bill_hollister",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795626521157,
+      "tag": "0005_third_dracula",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795627620552,
+      "tag": "0006_famous_random",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795628072360,
+      "tag": "0007_lumpy_wendigo",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795628189795,
+      "tag": "0008_opposite_charles_xavier",
+      "breakpoints": true
     }
   ]
 }
