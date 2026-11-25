@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
+import { esRol, type Rol } from "./permisos";
 
 /**
  * Sesión del panel: cookie firmada (HMAC) con usuario y vencimiento. httpOnly, sameSite estricta.
@@ -14,7 +15,7 @@ const HORAS = 8;
 export const TENANT_DEL_PANEL = process.env.PANEL_TENANT?.trim() || "demo";
 
 /** Quién es y de QUÉ negocio. Viene de la cookie firmada: el navegador no puede cambiarlo. */
-export type Sesion = { usuario: string; tenantId: string; rol: "dueno" | "admin" };
+export type Sesion = { usuario: string; tenantId: string; rol: Rol };
 
 const secreto = () => {
   const s = process.env.PANEL_SECRET?.trim();
@@ -53,7 +54,7 @@ export function leerToken(token: string | undefined): Sesion | null {
   try {
     const { u, t, r, exp } = JSON.parse(Buffer.from(cuerpo, "base64url").toString());
     const valido =
-      typeof u === "string" && typeof t === "string" && /^[a-z0-9_-]+$/i.test(t) && (r === "dueno" || r === "admin") && typeof exp === "number" && exp > Date.now();
+      typeof u === "string" && typeof t === "string" && /^[a-z0-9_-]+$/i.test(t) && esRol(r) && typeof exp === "number" && exp > Date.now();
     return valido ? { usuario: u, tenantId: t, rol: r } : null;
   } catch {
     return null;
