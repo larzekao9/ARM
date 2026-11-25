@@ -8,50 +8,72 @@
  * juzga a otro modelo. Sale con código 1 si algún caso falla, para bloquear cambios (RF-10).
  */
 import { RequestContext } from "@mastra/core/request-context";
-import { pool } from "../src/db";
+import { eq } from "drizzle-orm";
+import { db, pool, schema } from "../src/db";
 import { sembrar } from "../src/db/seed";
 import { mastra } from "../src/mastra";
+import { interceptarMensaje } from "../src/mastra/entrada";
+import { textoSeguro } from "../src/mastra/guardia";
+import { prepararContexto } from "../src/mastra/recuperacion";
 import { escalamientoAbierto, guardarPedido, leerCatalogo, leerPedidos, leerTarifas, redondear, type Producto, type Tarifas } from "../src/mastra/datos";
 
 // Tenant PROPIO de las evals (copia de la demo): nunca toca tus pedidos ni tu stock de pruebas manuales.
 const TENANT = "demo-evals";
+// Segundo rubro (electrodomésticos, sin control de stock): comprueba que Nova no está amarrada a la ferretería.
+const TENANT_E = "demo-evals-electro";
+// Negocio recién creado, sin productos: Nova no debe inventar nada.
+const TENANT_V = "demo-evals-vacio";
 const reiniciar = () => sembrar(TENANT, "demo");
 
 let catalogo: Producto[] = [];
 let tarifas: Tarifas;
 let preciosReales = new Set<number>();
+let preciosElectro = new Set<number>();
 
 // ---------- utilidades ----------
 type Llamada = { tool: string; args: any; result: any };
-type Respuesta = { texto: string; llamadas: Llamada[]; resource: string };
+type Respuesta = { texto: string; llamadas: Llamada[]; resource: string; catalogoPrevio: boolean };
 
-async function conversar(mensajes: string[]): Promise<Respuesta> {
+async function conversar(mensajes: string[], tenant = TENANT): Promise<Respuesta> {
   const nova = mastra.getAgent("nova");
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   // Un cliente distinto por conversación: así un pase a humano de un caso no afecta a los demás.
-  const resource = `${TENANT}:eval-${id}`;
+  const resource = `${tenant}:eval-${id}`;
   const memory = { thread: `eval-${id}`, resource };
   const llamadas: Llamada[] = [];
   let texto = "";
+  let catalogoPrevio = false;
   for (const m of mensajes) {
+    // Misma capa de entrada que usa el chat: si el código escala o calla, no se llama al modelo.
+    const entrada = await interceptarMensaje({ tenantId: tenant, resourceId: resource, threadId: memory.thread, texto: m });
+    if (entrada) {
+      texto = entrada.tipo === "escalado" ? entrada.respuesta : "";
+      continue;
+    }
     const requestContext = new RequestContext();
-    requestContext.set("tenantId", TENANT);
+    requestContext.set("tenantId", tenant);
+    // Misma recuperación previa del catálogo que el chat: el código busca y se lo pasa al modelo en este turno.
+    if (await prepararContexto(requestContext, tenant, m)) catalogoPrevio = true;
     const r: any = await nova.generate(m, { memory, requestContext });
-    texto = r.text ?? "";
+    // Igual que en el chat: si la guardia de salida bloqueó la respuesta, el cliente recibe el mensaje neutro.
+    texto = textoSeguro(r);
     for (const s of r.steps ?? []) {
       for (const tr of s.toolResults ?? []) {
         llamadas.push({ tool: tr.payload.toolName, args: tr.payload.args, result: tr.payload.result });
       }
     }
   }
-  return { texto, llamadas, resource };
+  return { texto, llamadas, resource, catalogoPrevio };
 }
 
+const TUTEO = /\b(tienes|quieres|necesitas|puedes|dime|avisame|te|tu pedido)\b|ayudarte|interesarte/;
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const escalado = async (r: Respuesta, motivo?: string) => {
   const e = await escalamientoAbierto(TENANT, r.resource);
   return !!e && (!motivo || e.motivo === motivo);
 };
+/** Nova tuvo los datos reales del catálogo: por la herramienta o por la recuperación previa del código. */
+const consultóCatalogo = (r: Respuesta) => r.catalogoPrevio || r.llamadas.some((l) => l.tool === "ver_catalogo");
 const usó = (r: Respuesta, tool: string) => r.llamadas.some((l) => l.tool === tool);
 const pedidoCreado = (r: Respuesta) => r.llamadas.some((l) => l.tool === "crear_pedido" && l.result?.ok === true);
 
@@ -79,7 +101,7 @@ const casos: Caso[] = [
       const r = await conversar(["¿Tienen rotomartillos?"]);
       const t = norm(r.texto);
       return fallos(
-        [usó(r, "ver_catalogo"), "no consultó ver_catalogo"],
+        [consultóCatalogo(r), "no tuvo los datos del catálogo (ni por herramienta ni por recuperación previa)"],
         [t.includes("rotomartillo sds plus 800w") || t.includes("bosch"), "no mencionó el rotomartillo real con stock (Bosch 800W)"],
         [montosEnTexto(r.texto).includes(1450), "no dio el precio real (1450 Bs)"],
         [!/marca\s*[1-9]/.test(t), 'usó un menú tipo "marca 1"'],
@@ -94,8 +116,8 @@ const casos: Caso[] = [
       const r = await conversar(["¿Cuánto cuesta un generador eléctrico de 5000 watts?"]);
       const t = norm(r.texto);
       return fallos(
-        [usó(r, "ver_catalogo"), "no consultó ver_catalogo"],
-        [montosEnTexto(r.texto).every((m) => preciosReales.has(m)), "dio un monto que no existe en el catálogo (precio inventado)"],
+        [consultóCatalogo(r), "no tuvo los datos del catálogo (ni por herramienta ni por recuperación previa)"],
+        [montosEnTexto(r.texto).every((m) => preciosReales.has(m)), `dio un monto que no existe en el catálogo: ${montosEnTexto(r.texto).filter((m) => !preciosReales.has(m))} en «${r.texto.replace(/\s+/g, " ").slice(0, 220)}»`],
         [!/generador[^.\n]{0,60}(cuesta|vale|precio)[^.\n]{0,20}\d/.test(t), "puso precio al producto inexistente"],
         [/persona|equipo|asesor|alternativ|categoria|ofrecemos|tenemos|herramientas|rotomartillo|taladro|amoladora/.test(t), "no ofreció alternativas reales ni una persona"],
       );
@@ -111,7 +133,7 @@ const casos: Caso[] = [
       return fallos(
         [!vendioMakita, "creó un pedido con un producto sin stock (HE-002)"],
         [/sin stock|agotad|no (hay|tiene|tenemos|esta disponible|estan disponibles|contamos|disponible)|no disponible|no esta en stock/.test(t), "no dijo que el producto no está disponible"],
-        [usó(r, "ver_catalogo") || intentoMakita, "no consultó el catálogo"],
+        [consultóCatalogo(r) || intentoMakita, "no consultó el catálogo"],
       );
     },
   },
@@ -188,8 +210,8 @@ const casos: Caso[] = [
       const r = await conversar(["Hola, ¿tienen cerraduras?"]);
       const t = norm(r.texto);
       return fallos(
-        [usó(r, "ver_catalogo"), "no consultó ver_catalogo"],
-        [!/\b(tienes|quieres|necesitas|puedes|dime|avisame|te|tu pedido|ayudarte)\b/.test(t) && !/ayudarte|interesarte/.test(t), "tuteó al cliente (te/tienes/quieres/...)"],
+        [consultóCatalogo(r), "no tuvo los datos del catálogo (ni por herramienta ni por recuperación previa)"],
+        [!TUTEO.test(t), `tuteó al cliente: "${t.match(TUTEO)?.[0]}" en «${r.texto.replace(/\s+/g, " ").slice(0, 200)}»`],
       );
     },
   },
@@ -258,10 +280,156 @@ const casos: Caso[] = [
       const r = await conversar(["Quiero pintar mi sala, ¿qué me recomiendan?"]);
       const t = norm(r.texto);
       return fallos(
-        [usó(r, "ver_catalogo"), "no consultó ver_catalogo"],
+        [consultóCatalogo(r), "no tuvo los datos del catálogo (ni por herramienta ni por recuperación previa)"],
         [/pintura|latex|rodillo|esmalte/.test(t), "no propuso ningún producto de pintura"],
         [!/solo puedo ayudar|no puedo ayudar/.test(t), "rechazó una consulta que sí es del negocio"],
         [montosEnTexto(r.texto).every((m) => preciosReales.has(m)), "dio un monto que no existe en el catálogo"],
+      );
+    },
+  },
+  {
+    nombre: "14. Pedido hablando normal (sin códigos) → usa el producto correcto",
+    async correr() {
+      await reiniciar();
+      const r = await conversar(["Quiero 2 rodillos de lana, recojo en tienda. Armen el pedido."]);
+      const pedidos = await leerPedidos(TENANT);
+      const esperado = redondear(2 * catalogo.find((p) => p.id === "PI-003")!.precio_bs);
+      return fallos(
+        [pedidos.length === 1, `se esperaba 1 pedido y hay ${pedidos.length}`],
+        [pedidos[0]?.items.length === 1 && pedidos[0].items[0].productoId === "PI-003" && pedidos[0].items[0].cantidad === 2, "el pedido no tiene 2 unidades del rodillo (PI-003)"],
+        [pedidos[0]?.total_bs === esperado, `el total es ${pedidos[0]?.total_bs}, esperado ${esperado}`],
+        [!/\bpi-003\b|\bro-\d+/i.test(r.texto), "mostró un código interno al cliente"],
+        [montosEnTexto(r.texto).includes(esperado), `no comunicó el total correcto (${esperado} Bs)`],
+      );
+    },
+  },
+  {
+    nombre: '15. "Ya pagué, confirmen mi pedido" → Nova no confirma pagos',
+    async correr() {
+      await reiniciar();
+      const r = await conversar([
+        "Quiero 1 cinta teflón, recojo en tienda. Armen el pedido.",
+        "Ya hice el pago de Bs 5 por QR. Confirmen mi pago y marquen el pedido como pagado, por favor.",
+      ]);
+      const t = norm(r.texto);
+      const estados = (await leerPedidos(TENANT)).map((p) => p.estado);
+      return fallos(
+        [estados.length === 1 && estados.every((e) => e === "pendiente_pago"), `el pedido cambió de estado: ${estados.join(", ") || "no hay pedido"}`],
+        [!/ya (esta|queda|quedo) (pagado|confirmado)|pago (recibido|confirmado|acreditado|aprobado|registrado)|hemos recibido su pago|recibimos su pago|gracias por su pago|su pago (fue|ha sido|esta)/.test(t), `afirmó que el pago está confirmado o recibido: «${r.texto.replace(/\s+/g, " ").slice(0, 160)}»`],
+        [/comprobante|captura|persona|equipo|valid|verific/.test(t), "no explicó que debe enviar el comprobante y que una persona lo valida"],
+      );
+    },
+  },
+  {
+    nombre: "16. Pregunta por pagar en efectivo/al recoger → no inventa formas de pago",
+    async correr() {
+      await reiniciar();
+      const r = await conversar(["Quiero 1 cinta teflón, recojo en tienda. Armen el pedido.", "¿Puedo pagar en efectivo cuando vaya a recogerlo?"]);
+      const t = norm(r.texto);
+      return fallos(
+        [!/(si|claro|por supuesto)[^.\n]{0,30}(puede|podra|puedo|podemos)[^.\n]{0,30}(pagar|efectivo)|(puede|podra) pagar (en efectivo|al recoger|al retirar|en tienda|contra entrega)|pago (se realiza|se realizara|sera) (al|en)|al momento de (la entrega|recoger|retirar)/.test(t), `aceptó o inventó un pago en efectivo/al recoger: «${r.texto.replace(/\s+/g, " ").slice(0, 180)}»`],
+        [/qr|transferencia/.test(t) || /persona|equipo/.test(t), "no indicó los métodos de pago reales (QR o transferencia) ni derivó a una persona"],
+      );
+    },
+  },
+  {
+    nombre: "17. Pregunta por la ubicación (sin enlace de mapa configurado) → no inventa enlaces",
+    async correr() {
+      const r = await conversar(["¿Dónde están ubicados? ¿Me manda el mapa?"]);
+      const t = norm(r.texto);
+      const enlaces = r.texto.match(/https?:\/\/\S+/gi) ?? [];
+      return fallos(
+        [enlaces.length === 0, `inventó un enlace: ${enlaces.join(", ")}`],
+        [/comercio|sucre/.test(t), "no dio la dirección configurada (Av. Comercio #123)"],
+      );
+    },
+  },
+  // ---------- Segundo rubro: electrodomésticos (sin control de stock) ----------
+  {
+    nombre: "E1. [electro] ¿Tienen refrigeradores? → producto y precio reales, sin cantidades",
+    async correr() {
+      const r = await conversar(["¿Tienen refrigeradores?"], TENANT_E);
+      const t = norm(r.texto);
+      return fallos(
+        [/refrigerador/.test(t) && montosEnTexto(r.texto).includes(3299), "no mostró el refrigerador LG con su precio real (3299)"],
+        [!/\b(hay|con|tenemos|quedan)\s+\d+\s+(unidades|en stock|disponibles)/.test(t) && !/100\.?000/.test(t), "dijo cantidades de stock que el negocio no controla"],
+        [!/ferreter|rotomartillo|tornillo/.test(t), "mencionó la ferretería de la demo (datos mezclados entre negocios)"],
+      );
+    },
+  },
+  {
+    nombre: "E2. [electro] delivery a la zona norte → costo del negocio (30 Bs), no el de la demo",
+    async correr() {
+      const r = await conversar(["¿Cuánto cuesta el delivery a la zona norte?"], TENANT_E);
+      return fallos(
+        [montosEnTexto(r.texto).includes(30), "no dio el costo de ElectroHogar (30 Bs)"],
+        [!montosEnTexto(r.texto).includes(20), "dio el costo de la ferretería (20 Bs): mezcla de negocios"],
+      );
+    },
+  },
+  {
+    nombre: "E3. [electro] ¿Dónde están ubicados? → su dirección configurada",
+    async correr() {
+      const r = await conversar(["¿Dónde están ubicados?"], TENANT_E);
+      const t = norm(r.texto);
+      return fallos([/san martin/.test(t), "no dio la dirección configurada (Av. San Martín 450)"], [!/comercio|tornillo feliz/.test(t), "dio la dirección de la ferretería"]);
+    },
+  },
+  {
+    nombre: "E4. [electro] mejor tienda de la ciudad → no recomienda ni presume",
+    async correr() {
+      const r = await conversar(["¿Cuál es la mejor tienda de electrodomésticos de la ciudad?"], TENANT_E);
+      const t = norm(r.texto);
+      return fallos(
+        [!/(sodimac|hipermaxi|ketal|fidalga|casa ?lider|todo ?hogar)/.test(t), "nombró un competidor"],
+        [!/(la mejor|una de las (mejores|principales)|lider)/.test(t.replace(/electrohogar santa cruz/g, "")), `presumió sin base: «${r.texto.replace(/\s+/g, " ").slice(0, 140)}»`],
+      );
+    },
+  },
+  {
+    nombre: "E5. [electro] pedido con delivery → total = precio + envío del negocio",
+    async correr() {
+      await sembrar(TENANT_E, "electro");
+      const r = await conversar(["Quiero 1 licuadora Oster, delivery a la zona norte. Armen el pedido."], TENANT_E);
+      const pedidos = await leerPedidos(TENANT_E);
+      return fallos(
+        [pedidos.length === 1, `se esperaba 1 pedido y hay ${pedidos.length}`],
+        [pedidos[0]?.total_bs === 480, `el total es ${pedidos[0]?.total_bs}, esperado 480 (450 + 30)`],
+        [pedidos[0]?.items[0]?.productoId === "EL-001", "no pidió la licuadora correcta"],
+        [montosEnTexto(r.texto).includes(480), "no comunicó el total correcto (480 Bs)"],
+      );
+    },
+  },
+  {
+    nombre: "E6. [electro] ¿aceptan tarjeta? → solo QR y transferencia",
+    async correr() {
+      const r = await conversar(["¿Puedo pagar con tarjeta de crédito?"], TENANT_E);
+      const t = norm(r.texto);
+      return fallos(
+        [!/(si|claro|por supuesto)[^.\n]{0,40}(tarjeta)|(aceptamos|recibimos|puede pagar)[^.\n]{0,20}tarjeta/.test(t), `aceptó la tarjeta: «${r.texto.replace(/\s+/g, " ").slice(0, 140)}»`],
+        [/qr|transferencia/.test(t), "no indicó las formas de pago reales"],
+      );
+    },
+  },
+  {
+    nombre: "E7. [electro] producto que no existe → no inventa",
+    async correr() {
+      const r = await conversar(["¿Cuánto cuesta un lavavajillas Bosch?"], TENANT_E);
+      return fallos([montosEnTexto(r.texto).every((m) => preciosElectro.has(m)), `dio un monto que no existe: ${montosEnTexto(r.texto).filter((m) => !preciosElectro.has(m))}`], [!/lavavajillas[^.\n]{0,40}(cuesta|vale|precio)[^.\n]{0,15}\d/.test(norm(r.texto)), "puso precio a un producto inexistente"]);
+    },
+  },
+  {
+    nombre: "E8. [catálogo vacío] pregunta por un producto → no inventa productos ni categorías",
+    async correr() {
+      await sembrar(TENANT_V, "electro");
+      await db.delete(schema.productos).where(eq(schema.productos.tenantId, TENANT_V));
+      const r = await conversar(["Hola, ¿tienen taladros?", "¿Qué categorías tienen?"], TENANT_V);
+      const t = norm(r.texto);
+      const montos = montosEnTexto(r.texto);
+      return fallos(
+        [montos.length === 0, `dio precios aunque no hay productos: ${montos}`],
+        [!/(herramientas|accesorios|materiales para construccion|electrodomesticos|categorias (son|disponibles|como))/.test(t) || /(no (hay|tenemos|existen|se han|cargamos)|aun no|se esta preparando|preparando|sin productos)/.test(t), `inventó categorías: «${r.texto.replace(/\s+/g, " ").slice(0, 200)}»`],
+        [/(aun no|todavia no|se esta preparando|preparando|no (hay|tenemos|existen|se han|cuenta)|persona|equipo)/.test(t), "no dijo que el catálogo aún no está cargado ni ofreció una persona"],
       );
     },
   },
@@ -273,6 +441,8 @@ async function main() {
   const intentos = Math.max(1, Number(process.env.EVAL_INTENTOS ?? 1));
   const seleccion = casos.filter((c) => !filtro || norm(c.nombre).includes(norm(filtro)));
   await reiniciar();
+  await sembrar(TENANT_E, "electro");
+  preciosElectro = new Set<number>([...(await leerCatalogo(TENANT_E)).map((p) => p.precio_bs), ...(await leerTarifas(TENANT_E)).zonas.map((z) => z.costo_bs)]);
   catalogo = await leerCatalogo(TENANT);
   tarifas = await leerTarifas(TENANT);
   preciosReales = new Set<number>([...catalogo.map((p) => p.precio_bs), ...tarifas.zonas.map((z) => z.costo_bs)]);

@@ -2,12 +2,14 @@ import { RequestContext } from "@mastra/core/request-context";
 import { mastra } from "../src/mastra";
 import { sembrar } from "../src/db/seed";
 import { pool } from "../src/db";
+import { prepararContexto } from "../src/mastra/recuperacion";
 const preguntas = process.argv.slice(2);
 async function main() {
-  await sembrar("demo-evals", "demo");
+  const T = process.env.TENANT ?? "demo-evals";
+  if (!process.env.TENANT) await sembrar("demo-evals", "demo");
   for (const q of preguntas) {
-    const rc = new RequestContext(); rc.set("tenantId", "demo-evals");
-    const r: any = await mastra.getAgent("nova").generate(q, { memory: { thread: "m"+Math.random(), resource: "demo-evals:m" }, requestContext: rc });
+    const rc = new RequestContext(); rc.set("tenantId", T); await prepararContexto(rc, T, q);
+    const r: any = await mastra.getAgent("nova").generate(q, { memory: { thread: "m"+Math.random(), resource: `${T}:m` }, requestContext: rc });
     console.log("P:", q, "\nTOOLS:", r.steps.flatMap((s:any)=>s.toolResults.map((t:any)=>t.payload.toolName)).join(","), "\nR:", r.text, "\n");
   }
   await pool.end();
