@@ -123,6 +123,13 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
       el router con `NOVA_MODEL_FAST`. Pendiente: medir un modelo mayor (MiMo / DeepSeek: falta la clave en `.env.local`), Kapso (Paso 3), Langfuse (hoy solo `uso_modelo`),
       guardar las respuestas de atajos y de código en la memoria del hilo (hoy no quedan en el historial), exportador de trazas, RLS, límites de uso por plan, citas con
       cancelación por el cliente y recordatorios (necesitan Kapso).
+- [x] NEGOCIO DE PRUEBA ELECTRO + CHAT CON ARCHIVOS (2026-11-25, LOCAL)
+      `npm run db:electro-prueba` carga «ElectroHogar Santa Cruz» en la cuenta marta@electrohogar.test: 77 productos con atributos y stock variado (agotados, 1 unidad),
+      10 políticas publicadas, 8 zonas, horario, agenda y un vendedor de prueba (claves en `data/electro-prueba/cuenta.ts`, solo local). `npm run material:electro` genera
+      PDF y notas de voz en `banco/electro/`. El chat de `/probar` y `/chat` ahora acepta 📎 imagen, PDF (texto: dato, nunca orden; escaneado no) y 🎤 grabar nota de voz.
+      Whisper local recibe vocabulario del negocio (`--prompt`) y mejoró mucho. `npm run prueba:electro` = 35 conversaciones (catálogo, stock, políticas, escalamiento, PDF, voz): 35/35.
+      Hallazgos corregidos: la guardia bloqueaba datos de `atributos` del catálogo (garantía 12 meses); reclamo «llegó rota» y reventa no escalaban; «a las diez» no se leía como hora.
+      Evals 34/34 tras los cambios.
 - [ ] Paso 3: Webhook de Kapso con firma + despliegue en Vercel.
 - [x] Paso 4: Cobro verificado: comprobante por visión, validaciones, panel Aprobar/Rechazar. (hecho 2026-11-24, LOCAL)
       Flujo: el cliente adjunta la captura en el chat (📎) → el CÓDIGO (`comprobantes.ts`, no el modelo) la guarda en `storage/` PRIVADO,
