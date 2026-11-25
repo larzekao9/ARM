@@ -11,9 +11,12 @@ import {
 import { guardarArchivoPrivado } from "@/mastra/almacen";
 import { actualizarBorrador, agregarABorrador, descartarTodoElBorrador, guardarDocumento, publicarBorrador, type CambioBorrador } from "@/mastra/catalogo";
 import { MAX_BYTES_ARCHIVO, detectarTipo, importarArchivo } from "@/mastra/importador";
-import { importarPdf } from "@/mastra/importador-pdf";
+import { importarPdf, extraerTextoPdf, MIN_TEXTO } from "@/mastra/importador-pdf";
+import { crearFuente, eliminarFuente, publicarFuente } from "@/mastra/conocimiento";
 import { PLANES, type Plan } from "@/panel/cuentas";
 import { interpretar, pendientesEnTexto, proponerConIA, type Cambio } from "@/mastra/configurador";
+import { crearCuentaDeEquipo, quitarCuentaDeEquipo } from "@/panel/cuentas";
+import { puede } from "@/panel/permisos";
 import { sesionActual } from "@/panel/sesion";
 
 /**
@@ -25,6 +28,8 @@ export type Resultado = { ok?: string; error?: string } | null;
 async function negocioDeLaSesion() {
   const s = await sesionActual();
   if (!s) redirect("/panel/login");
+  // Solo el dueño y el administrador configuran el negocio (un vendedor atiende casos y citas desde /panel).
+  if (!puede(s.rol, "config")) redirect("/panel");
   const [n] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, s.tenantId));
   if (!n) redirect("/panel/login");
   return { sesion: s, negocio: n };
@@ -48,7 +53,7 @@ async function guardar(tenantId: string, seccion: string, cambios: { config?: (c
 
 // ---------- Ayudantes compartidos (los usan los formularios Y el chat Configurador) ----------
 
-type DatosNegocio = { nombre?: string; rubro?: string; ciudad?: string; agente?: string; tono?: string; controlaStock?: boolean };
+type DatosNegocio = { nombre?: string; rubro?: string; ciudad?: string; agente?: string; tono?: string; controlaStock?: boolean; agenda?: boolean };
 
 async function aplicarNegocio(tenantId: string, d: DatosNegocio): Promise<Resultado> {
   const [actual] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
@@ -65,6 +70,7 @@ async function aplicarNegocio(tenantId: string, d: DatosNegocio): Promise<Result
       negocio: { ...(cfg.negocio ?? {}), nombre, rubro, ciudad: limpiarTexto(d.ciudad ?? cfg.negocio?.ciudad, 60), moneda: "Bs" },
       agente: { nombre: agente, tono },
       inventario: { controla_stock: d.controlaStock ?? cfg.inventario?.controla_stock ?? true },
+      ...(d.agenda === undefined ? {} : { agenda: { ...(cfg.agenda ?? {}), activa: d.agenda } }),
       destinatarios_validos: Array.from(new Set([nombre, ...((cfg.destinatarios_validos as string[]) ?? [])])).slice(0, 6),
     }),
   });
@@ -120,7 +126,7 @@ export async function guardarNegocio(_: unknown, f: FormData): Promise<Resultado
   const { negocio } = await negocioDeLaSesion();
   return aplicarNegocio(negocio.tenantId, {
     nombre: String(f.get("nombre") ?? ""), rubro: String(f.get("rubro") ?? ""), ciudad: String(f.get("ciudad") ?? ""),
-    agente: String(f.get("agente") ?? ""), tono: String(f.get("tono") ?? ""), controlaStock: f.get("controla_stock") === "on",
+    agente: String(f.get("agente") ?? ""), tono: String(f.get("tono") ?? ""), controlaStock: f.get("controla_stock") === "on", agenda: f.get("agenda") === "on",
   });
 }
 
@@ -304,4 +310,68 @@ export async function descartarBorrador(_: unknown, __: FormData): Promise<Resul
   await descartarTodoElBorrador(negocio.tenantId);
   revalidatePath("/mi-negocio");
   return { ok: "Borrador descartado." };
+}
+
+
+// ---------- Políticas y preguntas frecuentes (conocimiento del negocio) ----------
+
+/** El dueño pega un texto o sube un PDF. Queda en BORRADOR: Nova no lo usa hasta que el dueño lo publica. */
+export async function agregarConocimiento(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const titulo = String(f.get("titulo") ?? "");
+  let texto = String(f.get("texto") ?? "");
+  let tipo: "texto" | "pdf" = "texto";
+
+  const archivo = f.get("archivo");
+  if (archivo instanceof File && archivo.size > 0) {
+    if (archivo.size > MAX_BYTES_ARCHIVO) return { error: "El archivo supera 8 MB. Divídalo en partes más pequeñas." };
+    const bytes = Buffer.from(await archivo.arrayBuffer());
+    if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") return { error: "Solo se admite PDF. También puede pegar el texto." };
+    try {
+      const { texto: delPdf } = await extraerTextoPdf(bytes);
+      if (delPdf.trim().length < MIN_TEXTO) return { error: "Ese PDF parece una foto o un escaneo, y todavía no puedo leerlo. Pegue el texto aquí abajo." };
+      texto = delPdf;
+      tipo = "pdf";
+      guardarArchivoPrivado(negocio.tenantId, "conocimiento", bytes, "pdf");
+    } catch {
+      return { error: "No pude abrir el PDF. Compruebe que no esté dañado ni protegido con clave, o pegue el texto." };
+    }
+  }
+
+  const r = await crearFuente(negocio.tenantId, { titulo, texto, tipo });
+  if (!r.ok) return { error: r.error };
+  revalidatePath("/mi-negocio");
+  return { ok: `Guardado en ${r.fragmentos} partes. Revíselo abajo y pulse Publicar para que Nova lo use.` };
+}
+
+const idDe = (f: FormData) => Number(f.get("id"));
+
+export async function publicarConocimiento(f: FormData): Promise<void> {
+  const { negocio } = await negocioDeLaSesion();
+  if (Number.isInteger(idDe(f))) await publicarFuente(negocio.tenantId, idDe(f));
+  revalidatePath("/mi-negocio");
+}
+
+export async function eliminarConocimiento(f: FormData): Promise<void> {
+  const { negocio } = await negocioDeLaSesion();
+  if (Number.isInteger(idDe(f))) await eliminarFuente(negocio.tenantId, idDe(f));
+  revalidatePath("/mi-negocio");
+}
+
+
+// ---------- Equipo (RF-05) ----------
+
+export async function agregarEquipo(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const r = await crearCuentaDeEquipo(negocio.tenantId, { nombre: String(f.get("nombre") ?? ""), email: String(f.get("email") ?? ""), clave: String(f.get("clave") ?? "") });
+  if (!r.ok) return { error: r.error };
+  revalidatePath("/mi-negocio");
+  return { ok: "Persona agregada. Puede entrar a /panel con su correo y clave: atiende casos y citas, pero no aprueba pagos." };
+}
+
+export async function quitarEquipo(f: FormData): Promise<void> {
+  const { negocio } = await negocioDeLaSesion();
+  const id = Number(f.get("id"));
+  if (Number.isInteger(id)) await quitarCuentaDeEquipo(negocio.tenantId, id);
+  revalidatePath("/mi-negocio");
 }

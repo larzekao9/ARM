@@ -2,7 +2,7 @@
 
 import { useActionState, useRef, type ReactNode } from "react";
 import { DIAS, NOMBRE_DIA, type Horario } from "@/mastra/configuracion";
-import { descartarBorrador, guardarBorradorAccion, guardarEnvios, guardarHorario, guardarNegocio, guardarPagos, guardarUbicacion, publicarCatalogo, subirCatalogo, type Resultado } from "./acciones";
+import { descartarBorrador, guardarBorradorAccion, guardarEnvios, guardarHorario, guardarNegocio, guardarPagos, guardarUbicacion, agregarConocimiento, agregarEquipo, publicarCatalogo, subirCatalogo, type Resultado } from "./acciones";
 
 const campo = "w-full rounded border border-neutral-300 px-3 py-2 text-sm text-neutral-900";
 const etiqueta = "mb-1 block text-xs font-medium text-neutral-600";
@@ -21,7 +21,7 @@ function Formulario({ accion, children, boton = "Guardar" }: { accion: (p: unkno
   );
 }
 
-export function FormNegocio(p: { nombre: string; rubro: string; ciudad: string; agente: string; tono: string; controlaStock: boolean }) {
+export function FormNegocio(p: { nombre: string; rubro: string; ciudad: string; agente: string; tono: string; controlaStock: boolean; agenda: boolean }) {
   return (
     <Formulario accion={guardarNegocio}>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -34,6 +34,10 @@ export function FormNegocio(p: { nombre: string; rubro: string; ciudad: string; 
       <label className="flex items-center gap-2 text-sm text-neutral-700">
         <input type="checkbox" name="controla_stock" defaultChecked={p.controlaStock} />
         Llevo control de stock (si no, Nova no dirá cuántas unidades hay)
+      </label>
+      <label className="flex items-center gap-2 text-sm text-neutral-700">
+        <input type="checkbox" name="agenda" defaultChecked={p.agenda} />
+        Permitir que los clientes agenden visitas y recojos (usa su horario; usted confirma cada cita en el panel)
       </label>
     </Formulario>
   );
@@ -211,5 +215,35 @@ export function BotonesCatalogo({ pendientes }: { pendientes: number }) {
       {pub?.error && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{pub.error}</p>}
       {pub?.ok && <p className="rounded bg-emerald-50 p-2 text-sm text-emerald-800">✔ {pub.ok}</p>}
     </div>
+  );
+}
+
+export function FormConocimiento() {
+  return (
+    <Formulario accion={agregarConocimiento} boton="Guardar para revisar">
+      <div><label className={etiqueta}>Título</label><input name="titulo" required maxLength={80} placeholder="Garantías y devoluciones" className={campo} /></div>
+      <div>
+        <label className={etiqueta}>Texto (políticas, garantías, devoluciones, preguntas frecuentes…)</label>
+        <textarea name="texto" rows={6} placeholder="Ej.: Aceptamos devoluciones dentro de los 7 días con el producto sin uso y su comprobante…" className={campo} />
+      </div>
+      <div>
+        <label className={etiqueta}>o suba un PDF con texto</label>
+        <input type="file" name="archivo" accept=".pdf" className="block w-full text-sm text-neutral-700 file:mr-3 file:rounded file:border-0 file:bg-neutral-200 file:px-3 file:py-2" />
+        <p className="mt-1 text-xs text-neutral-500">Nova solo afirmará lo que escriba aquí: si algo no figura, dirá que una persona se lo confirmará. Escriba los plazos y condiciones tal cual los quiere.</p>
+      </div>
+    </Formulario>
+  );
+}
+
+export function FormEquipo() {
+  return (
+    <Formulario accion={agregarEquipo} boton="Agregar a mi equipo">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div><label className={etiqueta}>Nombre</label><input name="nombre" required className={campo} /></div>
+        <div><label className={etiqueta}>Correo</label><input name="email" type="email" required className={campo} /></div>
+        <div><label className={etiqueta}>Clave (mínimo 10 caracteres)</label><input name="clave" type="password" minLength={10} required className={campo} autoComplete="new-password" /></div>
+      </div>
+      <p className="text-xs text-neutral-500">Un vendedor atiende los casos que Nova le pasa y confirma citas. NO aprueba pagos ni cambia la configuración: eso es solo suyo.</p>
+    </Formulario>
   );
 }

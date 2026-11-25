@@ -2,8 +2,10 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { leerEscalamientos, leerPedidos } from "@/mastra/datos";
 import { comprobantesPorValidar } from "@/mastra/pagos";
+import { puede } from "@/panel/permisos";
 import { sesionActual } from "@/panel/sesion";
-import { aprobar, atender, rechazar, salir } from "./acciones";
+import { ahoraLocal, citasPorConfirmar, citasProximas, configDeAgenda, nombreDeFecha } from "@/mastra/agenda";
+import { aprobar, atender, cancelarCita, confirmarCita, rechazar, salir } from "./acciones";
 
 export const metadata = { title: "Panel · Nova" };
 
@@ -29,12 +31,15 @@ async function Contenido() {
   const sesion = await sesionActual();
   if (!sesion) redirect("/panel/login");
   const TENANT = sesion.tenantId;
+  const veePagos = puede(sesion.rol, "pagos"); // un vendedor no ve ni aprueba pagos
 
   const [porValidar, pedidos, escalamientos] = await Promise.all([
-    comprobantesPorValidar(TENANT),
+    veePagos ? comprobantesPorValidar(TENANT) : Promise.resolve([]),
     leerPedidos(TENANT),
     leerEscalamientos(TENANT),
   ]);
+  const { cfg: agenda } = await configDeAgenda(TENANT);
+  const [citasPendientes, citasConfirmadas] = agenda.activa ? await Promise.all([citasPorConfirmar(TENANT), citasProximas(TENANT, ahoraLocal(agenda.zona).fecha)]) : [[], []];
   const abiertos = escalamientos.filter((e) => e.estado === "abierto");
   const recientes = [...pedidos].reverse().slice(0, 10);
 
@@ -51,6 +56,7 @@ async function Contenido() {
         </form>
       </header>
 
+      {veePagos && (
       <section>
         <h2 className="mb-3 text-lg font-semibold">Pagos por validar ({porValidar.length})</h2>
         {porValidar.length === 0 && <p className="rounded bg-white p-4 text-sm text-neutral-500">No hay comprobantes pendientes.</p>}
@@ -96,6 +102,7 @@ async function Contenido() {
           })}
         </div>
       </section>
+      )}
 
       <section>
         <h2 className="mb-3 text-lg font-semibold">Casos para una persona ({abiertos.length})</h2>
@@ -116,6 +123,27 @@ async function Contenido() {
           ))}
         </div>
       </section>
+
+      {agenda.activa && (
+        <section>
+          <h2 className="mb-3 text-lg font-semibold">Visitas y recojos por confirmar ({citasPendientes.length})</h2>
+          {citasPendientes.length === 0 && <p className="rounded bg-white p-4 text-sm text-neutral-500">No hay citas pendientes.{citasConfirmadas.length > 0 ? ` Próximas confirmadas: ${citasConfirmadas.length}.` : ""}</p>}
+          <div className="space-y-3">
+            {citasPendientes.map((c) => (
+              <article key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white p-4 text-sm shadow-sm">
+                <p>
+                  <strong>{c.tipo === "recojo" ? "Recojo" : "Visita"}</strong> · {nombreDeFecha(c.fecha)} a las {c.hora}
+                  {c.pedidoCodigo ? ` · pedido ${c.pedidoCodigo}` : ""} <span className="text-neutral-500">· cliente {c.resourceId}</span>
+                </p>
+                <span className="flex gap-2">
+                  <form action={confirmarCita.bind(null, c.id)}><button className="rounded bg-emerald-700 px-3 py-1.5 text-white">Confirmar</button></form>
+                  <form action={cancelarCita.bind(null, c.id)}><button className="rounded bg-red-700 px-3 py-1.5 text-white">Cancelar</button></form>
+                </span>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section>
         <h2 className="mb-3 text-lg font-semibold">Pedidos recientes</h2>

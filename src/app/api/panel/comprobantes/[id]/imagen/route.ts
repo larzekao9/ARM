@@ -1,11 +1,13 @@
 import { ImagenInvalida, leerImagenPrivada } from "@/mastra/almacen";
 import { leerComprobanteDe } from "@/mastra/pagos";
+import { puede } from "@/panel/permisos";
 import { sesionActual } from "@/panel/sesion";
 
 /** Las imágenes de comprobantes son PRIVADAS: solo se sirven a una persona con sesión del panel. */
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const sesion = await sesionActual();
   if (!sesion) return new Response("No autorizado", { status: 401 });
+  if (!puede(sesion.rol, "pagos")) return new Response("No permitido para su rol", { status: 403 });
   const id = Number((await params).id);
   if (!Number.isInteger(id)) return new Response("No encontrado", { status: 404 });
 

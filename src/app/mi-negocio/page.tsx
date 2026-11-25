@@ -5,12 +5,15 @@ import { Suspense, type ReactNode } from "react";
 import { db, schema } from "@/db";
 import { horarioVacio, type Horario } from "@/mastra/configuracion";
 import { sesionActual } from "@/panel/sesion";
-import { despublicar, publicar } from "./acciones";
+import { despublicar, eliminarConocimiento, publicar, publicarConocimiento, quitarEquipo } from "./acciones";
 import Asistente from "./asistente";
 import { pendientesEnTexto } from "@/mastra/configurador";
-import { BotonesCatalogo, FormEnvios, FormHorario, FormNegocio, FormPagos, FormSubirCatalogo, FormUbicacion, TablaBorrador } from "./formularios";
+import { BotonesCatalogo, FormConocimiento, FormEnvios, FormEquipo, FormHorario, FormNegocio, FormPagos, FormSubirCatalogo, FormUbicacion, TablaBorrador } from "./formularios";
 import { contarBorrador, listarBorrador } from "@/mastra/catalogo";
+import { listarFuentes } from "@/mastra/conocimiento";
 import { salir } from "../panel/acciones";
+import { listarEquipo } from "@/panel/cuentas";
+import { puede } from "@/panel/permisos";
 
 export const metadata = { title: "Mi negocio · Nova" };
 
@@ -40,12 +43,15 @@ function Tarjeta({ titulo, hecho, abierta, ayuda, children }: { titulo: string; 
 async function Contenido() {
   const sesion = await sesionActual();
   if (!sesion) redirect("/panel/login");
+  if (!puede(sesion.rol, "config")) redirect("/panel"); // un vendedor no configura el negocio
 
   const [n] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, sesion.tenantId));
   if (!n) redirect("/panel/login");
   const [{ productos }] = await db.select({ productos: count() }).from(schema.productos).where(eq(schema.productos.tenantId, n.tenantId));
   const borrador = await listarBorrador(n.tenantId);
   const pendientes = await contarBorrador(n.tenantId);
+  const fuentes = await listarFuentes(n.tenantId);
+  const equipo = await listarEquipo(n.tenantId);
   const zonas = await db.select().from(schema.zonasEnvio).where(eq(schema.zonasEnvio.tenantId, n.tenantId));
 
   const config = n.config as Record<string, any>;
@@ -103,7 +109,7 @@ async function Contenido() {
         <Asistente pendientesIniciales={pendientesEnTexto(ob, productos > 0)} />
 
         <Tarjeta titulo="1. Su negocio" hecho={estado.negocio} ayuda="Nombre, rubro, nombre y tono de su agente">
-          <FormNegocio nombre={n.nombre} rubro={config.negocio?.rubro ?? ""} ciudad={config.negocio?.ciudad ?? ""} agente={config.agente?.nombre ?? "Nova"} tono={config.agente?.tono ?? ""} controlaStock={config.inventario?.controla_stock !== false} />
+          <FormNegocio nombre={n.nombre} rubro={config.negocio?.rubro ?? ""} ciudad={config.negocio?.ciudad ?? ""} agente={config.agente?.nombre ?? "Nova"} tono={config.agente?.tono ?? ""} controlaStock={config.inventario?.controla_stock !== false} agenda={config.agenda?.activa !== false} />
         </Tarjeta>
 
         <Tarjeta titulo="2. Horario de atención" hecho={estado.horario} ayuda="Cuándo responde su equipo y cuándo se puede recoger">
@@ -133,6 +139,40 @@ async function Contenido() {
 
         <Tarjeta titulo="6. Entrega" hecho={estado.envios} ayuda="Recojo en tienda o delivery, y sus costos por zona">
           <FormEnvios delivery={config.entrega?.delivery ?? false} zonas={zonas.map((z) => ({ nombre: z.nombre, costo: z.costoBs }))} />
+        </Tarjeta>
+
+        <Tarjeta titulo="7. Políticas y preguntas frecuentes" hecho={fuentes.some((x) => x.estado === "publicado")} abierta={false} ayuda="Opcional: garantías, devoluciones, plazos… para que Nova responda con sus reglas reales">
+          {fuentes.length > 0 && (
+            <ul className="mb-4 space-y-2">
+              {fuentes.map((x) => (
+                <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-neutral-200 p-2 text-sm">
+                  <span>
+                    <strong>{x.titulo}</strong> <span className="text-xs text-neutral-500">· {x.fragmentos} partes · {x.tipo}</span>
+                    <span className={`ml-2 rounded px-2 py-0.5 text-xs ${x.estado === "publicado" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>{x.estado === "publicado" ? "Publicado" : "Borrador"}</span>
+                  </span>
+                  <span className="flex gap-2">
+                    {x.estado !== "publicado" && (
+                      <form action={publicarConocimiento}><input type="hidden" name="id" value={x.id} /><button className="rounded bg-[#075e54] px-3 py-1 text-xs text-white">Publicar</button></form>
+                    )}
+                    <form action={eliminarConocimiento}><input type="hidden" name="id" value={x.id} /><button className="rounded border border-red-300 px-3 py-1 text-xs text-red-700">Eliminar</button></form>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <FormConocimiento />
+        </Tarjeta>
+
+        <Tarjeta titulo="8. Mi equipo" hecho={equipo.length > 1} abierta={false} ayuda="Personas que atienden los casos y citas (sin acceso a pagos ni a la configuración)">
+          <ul className="mb-4 space-y-2">
+            {equipo.map((p) => (
+              <li key={p.id} className="flex items-center justify-between rounded border border-neutral-200 p-2 text-sm">
+                <span><strong>{p.nombre}</strong> <span className="text-xs text-neutral-500">· {p.email} · {p.rol === "vendedor" ? "vendedor" : "dueño"}</span></span>
+                {p.rol === "vendedor" && <form action={quitarEquipo}><input type="hidden" name="id" value={p.id} /><button className="rounded border border-red-300 px-3 py-1 text-xs text-red-700">Quitar</button></form>}
+              </li>
+            ))}
+          </ul>
+          <FormEquipo />
         </Tarjeta>
       </main>
     </div>
