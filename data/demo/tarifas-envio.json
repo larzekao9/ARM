@@ -1,0 +1,12 @@
+{
+  "moneda": "Bs",
+  "zonas": [
+    { "id": "centro", "nombre": "Centro", "costo_bs": 10, "descripcion": "Zona céntrica y alrededores de la plaza principal." },
+    { "id": "norte", "nombre": "Zona Norte", "costo_bs": 20, "descripcion": "Barrios del norte hasta el segundo anillo." },
+    { "id": "sur", "nombre": "Zona Sur", "costo_bs": 25, "descripcion": "Barrios del sur y la avenida de circunvalación." }
+  ],
+  "recojo": {
+    "direccion": "Av. Comercio #123, esquina calle Sucre (datos de ejemplo)",
+    "horario": "Lunes a viernes 8:00 a 18:30, sábados 8:00 a 13:00"
+  }
+}

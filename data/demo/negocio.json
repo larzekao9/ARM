@@ -1,0 +1,35 @@
+{
+  "tenantId": "demo",
+  "negocio": {
+    "nombre": "Ferretería El Tornillo Feliz",
+    "rubro": "ferretería",
+    "ciudad": "Santa Cruz (ejemplo)",
+    "moneda": "Bs"
+  },
+  "agente": {
+    "nombre": "Nova",
+    "tono": "Cercano y respetuoso, trato de usted, español de Bolivia, sin exceso de emojis. Mensajes cortos y completos."
+  },
+  "horario_atencion": {
+    "texto": "Lunes a viernes 8:00 a 18:30, sábados 8:00 a 13:00",
+    "fuera_de_horario": "Nova atiende las 24 horas, pero las personas del equipo responden de forma directa solo en horario de atención."
+  },
+  "metodos_pago": [
+    {
+      "tipo": "qr",
+      "nombre": "Pago con QR",
+      "detalle": "QR interbancario a nombre de Ferretería El Tornillo Feliz S.R.L. (datos de ejemplo)"
+    },
+    {
+      "tipo": "transferencia",
+      "nombre": "Transferencia bancaria",
+      "detalle": "Banco Ejemplo, cuenta corriente 000-0000000-0-00, titular Ferretería El Tornillo Feliz S.R.L., NIT 0000000000 (datos de ejemplo)"
+    }
+  ],
+  "politicas": {
+    "mayoreo_desde_unidades_default": 5,
+    "mayoreo": "Cada producto tiene su umbral de mayoreo (campo precio_mayoreo_desde_unidades del catálogo). Desde ese número de unidades, o ante un pedido grande, lo decide una persona: Nova no fija precio especial.",
+    "descuentos": "Nova no ofrece ni negocia descuentos. Los decide una persona.",
+    "pago": "Nova nunca confirma pagos: una persona valida el comprobante."
+  }
+}
