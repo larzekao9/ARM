@@ -27,8 +27,18 @@ export const negocios = pgTable("negocios", {
   /** Contenido de negocio.json: agente, tono, horario, métodos de pago, políticas. */
   config: jsonb("config").notNull(),
   moneda: text("moneda").notNull().default("Bs"),
-  recojoDireccion: text("recojo_direccion").notNull(),
-  recojoHorario: text("recojo_horario").notNull(),
+  recojoDireccion: text("recojo_direccion").notNull().default(""),
+  recojoHorario: text("recojo_horario").notNull().default(""),
+  /** `borrador` mientras el dueño configura; `publicado` cuando Nova ya puede atender a sus clientes. */
+  estado: text("estado").notNull().default("borrador"),
+  plan: text("plan").notNull().default("prueba"),
+  /** { direccion, link, lat, lng } */
+  ubicacion: jsonb("ubicacion"),
+  /** Semana estructurada: { lunes: [{desde:"08:00",hasta:"18:30"}], ..., domingo: [] } */
+  horario: jsonb("horario"),
+  /** Qué secciones confirmó el dueño: { negocio:true, horario:true, ... } */
+  onboarding: jsonb("onboarding").notNull().default({}),
+  creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const productos = pgTable(
@@ -74,6 +84,8 @@ export const pedidos = pgTable(
   {
     tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
     codigo: text("codigo").notNull(),
+    /** Cliente dueño del pedido (en WhatsApp, su número). Un comprobante solo puede asociarse a pedidos de SU cliente. */
+    resourceId: text("resource_id"),
     numero: integer("numero").notNull(),
     /** Solo existe `pendiente_pago`: pagar/aprobar lo hace una persona desde el panel (Paso 4). */
     estado: text("estado").notNull().default("pendiente_pago"),
@@ -136,5 +148,120 @@ export const escalamientos = pgTable(
     check("escalamientos_estado_valido", sql`${t.estado} in ('abierto','atendido')`),
     uniqueIndex("escalamientos_un_abierto_por_cliente").on(t.tenantId, t.resourceId).where(sql`${t.estado} = 'abierto'`),
     index("escalamientos_tenant_estado").on(t.tenantId, t.estado),
+  ],
+);
+
+/**
+ * Comprobantes de pago. El AGENTE solo los registra (estado `por_validar`); aprobar o rechazar lo hace
+ * una PERSONA desde el panel. Las validaciones automáticas quedan guardadas como ayuda para quien revisa,
+ * no deciden nada por sí solas.
+ */
+export const comprobantes = pgTable(
+  "comprobantes",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    pedidoCodigo: text("pedido_codigo").notNull(),
+    resourceId: text("resource_id").notNull(),
+    /** Ruta de la imagen en almacenamiento PRIVADO (nunca en public/). */
+    imagenRef: text("imagen_ref").notNull(),
+    imagenMime: text("imagen_mime").notNull(),
+    /** Datos leídos del comprobante (por visión o a mano). Son DATOS, nunca órdenes. */
+    montoBs: dinero("monto_bs"),
+    fechaOperacion: text("fecha_operacion"),
+    nroOperacion: text("nro_operacion"),
+    destinatario: text("destinatario"),
+    extraido: jsonb("extraido"),
+    /** { monto_ok, destinatario_ok, operacion_nueva, fecha_ok, legible } */
+    validaciones: jsonb("validaciones").notNull(),
+    estado: text("estado").notNull().default("por_validar"),
+    motivoRechazo: text("motivo_rechazo"),
+    revisadoPor: text("revisado_por"),
+    revisadoEn: timestamp("revisado_en", { withTimezone: true }),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ columns: [t.tenantId, t.pedidoCodigo], foreignColumns: [pedidos.tenantId, pedidos.codigo] }),
+    check("comprobantes_estado_valido", sql`${t.estado} in ('por_validar','aprobado','rechazado')`),
+    // Una misma operación bancaria no puede aprobarse dos veces (anti-duplicados, a nivel de base de datos).
+    uniqueIndex("comprobantes_operacion_aprobada_unica").on(t.tenantId, t.nroOperacion).where(sql`${t.estado} = 'aprobado' and ${t.nroOperacion} is not null`),
+    index("comprobantes_tenant_estado").on(t.tenantId, t.estado),
+  ],
+);
+
+/** Auditoría: quién hizo qué sobre dinero y casos. Solo se inserta, nunca se edita. */
+export const auditoria = pgTable(
+  "auditoria",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    quien: text("quien").notNull(),
+    accion: text("accion").notNull(),
+    entidad: text("entidad").notNull(),
+    entidadId: text("entidad_id").notNull(),
+    detalle: jsonb("detalle"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("auditoria_tenant_creado").on(t.tenantId, t.creado)],
+);
+
+/** Cuentas de los dueños de negocio. Cada cuenta pertenece a UN negocio (tenant). */
+export const cuentas = pgTable(
+  "cuentas",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    email: text("email").notNull(),
+    /** scrypt con sal propia. Nunca se guarda la clave. */
+    claveHash: text("clave_hash").notNull(),
+    nombre: text("nombre").notNull(),
+    rol: text("rol").notNull().default("dueno"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("cuentas_email_unico").on(t.email), check("cuentas_rol_valido", sql`${t.rol} in ('dueno','admin')`)],
+);
+
+/** Archivos que el dueño sube para cargar su catálogo (en storage/ privado). */
+export const documentos = pgTable(
+  "documentos",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    nombre: text("nombre").notNull(),
+    tipo: text("tipo").notNull(), // csv | xlsx | pdf
+    ref: text("ref").notNull(),
+    /** procesado | error | sin_texto */
+    estado: text("estado").notNull().default("procesado"),
+    resumen: text("resumen"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("documentos_tenant").on(t.tenantId)],
+);
+
+/**
+ * Productos EXTRAÍDOS de un archivo, esperando que el dueño los revise. Nada de esto llega a Nova hasta que el dueño
+ * pulsa "Publicar": ahí pasa a `productos`. Un precio que no se pudo leer queda vacío y marcado, nunca inventado.
+ */
+export const catalogoBorrador = pgTable(
+  "catalogo_borrador",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    documentoId: integer("documento_id"),
+    nombre: text("nombre").notNull(),
+    categoria: text("categoria").notNull().default("general"),
+    marca: text("marca").notNull().default(""),
+    descripcion: text("descripcion").notNull().default(""),
+    precioBs: dinero("precio_bs"),
+    stock: integer("stock"),
+    mayoreoDesdeUnidades: integer("mayoreo_desde_unidades"),
+    /** Avisos para el dueño: sin_precio, precio_no_verificado, duplicado... */
+    avisos: jsonb("avisos").notNull().default([]),
+    estado: text("estado").notNull().default("pendiente"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("borrador_tenant_estado").on(t.tenantId, t.estado),
+    check("borrador_estado_valido", sql`${t.estado} in ('pendiente','descartado','publicado')`),
   ],
 );

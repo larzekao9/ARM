@@ -15,6 +15,20 @@
       "when": 1795568381053,
       "tag": "0001_living_eddie_brock",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795572299377,
+      "tag": "0002_lazy_patriot",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795577924025,
+      "tag": "0003_wide_the_call",
+      "breakpoints": true
     }
   ]
 }

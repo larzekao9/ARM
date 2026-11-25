@@ -24,6 +24,8 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
 
   await db.transaction(async (tx) => {
     // Orden por claves foráneas: hijos primero.
+    await tx.delete(schema.comprobantes).where(eq(schema.comprobantes.tenantId, tenantId));
+    await tx.delete(schema.auditoria).where(eq(schema.auditoria.tenantId, tenantId));
     await tx.delete(schema.escalamientos).where(eq(schema.escalamientos.tenantId, tenantId));
     await tx.delete(schema.pedidoItems).where(eq(schema.pedidoItems.tenantId, tenantId));
     await tx.delete(schema.pedidos).where(eq(schema.pedidos.tenantId, tenantId));
@@ -37,6 +39,9 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
       nombre: negocio.negocio.nombre,
       config: { ...negocio, tenantId },
       moneda: tarifas.moneda ?? negocio.negocio.moneda ?? "Bs",
+      estado: "publicado",
+      ubicacion: { direccion: tarifas.recojo.direccion, link: "", lat: null, lng: null },
+      onboarding: { negocio: true, horario: true, ubicacion: true, pagos: true, envios: true },
       recojoDireccion: tarifas.recojo.direccion,
       recojoHorario: tarifas.recojo.horario,
     });
