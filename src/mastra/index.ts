@@ -1,12 +1,12 @@
 import { Mastra } from "@mastra/core";
-import { LibSQLStore } from "@mastra/libsql";
+import { PostgresStore } from "@mastra/pg";
 import { nova } from "./agents/nova";
-import { raizProyecto } from "./raiz";
 
-// Ruta absoluta: Studio y Next.js comparten la misma base local de memoria.
-const dbUrl = `file:${raizProyecto()}/mastra.db`;
+// La memoria de conversación (hilos y mensajes) vive en el mismo Postgres que el negocio (tablas mastra_*),
+// así Studio, el chat web y los scripts comparten historial y sobrevive a los despliegues.
+const connectionString = process.env.DATABASE_URL?.trim() || "postgresql://localhost:5432/nova";
 
 export const mastra = new Mastra({
   agents: { nova },
-  storage: new LibSQLStore({ id: "nova-storage", url: dbUrl }),
+  storage: new PostgresStore({ id: "nova-storage", connectionString }),
 });

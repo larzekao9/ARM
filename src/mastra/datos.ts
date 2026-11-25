@@ -45,6 +45,10 @@ export type Pedido = {
   creado: string;
 };
 
+/** Stock que se guarda cuando el negocio NO lleva control de stock: Nova no dirá cuántas unidades hay. */
+export const SIN_CONTROL_STOCK = 100_000;
+export const hayControlDeStock = (stock: number) => stock < SIN_CONTROL_STOCK;
+
 /** Dinero con 2 decimales, siempre calculado en código. */
 export const redondear = (n: number) => Math.round(n * 100) / 100;
 
@@ -133,7 +137,7 @@ export class StockInsuficiente extends Error {
  */
 export async function guardarPedido(
   tenantId: string,
-  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId">,
+  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & { resourceId?: string | null },
 ): Promise<Pedido> {
   return db.transaction(async (tx) => {
     // Orden fijo por id: dos pedidos a la vez no se bloquean entre sí (sin deadlocks).
@@ -168,6 +172,7 @@ export async function guardarPedido(
       .values({
         tenantId,
         codigo,
+        resourceId: datos.resourceId ?? null,
         numero: ultimo,
         estado: "pendiente_pago",
         tipoEntrega: datos.tipoEntrega,

@@ -12,7 +12,16 @@ const DEFAULT_MODEL = "ollama/qwen3:8b";
 const DEFAULT_OLLAMA_URL = "http://localhost:11434/api";
 
 export function resolveModel() {
-  const spec = process.env.NOVA_MODEL?.trim() || DEFAULT_MODEL;
+  return resolveSpec(process.env.NOVA_MODEL?.trim() || DEFAULT_MODEL);
+}
+
+/** Modelo con VISIÓN para leer comprobantes (NOVA_VISION_MODEL). Sin la variable, no hay lectura automática. */
+export function resolveVisionModel() {
+  const spec = process.env.NOVA_VISION_MODEL?.trim();
+  return spec ? resolveSpec(spec) : null;
+}
+
+function resolveSpec(spec: string) {
 
   if (spec.startsWith("ollama/")) {
     const ollama = createOllama({
