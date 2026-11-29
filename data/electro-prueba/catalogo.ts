@@ -7,10 +7,10 @@ export type Fila = [string, string, string, string, number, number, number, Reco
 
 export const FILAS: Fila[] = [
   // ---- línea blanca ----
-  ["Refrigerador LG 300L No Frost", "línea blanca", "LG", "300 litros, No Frost, color gris, clase A.", 3299, 8, 5, { capacidad: "300 L", color: "gris", garantia: "12 meses", voltaje: "220 V" }],
+  ["Refrigerador LG 300L No Frost", "línea blanca", "LG", "300 litros, No Frost, color gris, clase A.", 3299, 8, 5, { capacidad: "300 L", color: "gris", alto: "172 cm", ancho: "60 cm", fondo: "66 cm", consumo: "38 kWh/mes", garantia: "12 meses", voltaje: "220 V" }],
   ["Refrigerador Samsung 420L Twin Cooling", "línea blanca", "Samsung", "420 litros, dos puertas, dispensador de agua, inverter.", 5890, 4, 5, { capacidad: "420 L", color: "inox", garantia: "24 meses", voltaje: "220 V" }],
   ["Refrigerador Electrolux 250L Frost Free", "línea blanca", "Electrolux", "250 litros, Frost Free, blanco, ideal para 2 a 3 personas.", 2650, 6, 5, { capacidad: "250 L", color: "blanco", garantia: "12 meses", voltaje: "220 V" }],
-  ["Refrigerador Mabe 180L una puerta", "línea blanca", "Mabe", "180 litros, una puerta, deshielo manual, económico.", 1790, 11, 5, { capacidad: "180 L", color: "blanco", garantia: "12 meses", voltaje: "220 V" }],
+  ["Refrigerador Mabe 180L una puerta", "línea blanca", "Mabe", "180 litros, una puerta, deshielo manual, económico.", 1790, 11, 5, { capacidad: "180 L", color: "blanco", alto: "128 cm", ancho: "55 cm", fondo: "58 cm", consumo: "32 kWh/mes", garantia: "12 meses", voltaje: "220 V" }],
   ["Congelador horizontal Midea 300L", "línea blanca", "Midea", "300 litros, tapa dura, doble función congelador/refrigerador.", 3150, 3, 5, { capacidad: "300 L", color: "blanco", garantia: "12 meses", voltaje: "220 V" }],
   ["Frigobar Daewoo 90L", "línea blanca", "Daewoo", "90 litros, compacto, para oficina o habitación.", 1250, 9, 5, { capacidad: "90 L", color: "negro", garantia: "12 meses", voltaje: "220 V" }],
   ["Lavadora Samsung 8kg", "línea blanca", "Samsung", "Carga superior de 8 kg, 10 programas.", 2850, 7, 5, { capacidad: "8 kg", tipo: "carga superior", garantia: "12 meses", voltaje: "220 V" }],

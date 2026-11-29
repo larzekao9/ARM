@@ -2,12 +2,15 @@
 // Uso: npm run db:electro-prueba   (borra y recarga los datos de ESE negocio; no toca los demás)
 import { and, eq } from "drizzle-orm";
 import { CUENTAS_PRUEBA, NEGOCIO_PRUEBA } from "../data/electro-prueba/cuenta";
-import { FILAS } from "../data/electro-prueba/catalogo";
+import { FILAS as FILAS_BASE } from "../data/electro-prueba/catalogo";
+import { FILAS_AMPLIADAS } from "../data/electro-prueba/catalogo-ampliado";
 import { POLITICAS } from "../data/electro-prueba/politicas";
 import { db, pool, schema } from "../src/db";
 import { crearFuente, publicarFuente } from "../src/mastra/conocimiento";
 import { idDeZona } from "../src/mastra/configuracion";
 import { hashClave } from "../src/panel/cuentas";
+
+const FILAS = [...FILAS_BASE, ...FILAS_AMPLIADAS];
 
 async function main() {
   const dueno = CUENTAS_PRUEBA[0];
@@ -24,7 +27,18 @@ async function main() {
   const config = {
     tenantId,
     negocio: { nombre: n.nombre, rubro: n.rubro, ciudad: n.ciudad, moneda: "Bs" },
-    agente: { nombre: "Nova", tono: "Cercano y respetuoso, trato de usted, mensajes cortos y completos, sin exceso de emojis." },
+    agente: {
+      nombre: "Nova",
+      tono: "Asesor técnico y confiable en electrodomésticos y tecnología: formal, claro, enfocado en especificaciones técnicas reales (capacidad, potencia, voltaje 220V, garantía) y trato de usted impecable.",
+      estilo: {
+        preset: "tecnico",
+        formalidad: "usted",
+        detalle: "detallado",
+        emojis: "moderado",
+        saludo: "¡Hola! Bienvenido a ElectroHogar Santa Cruz 👋 ¿En qué electrodoméstico o equipo puedo asesorarle hoy?",
+        instrucciones_extra: "Mencione siempre que los equipos cuentan con garantía de fábrica y funcionan con 220 voltios.",
+      },
+    },
     horario_atencion: { texto: n.horarioTexto, fuera_de_horario: "Nova atiende las 24 horas; las personas del equipo responden en horario de atención." },
     metodos_pago: [
       { tipo: "qr", nombre: "Pago con QR", detalle: "QR a nombre de Marta Rojas (datos de ejemplo)" },

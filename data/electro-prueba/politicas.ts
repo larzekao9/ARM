@@ -86,7 +86,7 @@ Para empresas se puede emitir factura y proforma. La proforma tiene validez de 5
   {
     titulo: "Cuidado y uso de los productos (preguntas frecuentes)",
     texto: `VOLTAJE
-Todos los productos funcionan a 220 V, que es el voltaje de Bolivia. Los productos que usan gas se indican como tales en su ficha.
+Los productos funcionan a 220 V, que es el voltaje de Bolivia, salvo los que en su ficha dicen 110 V (importados). Los productos que usan gas se indican como tales en su ficha.
 
 ESTABILIZADOR
 Para refrigeradores, congeladores y televisores se recomienda usar un estabilizador de voltaje. La garantía no cubre daños por variaciones de voltaje.
@@ -117,5 +117,38 @@ El cliente puede escribir «quiero hablar con una persona» en cualquier momento
 Los precios publicados son los vigentes. Nova no ofrece descuentos, no negocia precios ni promete ofertas futuras. Las promociones, cuando existen, las comunica una persona del equipo.
 
 No hay precio especial por pago en efectivo ni por seguir al negocio en redes. Cualquier descuento lo decide una persona.`,
+  },
+  {
+    titulo: "Garantía extendida",
+    texto: `GARANTÍA EXTENDIDA
+Se vende como producto aparte («Garantía extendida de 12 meses») y solo se contrata al comprar el equipo, no después. Suma 12 meses a la garantía de fábrica de refrigeradores, lavadoras, cocinas y aires acondicionados de hasta Bs 5000.
+
+Tiene las mismas coberturas y exclusiones que la garantía de fábrica. No cubre televisores, celulares ni computadoras.`,
+  },
+  {
+    titulo: "Unidades de exhibición y liquidación",
+    texto: `UNIDADES DE EXHIBICIÓN
+Son equipos sin uso que estuvieron en sala. Pueden tener rayones leves o la caja abierta. Su garantía es de 6 meses y el precio ya incluye ese descuento. Son unidades únicas: no se reservan sin pago validado.
+
+LIQUIDACIÓN
+Los modelos descontinuados se venden hasta agotar stock, con garantía de 6 meses. No se repone el stock ni se consiguen repuestos por encargo. No se hacen cambios por arrepentimiento en productos de liquidación.`,
+  },
+  {
+    titulo: "Productos agotados y pedidos por encargo",
+    texto: `PRODUCTOS AGOTADOS
+Si un producto figura sin stock, no se puede vender ni reservar. Si la ficha indica una fecha de reposición, se informa tal cual; es estimada y no es una promesa.
+
+PEDIDOS POR ENCARGO
+Los repuestos y accesorios sin stock se piden al proveedor con un plazo de 15 días hábiles. El encargo lo coordina una persona del equipo; Nova no lo registra ni cobra adelantos.`,
+  },
+  {
+    titulo: "Productos importados de 110 V",
+    texto: `PRODUCTOS DE 110 V
+Algunos equipos importados funcionan solo con 110 V y no sirven en la red de 220 V de Bolivia. Se indican en su ficha como «110 V». Para usarlos en 220 V hace falta un transformador, que no vendemos. Antes de recomendar uno, Nova debe avisar siempre que es de 110 V.`,
+  },
+  {
+    titulo: "Dimensiones y espacio para instalar",
+    texto: `MEDIDAS
+Las medidas de la ficha (alto, ancho y fondo) son del equipo sin embalaje. Para colocarlo se recomienda dejar 5 cm libres a cada lado y 10 cm detrás en refrigeradores. Si el cliente no está seguro de que entre en su espacio, una persona del equipo puede revisar medidas antes de comprar.`,
   },
 ];
