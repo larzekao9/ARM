@@ -24,6 +24,8 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
 
   await db.transaction(async (tx) => {
     // Orden por claves foráneas: hijos primero.
+    await tx.delete(schema.clientes).where(eq(schema.clientes.tenantId, tenantId));
+    await tx.delete(schema.movimientosStock).where(eq(schema.movimientosStock.tenantId, tenantId));
     await tx.delete(schema.citas).where(eq(schema.citas.tenantId, tenantId));
     await tx.delete(schema.fragmentos).where(eq(schema.fragmentos.tenantId, tenantId));
     await tx.delete(schema.fuentesConocimiento).where(eq(schema.fuentesConocimiento.tenantId, tenantId));

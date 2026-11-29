@@ -177,7 +177,7 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
         .where(eq(schema.comprobantes.id, id));
       await tx
         .update(schema.pedidos)
-        .set({ estado: "pagado" })
+        .set({ estado: "pagado", pagadoEn: new Date() })
         .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, c.pedidoCodigo)));
       await auditar(tx, tenantId, usuario, "comprobante_aprobado", id, { pedido: c.pedidoCodigo, validaciones: c.validaciones });
       return { ok: true as const, pedidoCodigo: c.pedidoCodigo };

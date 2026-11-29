@@ -103,7 +103,7 @@ export async function publicarBorrador(tenantId: string, maxProductos: number): 
     const omitidos = filas.length - listas.length;
     if (listas.length === 0) return { ok: false as const, error: "Ningún producto tiene precio todavía. Complete los precios y vuelva a publicar." };
 
-    const existentes = await tx.select({ id: schema.productos.id, nombre: schema.productos.nombre }).from(schema.productos).where(eq(schema.productos.tenantId, tenantId));
+    const existentes = await tx.select({ id: schema.productos.id, nombre: schema.productos.nombre, stock: schema.productos.stock }).from(schema.productos).where(eq(schema.productos.tenantId, tenantId));
     const porNombre = new Map(existentes.map((e) => [norm(e.nombre), e.id]));
     let siguiente = existentes.reduce((m, e) => Math.max(m, Number(/^P-(\d+)$/.exec(e.id)?.[1] ?? 0)), 0) + 1;
 
@@ -133,11 +133,19 @@ export async function publicarBorrador(tenantId: string, maxProductos: number): 
       if (idExistente) {
         // Se conserva el nombre que ya tenía (bien escrito); se actualiza lo demás.
         const { nombre: _conservar, ...resto } = valores;
-        await tx.update(schema.productos).set(resto).where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, idExistente)));
+        // Al volver a publicar, un producto descontinuado vuelve a estar activo (el dueño lo está cargando de nuevo).
+        await tx.update(schema.productos).set({ ...resto, activo: true }).where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, idExistente)));
+        const antes = existentes.find((e) => e.id === idExistente);
+        if (controlaStock && antes && antes.stock < SIN_CONTROL_STOCK && antes.stock !== resto.stock) {
+          await tx.insert(schema.movimientosStock).values({ tenantId, productoId: idExistente, tipo: "carga", cantidad: resto.stock - antes.stock, stockDespues: resto.stock, motivo: "catálogo publicado", usuario: "dueno" });
+        }
         if (!vistosEnEstaTanda.has(clave)) actualizados++;
       } else {
         const id = `P-${String(siguiente++).padStart(4, "0")}`;
         await tx.insert(schema.productos).values({ tenantId, id, ...valores });
+        if (controlaStock && valores.stock > 0) {
+          await tx.insert(schema.movimientosStock).values({ tenantId, productoId: id, tipo: "carga", cantidad: valores.stock, stockDespues: valores.stock, motivo: "producto nuevo", usuario: "dueno" });
+        }
         porNombre.set(clave, id);
         nuevos++;
       }

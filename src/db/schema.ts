@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   uniqueIndex,
@@ -55,11 +56,39 @@ export const productos = pgTable(
     mayoreoDesdeUnidades: integer("precio_mayoreo_desde_unidades").notNull(),
     /** Atributos propios del rubro (medida, talla, voltaje...): { "medida": "1/2 pulgada" }. Texto corto, nunca órdenes. */
     atributos: jsonb("atributos").notNull().default({}),
+    /** false = descontinuado: Nova ya no lo ofrece ni lo vende, pero los pedidos viejos que lo incluyen siguen intactos. */
+    activo: boolean("activo").notNull().default(true),
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.id] }),
     check("productos_stock_no_negativo", sql`${t.stock} >= 0`),
     check("productos_precio_positivo", sql`${t.precioBs} >= 0`),
+  ],
+);
+
+/**
+ * Libro de movimientos de stock: cada cambio del stock deja una línea (cantidad con signo + stock resultante).
+ * Tipos: reserva (pedido creado) · liberacion (pedido cancelado/vencido/reemplazado) · entrada (llegó mercadería)
+ * · salida (venta en tienda, merma, rotura) · ajuste (conteo físico: fija el stock) · carga (import del catálogo).
+ */
+export const movimientosStock = pgTable(
+  "movimientos_stock",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    productoId: text("producto_id").notNull(),
+    tipo: text("tipo").notNull(),
+    cantidad: integer("cantidad").notNull(),
+    stockDespues: integer("stock_despues").notNull(),
+    /** Código de pedido u otra referencia. */
+    referencia: text("referencia"),
+    motivo: text("motivo"),
+    usuario: text("usuario").notNull().default("sistema"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("movimientos_tenant_producto").on(t.tenantId, t.productoId, t.creado),
+    check("movimientos_tipo_valido", sql`${t.tipo} in ('reserva','liberacion','entrada','salida','ajuste','carga')`),
   ],
 );
 
@@ -97,14 +126,36 @@ export const pedidos = pgTable(
     envioBs: dinero("envio_bs").notNull(),
     totalBs: dinero("total_bs").notNull(),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    /** Avance de la ENTREGA (solo tiene sentido con el pedido pagado): lo mueve una persona desde el panel. */
+    entregaEstado: text("entrega_estado").notNull().default("por_preparar"),
+    /** Dirección o referencia de delivery, tal como la escribió el cliente (dato, nunca orden). */
+    direccion: text("direccion"),
+    entregadoEn: timestamp("entregado_en", { withTimezone: true }),
+    /** Cuándo una persona aprobó el pago: de aquí salen las ventas por día. */
+    pagadoEn: timestamp("pagado_en", { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.codigo] }),
+    check("pedidos_entrega_estado_valido", sql`${t.entregaEstado} in ('por_preparar','preparando','listo_para_recoger','en_camino','entregado')`),
     unique("pedidos_tenant_numero").on(t.tenantId, t.numero),
     check("pedidos_estado_valido", sql`${t.estado} in ('pendiente_pago','por_validar','pagado','rechazado','cancelado')`),
     check("pedidos_entrega_valida", sql`${t.tipoEntrega} in ('recojo','delivery')`),
     check("pedidos_total_coherente", sql`${t.totalBs} = ${t.subtotalBs} + ${t.envioBs}`),
   ],
+);
+
+/** Ficha mínima del cliente (por negocio). `resourceId` = su número de WhatsApp. Base para la ficha CRM y para ARM. */
+export const clientes = pgTable(
+  "clientes",
+  {
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    resourceId: text("resource_id").notNull(),
+    nombre: text("nombre"),
+    direccion: text("direccion"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    actualizado: timestamp("actualizado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.resourceId] })],
 );
 
 export const pedidoItems = pgTable(
@@ -220,7 +271,7 @@ export const cuentas = pgTable(
     rol: text("rol").notNull().default("dueno"),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("cuentas_email_unico").on(t.email), check("cuentas_rol_valido", sql`${t.rol} in ('dueno','admin','vendedor')`)],
+  (t) => [uniqueIndex("cuentas_email_unico").on(t.email), check("cuentas_rol_valido", sql`${t.rol} in ('dueno','admin')`)],
 );
 
 /** Archivos que el dueño sube para cargar su catálogo (en storage/ privado). */

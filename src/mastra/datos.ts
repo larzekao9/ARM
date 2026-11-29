@@ -45,6 +45,9 @@ export type Pedido = {
   envio_bs: number;
   total_bs: number;
   creado: string;
+  /** Dirección de delivery que dio el cliente (si la dio). */
+  direccion?: string | null;
+  entregaEstado?: string;
 };
 
 /** Stock que se guarda cuando el negocio NO lleva control de stock: Nova no dirá cuántas unidades hay. */
@@ -58,7 +61,7 @@ export async function leerCatalogo(tenantId: string): Promise<Producto[]> {
   const filas = await db
     .select()
     .from(schema.productos)
-    .where(eq(schema.productos.tenantId, tenantId))
+    .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true)))
     .orderBy(asc(schema.productos.id));
   return filas.map((p) => ({
     id: p.id,
@@ -114,6 +117,8 @@ export async function leerPedidos(tenantId: string): Promise<Pedido[]> {
     envio_bs: c.envioBs,
     total_bs: c.totalBs,
     creado: c.creado.toISOString(),
+    direccion: c.direccion,
+    entregaEstado: c.entregaEstado,
     items: items
       .filter((i) => i.pedidoCodigo === c.codigo)
       .map((i) => ({
@@ -123,6 +128,59 @@ export async function leerPedidos(tenantId: string): Promise<Pedido[]> {
         precio_unitario_bs: i.precioUnitarioBs,
         subtotal_bs: i.subtotalBs,
       })),
+  }));
+}
+
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Anula un pedido `pendiente_pago` (sin comprobantes) y devuelve su stock, dejando el movimiento. No toca pedidos ya pagados ni por validar. */
+export async function anularPedidoPendiente(tx: Tx, tenantId: string, codigo: string, motivo = "pedido reemplazado"): Promise<boolean> {
+  const [p] = await tx
+    .update(schema.pedidos)
+    .set({ estado: "cancelado" })
+    .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, codigo), eq(schema.pedidos.estado, "pendiente_pago")))
+    .returning({ codigo: schema.pedidos.codigo });
+  if (!p) return false;
+  const items = await tx.select().from(schema.pedidoItems).where(and(eq(schema.pedidoItems.tenantId, tenantId), eq(schema.pedidoItems.pedidoCodigo, codigo)));
+  for (const i of [...items].sort((a, b) => a.productoId.localeCompare(b.productoId))) {
+    const [r] = await tx
+      .update(schema.productos)
+      .set({ stock: sql`case when ${schema.productos.stock} >= ${SIN_CONTROL_STOCK} then ${schema.productos.stock} else ${schema.productos.stock} + ${i.cantidad} end` })
+      .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, i.productoId)))
+      .returning({ stock: schema.productos.stock });
+    if (r && hayControlDeStock(r.stock)) {
+      await tx.insert(schema.movimientosStock).values({ tenantId, productoId: i.productoId, tipo: "liberacion", cantidad: i.cantidad, stockDespues: r.stock, referencia: codigo, motivo });
+    }
+  }
+  return true;
+}
+
+/** Pedidos de este cliente que siguen sin pagar y sin comprobante (se pueden reemplazar o repetir). */
+export async function pedidosSinPagarDe(tenantId: string, resourceId: string): Promise<Pedido[]> {
+  const cabeceras = await db
+    .select()
+    .from(schema.pedidos)
+    .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.resourceId, resourceId), eq(schema.pedidos.estado, "pendiente_pago")))
+    .orderBy(asc(schema.pedidos.numero));
+  if (cabeceras.length === 0) return [];
+  const items = await db
+    .select()
+    .from(schema.pedidoItems)
+    .where(and(eq(schema.pedidoItems.tenantId, tenantId), inArray(schema.pedidoItems.pedidoCodigo, cabeceras.map((c) => c.codigo))));
+  return cabeceras.map((c) => ({
+    codigo: c.codigo,
+    tenantId: c.tenantId,
+    estado: c.estado,
+    tipoEntrega: c.tipoEntrega as "recojo" | "delivery",
+    zona: c.zona,
+    subtotal_bs: c.subtotalBs,
+    envio_bs: c.envioBs,
+    total_bs: c.totalBs,
+    creado: c.creado.toISOString(),
+    direccion: c.direccion,
+    items: items
+      .filter((i) => i.pedidoCodigo === c.codigo)
+      .map((i) => ({ productoId: i.productoId, nombre: i.nombre, cantidad: i.cantidad, precio_unitario_bs: i.precioUnitarioBs, subtotal_bs: i.subtotalBs })),
   }));
 }
 
@@ -140,24 +198,30 @@ export class StockInsuficiente extends Error {
  */
 export async function guardarPedido(
   tenantId: string,
-  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & { resourceId?: string | null },
+  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & { resourceId?: string | null; reemplazar?: string[] },
 ): Promise<Pedido> {
   return db.transaction(async (tx) => {
+    // El pedido nuevo REEMPLAZA a los que el mismo cliente dejó sin pagar: se anulan y su stock vuelve (en la misma transacción).
+    for (const codigo of datos.reemplazar ?? []) await anularPedidoPendiente(tx, tenantId, codigo);
+
     // Orden fijo por id: dos pedidos a la vez no se bloquean entre sí (sin deadlocks).
     const lineas = [...datos.items].sort((a, b) => a.productoId.localeCompare(b.productoId));
+    const movimientos: { productoId: string; cantidad: number; stockDespues: number; sinControl: boolean }[] = [];
     for (const l of lineas) {
       const r = await tx
         .update(schema.productos)
-        .set({ stock: sql`${schema.productos.stock} - ${l.cantidad}` })
+        .set({ stock: sql`case when ${schema.productos.stock} >= ${SIN_CONTROL_STOCK} then ${schema.productos.stock} else ${schema.productos.stock} - ${l.cantidad} end` })
         .where(
           and(
             eq(schema.productos.tenantId, tenantId),
             eq(schema.productos.id, l.productoId),
+            eq(schema.productos.activo, true), // un producto descontinuado en el último segundo ya no se vende
             sql`${schema.productos.stock} >= ${l.cantidad}`,
           ),
         )
-        .returning({ id: schema.productos.id });
+        .returning({ id: schema.productos.id, stock: schema.productos.stock });
       if (r.length === 0) throw new StockInsuficiente(l.productoId);
+      movimientos.push({ productoId: l.productoId, cantidad: -l.cantidad, stockDespues: r[0].stock, sinControl: !hayControlDeStock(r[0].stock) });
     }
 
     const [{ ultimo }] = await tx
@@ -170,9 +234,16 @@ export async function guardarPedido(
       .returning({ ultimo: schema.contadoresPedido.ultimo });
     const codigo = `P-${String(ultimo).padStart(4, "0")}`;
 
+    // Si el cliente ya dio su dirección antes, el pedido de delivery nace con ella.
+    let direccion: string | null = null;
+    if (datos.tipoEntrega === "delivery" && datos.resourceId) {
+      const [f] = await tx.select({ d: schema.clientes.direccion }).from(schema.clientes).where(and(eq(schema.clientes.tenantId, tenantId), eq(schema.clientes.resourceId, datos.resourceId)));
+      direccion = f?.d ?? null;
+    }
     const [cab] = await tx
       .insert(schema.pedidos)
       .values({
+        direccion,
         tenantId,
         codigo,
         resourceId: datos.resourceId ?? null,
@@ -185,6 +256,13 @@ export async function guardarPedido(
         totalBs: datos.total_bs,
       })
       .returning();
+
+    const conControl = movimientos.filter((m) => !m.sinControl);
+    if (conControl.length) {
+      await tx.insert(schema.movimientosStock).values(
+        conControl.map((m) => ({ tenantId, productoId: m.productoId, tipo: "reserva", cantidad: m.cantidad, stockDespues: m.stockDespues, referencia: codigo, motivo: "pedido creado" })),
+      );
+    }
 
     await tx.insert(schema.pedidoItems).values(
       datos.items.map((i) => ({
@@ -209,6 +287,8 @@ export async function guardarPedido(
       envio_bs: cab.envioBs,
       total_bs: cab.totalBs,
       creado: cab.creado.toISOString(),
+      direccion: cab.direccion,
+      entregaEstado: cab.entregaEstado,
     };
   });
 }
