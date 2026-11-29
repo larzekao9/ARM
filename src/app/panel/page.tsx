@@ -5,14 +5,16 @@ import { comprobantesPorValidar } from "@/mastra/pagos";
 import { puede } from "@/panel/permisos";
 import { sesionActual } from "@/panel/sesion";
 import { ahoraLocal, citasPorConfirmar, citasProximas, configDeAgenda, nombreDeFecha } from "@/mastra/agenda";
-import { aprobar, atender, cancelarCita, confirmarCita, rechazar, salir } from "./acciones";
+import { ETIQUETA_ENTREGA, entregasPendientes, siguienteEntrega, type EntregaEstado } from "@/mastra/entregas";
+import { MenuPanel } from "./ui";
+import { avanzarEntregaPanel, aprobar, atender, cancelarCita, confirmarCita, rechazar, salir } from "./acciones";
 
 export const metadata = { title: "Panel · Nova" };
 
-export default function Panel() {
+export default function Panel(props: { searchParams: Promise<{ aviso?: string }> }) {
   return (
     <Suspense fallback={<p className="p-6 text-sm text-neutral-500">Cargando…</p>}>
-      <Contenido />
+      <Contenido {...props} />
     </Suspense>
   );
 }
@@ -27,16 +29,18 @@ function Chequeo({ ok, texto }: { ok: boolean; texto: string }) {
   );
 }
 
-async function Contenido() {
+async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: string }> }) {
+  const { aviso } = await searchParams;
   const sesion = await sesionActual();
   if (!sesion) redirect("/panel/login");
   const TENANT = sesion.tenantId;
-  const veePagos = puede(sesion.rol, "pagos"); // un vendedor no ve ni aprueba pagos
+  const veePagos = puede(sesion.rol, "pagos");
 
-  const [porValidar, pedidos, escalamientos] = await Promise.all([
+  const [porValidar, pedidos, escalamientos, entregas] = await Promise.all([
     veePagos ? comprobantesPorValidar(TENANT) : Promise.resolve([]),
     leerPedidos(TENANT),
     leerEscalamientos(TENANT),
+    entregasPendientes(TENANT),
   ]);
   const { cfg: agenda } = await configDeAgenda(TENANT);
   const [citasPendientes, citasConfirmadas] = agenda.activa ? await Promise.all([citasPorConfirmar(TENANT), citasProximas(TENANT, ahoraLocal(agenda.zona).fecha)]) : [[], []];
@@ -51,10 +55,14 @@ async function Contenido() {
           <h1 className="text-xl font-semibold">Panel de Nova</h1>
           <p className="text-sm text-neutral-500">Sesión: {sesion.usuario} · Negocio: {TENANT}</p>
         </div>
-        <form action={salir}>
-          <button className="rounded bg-neutral-200 px-3 py-1 text-sm">Salir</button>
-        </form>
+        <div className="flex items-center gap-2">
+          <form action={salir}>
+            <button className="rounded bg-neutral-200 px-3 py-1 text-sm">Salir</button>
+          </form>
+        </div>
       </header>
+
+      <MenuPanel activa="pendientes" rol={sesion.rol} />
 
       {veePagos && (
       <section>
@@ -103,6 +111,37 @@ async function Contenido() {
         </div>
       </section>
       )}
+
+      {aviso && <p className="rounded bg-amber-100 p-3 text-sm text-amber-900">{aviso}</p>}
+
+      <section>
+        <h2 className="mb-3 text-lg font-semibold">Entregas por atender ({entregas.length})</h2>
+        {entregas.length === 0 && <p className="rounded bg-white p-4 text-sm text-neutral-500">No hay pedidos pagados esperando entrega.</p>}
+        <div className="space-y-3">
+          {entregas.map((e) => {
+            const sig = siguienteEntrega(e.tipoEntrega, e.entregaEstado);
+            return (
+              <article key={e.codigo} className="flex items-start justify-between gap-4 rounded-lg bg-white p-4 text-sm shadow-sm">
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    {e.codigo} · {e.nombre ?? "cliente sin nombre"} · {bs(e.totalBs)}
+                  </p>
+                  <p className="text-neutral-600">{e.items.join(", ")}</p>
+                  <p className="text-neutral-600">
+                    {e.tipoEntrega === "delivery" ? `Delivery a ${e.zona ?? "—"} · ${e.direccion ?? "⚠ falta la dirección"}` : "Recojo en tienda"} · cliente {e.resourceId}
+                  </p>
+                  <span className="inline-block rounded bg-sky-100 px-2 py-0.5 text-xs text-sky-900">{ETIQUETA_ENTREGA[e.entregaEstado as EntregaEstado] ?? e.entregaEstado}</span>
+                </div>
+                {sig && (
+                  <form action={avanzarEntregaPanel.bind(null, e.codigo, e.entregaEstado)}>
+                    <button className="rounded bg-sky-700 px-4 py-1.5 font-medium text-white">Marcar «{ETIQUETA_ENTREGA[sig]}»</button>
+                  </form>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
 
       <section>
         <h2 className="mb-3 text-lg font-semibold">Casos para una persona ({abiertos.length})</h2>

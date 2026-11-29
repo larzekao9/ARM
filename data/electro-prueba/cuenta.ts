@@ -1,7 +1,6 @@
 /** Cuentas de PRUEBA (solo para la base local de desarrollo; nunca usar estas claves en producción). */
 export const CUENTAS_PRUEBA = [
   { email: "marta@electrohogar.test", nombre: "Marta Rojas", rol: "dueno", clave: "ElectroPrueba-2026" },
-  { email: "carlos@electrohogar.test", nombre: "Carlos Vendedor", rol: "vendedor", clave: "ElectroPrueba-2026" },
 ] as const;
 
 export const NEGOCIO_PRUEBA = {

@@ -5,6 +5,10 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { decidirCita } from "@/mastra/agenda";
 import { cerrarEscalamiento } from "@/mastra/datos";
+import { avanzarEntrega } from "@/mastra/entregas";
+import { preguntarAlAsistente } from "@/mastra/consultas";
+import { editarProducto } from "@/mastra/gestion";
+import { ajustarStock, fijarActivo } from "@/mastra/inventario";
 import { aprobarComprobante, rechazarComprobante } from "@/mastra/pagos";
 import { verificarCuenta } from "@/panel/cuentas";
 import { esRol, puede, type Accion } from "@/panel/permisos";
@@ -28,14 +32,15 @@ export async function entrar(_: unknown, datos: FormData) {
   } else if (usuario.includes("@")) {
     // Dueño de un negocio: su sesión queda atada a SU negocio.
     const c = await verificarCuenta(usuario, clave);
-    if (c) sesion = { usuario: c.email, tenantId: c.tenantId, rol: esRol(c.rol) ? c.rol : "vendedor" };
+    // Una cuenta con un rol desconocido NO entra (nunca se le da el rol más alto por omisión).
+    if (c && esRol(c.rol)) sesion = { usuario: c.email, tenantId: c.tenantId, rol: c.rol };
   }
   if (!sesion) {
     intentos.push(ahora);
     return { error: "Usuario o clave incorrectos." };
   }
   (await cookies()).set(COOKIE, crearToken(sesion), opcionesCookie);
-  redirect(sesion.rol === "admin" || sesion.rol === "vendedor" ? "/panel" : "/mi-negocio");
+  redirect(sesion.rol === "admin" ? "/panel" : "/mi-negocio");
 }
 
 export async function salir() {
@@ -83,4 +88,70 @@ export async function cancelarCita(id: number) {
   const s = await personaConSesion("citas");
   await decidirCita(s.tenantId, id, "cancelada", s.usuario);
   revalidatePath("/panel");
+}
+
+// ---------- Inventario (solo dueño/admin) ----------
+
+/** Entrada, salida o conteo físico de un producto. El historial guarda quién y por qué. */
+export async function moverStock(productoId: string, datos: FormData) {
+  const s = await personaConSesion("inventario");
+  const tipo = String(datos.get("tipo") ?? "");
+  if (tipo !== "entrada" && tipo !== "salida" && tipo !== "ajuste") return;
+  const cantidad = Number(String(datos.get("cantidad") ?? "").trim());
+  const r = await ajustarStock(s.tenantId, productoId, tipo, cantidad, s.usuario, String(datos.get("motivo") ?? ""));
+  revalidatePath("/panel/inventario");
+  if (!r.ok) redirect(`/panel/inventario?error=${encodeURIComponent(r.mensaje)}`);
+}
+
+export async function descontinuar(productoId: string) {
+  const s = await personaConSesion("inventario");
+  await fijarActivo(s.tenantId, productoId, false, s.usuario);
+  revalidatePath("/panel/inventario");
+}
+
+export async function reactivar(productoId: string) {
+  const s = await personaConSesion("inventario");
+  await fijarActivo(s.tenantId, productoId, true, s.usuario);
+  revalidatePath("/panel/inventario");
+}
+
+// ---------- Entregas (cualquier rol del negocio) ----------
+
+/** Avanza un paso la entrega de un pedido pagado. `esperado` evita avanzar dos veces por un doble clic. */
+export async function avanzarEntregaPanel(codigo: string, esperado: string) {
+  const s = await personaConSesion("entregas");
+  const r = await avanzarEntrega(s.tenantId, codigo, s.usuario, esperado);
+  revalidatePath("/panel");
+  if (!r.ok) redirect(`/panel?aviso=${encodeURIComponent(`${codigo}: ${r.mensaje}`)}`);
+}
+
+// ---------- Catálogo (solo el dueño de ese negocio) ----------
+
+/** Corrige un producto. El stock NO se toca aquí (eso es el inventario, con historial). */
+export async function guardarProducto(productoId: string, datos: FormData) {
+  const s = await personaConSesion("catalogo");
+  const texto = (k: string) => (datos.has(k) ? String(datos.get(k) ?? "") : undefined);
+  const num = (k: string) => {
+    const t = String(datos.get(k) ?? "").trim().replace(",", ".");
+    return t === "" ? undefined : Number(t);
+  };
+  const r = await editarProducto(
+    s.tenantId,
+    productoId,
+    { nombre: texto("nombre"), marca: texto("marca"), categoria: texto("categoria"), descripcion: texto("descripcion"), precioBs: num("precio"), mayoreoDesdeUnidades: num("mayoreo") },
+    s.usuario,
+  );
+  revalidatePath("/panel/catalogo");
+  const vuelta = String(datos.get("volver") ?? "/panel/catalogo");
+  const base = vuelta.startsWith("/panel/catalogo") ? vuelta.split("#")[0].split("&aviso=")[0].split("?aviso=")[0] : "/panel/catalogo";
+  const sep = base.includes("?") ? "&" : "?";
+  redirect(`${base}${sep}${r.ok ? `ok=${encodeURIComponent(productoId)}` : `error=${encodeURIComponent(r.error)}`}`);
+}
+
+// ---------- Asistente de consulta (solo lectura) ----------
+
+/** Responde una pregunta sobre el negocio de la sesión. No cambia nada; el negocio sale de la sesión, nunca del texto. */
+export async function preguntar(texto: string): Promise<{ texto: string; origen: string }> {
+  const s = await personaConSesion("ver_panel");
+  return preguntarAlAsistente(s.tenantId, String(texto ?? ""));
 }

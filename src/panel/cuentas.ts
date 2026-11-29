@@ -116,36 +116,3 @@ export async function verificarCuenta(emailCrudo: string, clave: string) {
   const ok = claveCorrecta(clave, c?.claveHash ?? HASH_FALSO);
   return c && ok ? c : null;
 }
-
-// ---------- equipo del negocio (RF-05) ----------
-
-const MAX_EQUIPO = 10;
-
-export async function listarEquipo(tenantId: string) {
-  return db.select({ id: schema.cuentas.id, nombre: schema.cuentas.nombre, email: schema.cuentas.email, rol: schema.cuentas.rol }).from(schema.cuentas).where(eq(schema.cuentas.tenantId, tenantId)).orderBy(schema.cuentas.id);
-}
-
-/** El dueño suma a una persona de su equipo (rol vendedor: atiende casos y citas, pero no aprueba pagos ni cambia la configuración). */
-export async function crearCuentaDeEquipo(tenantId: string, d: { nombre: string; email: string; clave: string }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const email = normalizarEmail(d.email);
-  if (d.nombre.trim().length < 2 || d.nombre.length > 80) return { ok: false, error: "Escriba el nombre de la persona." };
-  if (!EMAIL_OK.test(email)) return { ok: false, error: "El correo no parece válido." };
-  if (d.clave.length < CLAVE_MIN) return { ok: false, error: `La clave debe tener al menos ${CLAVE_MIN} caracteres.` };
-  if ((await listarEquipo(tenantId)).length >= MAX_EQUIPO) return { ok: false, error: `Llegó al máximo de ${MAX_EQUIPO} personas en el equipo.` };
-  try {
-    await db.insert(schema.cuentas).values({ tenantId, email, claveHash: hashClave(d.clave), nombre: d.nombre.trim(), rol: "vendedor" });
-    await db.insert(schema.auditoria).values({ tenantId, quien: "dueno", accion: "equipo_agregado", entidad: "cuenta", entidadId: email });
-  } catch (e) {
-    const pg = (e as { cause?: { code?: string } })?.cause ?? (e as { code?: string });
-    if (pg?.code === "23505") return { ok: false, error: "Ya existe una cuenta con ese correo." };
-    throw e;
-  }
-  return { ok: true };
-}
-
-/** Quita a alguien del equipo. Nunca al dueño, y siempre dentro de SU negocio. */
-export async function quitarCuentaDeEquipo(tenantId: string, id: number): Promise<boolean> {
-  const r = await db.delete(schema.cuentas).where(and(eq(schema.cuentas.tenantId, tenantId), eq(schema.cuentas.id, id), eq(schema.cuentas.rol, "vendedor"))).returning({ id: schema.cuentas.id });
-  if (r.length) await db.insert(schema.auditoria).values({ tenantId, quien: "dueno", accion: "equipo_quitado", entidad: "cuenta", entidadId: String(id) });
-  return r.length > 0;
-}

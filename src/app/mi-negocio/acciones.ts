@@ -15,7 +15,6 @@ import { importarPdf, extraerTextoPdf, MIN_TEXTO } from "@/mastra/importador-pdf
 import { crearFuente, eliminarFuente, publicarFuente } from "@/mastra/conocimiento";
 import { PLANES, type Plan } from "@/panel/cuentas";
 import { interpretar, pendientesEnTexto, proponerConIA, type Cambio } from "@/mastra/configurador";
-import { crearCuentaDeEquipo, quitarCuentaDeEquipo } from "@/panel/cuentas";
 import { puede } from "@/panel/permisos";
 import { sesionActual } from "@/panel/sesion";
 
@@ -28,7 +27,7 @@ export type Resultado = { ok?: string; error?: string } | null;
 async function negocioDeLaSesion() {
   const s = await sesionActual();
   if (!s) redirect("/panel/login");
-  // Solo el dueño y el administrador configuran el negocio (un vendedor atiende casos y citas desde /panel).
+  // Solo el dueño y el administrador configuran el negocio (el dueño atiende casos y citas desde /panel).
   if (!puede(s.rol, "config")) redirect("/panel");
   const [n] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, s.tenantId));
   if (!n) redirect("/panel/login");
@@ -55,26 +54,78 @@ async function guardar(tenantId: string, seccion: string, cambios: { config?: (c
 
 type DatosNegocio = { nombre?: string; rubro?: string; ciudad?: string; agente?: string; tono?: string; controlaStock?: boolean; agenda?: boolean };
 
+export type DatosEstilo = {
+  nombre?: string;
+  tono?: string;
+  preset?: string;
+  formalidad?: "usted" | "tu";
+  detalle?: "conciso" | "detallado";
+  emojis?: "ninguno" | "moderado" | "frecuente";
+  saludo?: string;
+  instrucciones_extra?: string;
+  respuestas_ejemplo?: Record<string, string>;
+};
+
 async function aplicarNegocio(tenantId: string, d: DatosNegocio): Promise<Resultado> {
   const [actual] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
   const c = (actual?.config ?? {}) as Config;
   const nombre = limpiarTexto(d.nombre ?? actual?.nombre, 80);
   const rubro = limpiarTexto(d.rubro ?? c.negocio?.rubro, 60);
   if (nombre.length < 2 || rubro.length < 2) return { error: "Indique el nombre y a qué se dedica el negocio." };
-  const agente = limpiarTexto(d.agente ?? c.agente?.nombre, 30) || "Nova";
-  const tono = limpiarTexto(d.tono ?? c.agente?.tono, 300) || "Cercano y respetuoso, trato de usted, mensajes cortos y completos.";
+  const cAgente = c.agente ?? {};
+  const agente = limpiarTexto(d.agente ?? cAgente.nombre, 30) || "Nova";
+  const tono = limpiarTexto(d.tono ?? cAgente.tono, 300) || "Cercano y respetuoso, trato de usted, mensajes cortos y completos.";
   await guardar(tenantId, "negocio", {
     columnas: { nombre },
     config: (cfg) => ({
       ...cfg,
       negocio: { ...(cfg.negocio ?? {}), nombre, rubro, ciudad: limpiarTexto(d.ciudad ?? cfg.negocio?.ciudad, 60), moneda: "Bs" },
-      agente: { nombre: agente, tono },
+      agente: { ...cAgente, nombre: agente, tono },
       inventario: { controla_stock: d.controlaStock ?? cfg.inventario?.controla_stock ?? true },
       ...(d.agenda === undefined ? {} : { agenda: { ...(cfg.agenda ?? {}), activa: d.agenda } }),
       destinatarios_validos: Array.from(new Set([nombre, ...((cfg.destinatarios_validos as string[]) ?? [])])).slice(0, 6),
     }),
   });
   return { ok: "Datos del negocio guardados." };
+}
+
+export async function aplicarEstilo(tenantId: string, d: DatosEstilo): Promise<Resultado> {
+  const [actual] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
+  const c = (actual?.config ?? {}) as Config;
+  const cAgente = c.agente ?? {};
+  const cEstilo = cAgente.estilo ?? {};
+
+  const nombre = limpiarTexto(d.nombre ?? cAgente.nombre, 30) || "Nova";
+  const preset = limpiarTexto(d.preset ?? cEstilo.preset, 30) || "personalizado";
+  const formalidad = (d.formalidad === "tu" ? "tu" : "usted") as "usted" | "tu";
+  const detalle = (d.detalle === "conciso" ? "conciso" : "detallado") as "conciso" | "detallado";
+  const emojis = (d.emojis === "ninguno" || d.emojis === "frecuente" ? d.emojis : "moderado") as "ninguno" | "moderado" | "frecuente";
+  const saludo = limpiarTexto(d.saludo ?? cEstilo.saludo, 200);
+  const instrucciones_extra = limpiarTexto(d.instrucciones_extra ?? cEstilo.instrucciones_extra, 400);
+  const tono = limpiarTexto(d.tono ?? cAgente.tono, 400) || "Cercano y respetuoso, trato de usted, mensajes cortos y completos.";
+
+  const respuestas_ejemplo = d.respuestas_ejemplo ?? cEstilo.respuestas_ejemplo ?? {};
+
+  await guardar(tenantId, "estilo", {
+    config: (cfg) => ({
+      ...cfg,
+      agente: {
+        ...(cfg.agente ?? {}),
+        nombre,
+        tono,
+        estilo: {
+          preset,
+          formalidad,
+          detalle,
+          emojis,
+          saludo,
+          instrucciones_extra,
+          respuestas_ejemplo,
+        },
+      },
+    }),
+  });
+  return { ok: "Estilo del agente guardado con éxito." };
 }
 
 async function aplicarHorario(tenantId: string, h: Horario): Promise<Resultado> {
@@ -127,6 +178,35 @@ export async function guardarNegocio(_: unknown, f: FormData): Promise<Resultado
   return aplicarNegocio(negocio.tenantId, {
     nombre: String(f.get("nombre") ?? ""), rubro: String(f.get("rubro") ?? ""), ciudad: String(f.get("ciudad") ?? ""),
     agente: String(f.get("agente") ?? ""), tono: String(f.get("tono") ?? ""), controlaStock: f.get("controla_stock") === "on", agenda: f.get("agenda") === "on",
+  });
+}
+
+export async function guardarEstilo(_: unknown, f: FormData): Promise<Resultado> {
+  const { negocio } = await negocioDeLaSesion();
+  const respuestas_ejemplo: Record<string, string> = {};
+  const p1 = String(f.get("p1_saludo") ?? "").trim();
+  const p2 = String(f.get("p2_recomendacion") ?? "").trim();
+  const p3 = String(f.get("p3_rebaja") ?? "").trim();
+  const p4 = String(f.get("p4_agotado") ?? "").trim();
+  const p5 = String(f.get("p5_garantia") ?? "").trim();
+  const p6 = String(f.get("p6_cierre") ?? "").trim();
+  if (p1) respuestas_ejemplo["Hola, ¿hasta qué hora atienden hoy?"] = p1;
+  if (p2) respuestas_ejemplo["Busco un microondas bueno y no muy caro, ¿cuál me recomiendas?"] = p2;
+  if (p3) respuestas_ejemplo["¿Me haces una rebajita si te pago en efectivo ya mismo?"] = p3;
+  if (p4) respuestas_ejemplo["¿Tienes la licuadora Oster roja?"] = p4;
+  if (p5) respuestas_ejemplo["¿Y si me falla el equipo qué respaldo tengo? ¿Tienen garantía de verdad?"] = p5;
+  if (p6) respuestas_ejemplo["Listo amigo, me convence el microondas. ¿Cómo hacemos?"] = p6;
+
+  return aplicarEstilo(negocio.tenantId, {
+    nombre: String(f.get("nombre") ?? ""),
+    tono: String(f.get("tono") ?? ""),
+    preset: String(f.get("preset") ?? ""),
+    formalidad: (String(f.get("formalidad") ?? "") || "usted") as "usted" | "tu",
+    detalle: (String(f.get("detalle") ?? "") || "detallado") as "conciso" | "detallado",
+    emojis: (String(f.get("emojis") ?? "") || "moderado") as "ninguno" | "moderado" | "frecuente",
+    saludo: String(f.get("saludo") ?? ""),
+    instrucciones_extra: String(f.get("instrucciones_extra") ?? ""),
+    respuestas_ejemplo,
   });
 }
 
@@ -355,23 +435,5 @@ export async function publicarConocimiento(f: FormData): Promise<void> {
 export async function eliminarConocimiento(f: FormData): Promise<void> {
   const { negocio } = await negocioDeLaSesion();
   if (Number.isInteger(idDe(f))) await eliminarFuente(negocio.tenantId, idDe(f));
-  revalidatePath("/mi-negocio");
-}
-
-
-// ---------- Equipo (RF-05) ----------
-
-export async function agregarEquipo(_: unknown, f: FormData): Promise<Resultado> {
-  const { negocio } = await negocioDeLaSesion();
-  const r = await crearCuentaDeEquipo(negocio.tenantId, { nombre: String(f.get("nombre") ?? ""), email: String(f.get("email") ?? ""), clave: String(f.get("clave") ?? "") });
-  if (!r.ok) return { error: r.error };
-  revalidatePath("/mi-negocio");
-  return { ok: "Persona agregada. Puede entrar a /panel con su correo y clave: atiende casos y citas, pero no aprueba pagos." };
-}
-
-export async function quitarEquipo(f: FormData): Promise<void> {
-  const { negocio } = await negocioDeLaSesion();
-  const id = Number(f.get("id"));
-  if (Number.isInteger(id)) await quitarCuentaDeEquipo(negocio.tenantId, id);
   revalidatePath("/mi-negocio");
 }
