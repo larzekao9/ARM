@@ -114,7 +114,7 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
       - Capas: privacidad (la guardia bloquea teléfonos/correos/cuentas que no sean del negocio ni del cliente; `enmascarar` para logs) e intentos de inyección
         (se marcan y se avisa al modelo, `privacidad.ts`); atajos sin modelo (horario, ubicación, formas de pago, saludo; salen de la config viva, sin copia vieja);
         router (`router.ts`; `NOVA_MODEL_FAST` para lo fácil); registro de uso por mensaje en `uso_modelo` sin guardar texto (`npm run uso -- <tenant>`);
-        roles dentro del negocio (dueño/admin/vendedor, `panel/permisos.ts`: el vendedor atiende casos y citas, NO aprueba pagos ni configura; card 8 "Mi equipo");
+        roles (hoy solo dueño y admin, `panel/permisos.ts`; el vendedor se eliminó);
         si el modelo falla, el cliente recibe el mensaje neutro (no un error).
       - Verificación: `npm run verificar` (tipos + `pruebas` + evals) y `npm run verificar:rapido` (sin modelo). `npm run pruebas` = 18 suites, todas OK.
         `npm run evals` = 34 evals (nuevas: P1-P4 políticas, A1-A5 acciones/privacidad); 34/34 en la corrida final de `npm run verificar` (una sola corrida: falta repetirla 3 veces por la variabilidad del 8B; A1 tenía un regex mal puesto y se corrigió).
@@ -130,6 +130,59 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
       Whisper local recibe vocabulario del negocio (`--prompt`) y mejoró mucho. `npm run prueba:electro` = 35 conversaciones (catálogo, stock, políticas, escalamiento, PDF, voz): 35/35.
       Hallazgos corregidos: la guardia bloqueaba datos de `atributos` del catálogo (garantía 12 meses); reclamo «llegó rota» y reventa no escalaban; «a las diez» no se leía como hora.
       Evals 34/34 tras los cambios.
+- [x] ELECTROHOGAR AMPLIADO + ESCENARIOS + FLUJO DE PEDIDO ENDURECIDO (2026-11-29, LOCAL)
+      Catálogo de prueba de 142 productos (`data/electro-prueba/catalogo-ampliado.ts`: variantes por color, gamas, accesorios, exhibición/liquidación, 110 V, medidas)
+      y 15 políticas. `npm run escenarios:electro` = 64 conversaciones de varios turnos que también revisan la base (pedido creado, total, stock): 59/64 con Qwen3 8B
+      (partió en 33/57). CARRITO POR CÓDIGO (`src/mastra/carrito.ts`, función pura): lee lo que ESCRIBIÓ el cliente (agregar, «mejor solo 2», «sin la X», «y también…»),
+      resuelve cada producto por palabras del nombre/marca/medida, y si es ambiguo («la licuadora» y hay varias) pregunta en vez de elegir; `crear_pedido` usa ESE carrito
+      (no la lista del modelo) y devuelve `mensaje_para_el_cliente` escrito por código (productos, cantidades, total, cómo pagar). El texto de PDFs/imágenes NUNCA arma el carrito.
+      Fallos que quedan: kit-instalacion, factura, precio-viejo (el modelo ignora datos) y cotizar-envio (da producto y envío sin sumar; check estricto). Capturas del chat real corregidas: `crear_pedido` exige que el CLIENTE haya dicho recojo/delivery
+      (`entregaDicha`, calculado en código); un solo pedido sin pagar por cliente (repetir = mismo pedido; cambiar = reemplazo con stock devuelto);
+      marca distinta a la nombrada → se rechaza; ids inventados → sugerencias reales; el historial para rescatar el producto es solo lo que escribió el cliente;
+      búsqueda de varios productos, typos con letras cambiadas, presupuesto («hasta 3000»), «el más barato/grande» ordenado por código; saludo del negocio solo por atajo;
+      sin control de stock ya no descuenta; guardia: montos de políticas permitidos y exige decir 110 V. `npm run pruebas` = 560 comprobaciones OK (nuevas `prueba:flujo` y `prueba:carrito`).
+      Pendiente: inventario serio (entradas/salidas, vencimiento de reservas, productos activos/descontinuados), datos de cliente y estados de entrega,
+      ficha de cliente y ventas con origen para ARM, medir con un modelo mayor. Todo sin commit (hay cambios previos mezclados en el árbol).
+- [x] INVENTARIO SERIO (2026-11-29, LOCAL)
+      Libro de movimientos `movimientos_stock` (migración 0009): cada cambio de stock deja tipo (reserva, liberacion, entrada, salida, ajuste, carga), cantidad con signo,
+      stock resultante, referencia (código de pedido), motivo y quién. `src/mastra/inventario.ts`: `ajustarStock` (entrada/salida/conteo con fila bloqueada, nunca bajo 0,
+      salida y conteo exigen motivo, productos sin control de stock no se tocan), `fijarActivo` (descontinuar/reactivar: Nova deja de ver y vender el producto, los pedidos viejos
+      lo siguen mostrando; `leerCatalogo` solo trae activos y `guardarPedido` rechaza uno descontinuado a último segundo), `liberarReservasVencidas` (pedido `pendiente_pago` de más de
+      `NOVA_RESERVA_HORAS`, por defecto 24, se cancela y el stock vuelve; un pedido `por_validar` NUNCA vence; se ejecuta como mucho 1 vez por minuto al inicio de `procesarMensaje`
+      y al abrir el inventario). El mensaje del pedido avisa al cliente del plazo (solo si el negocio controla stock). Publicar el catálogo registra movimientos «carga» y reactiva productos.
+      Panel: `/panel/inventario` (solo dueño/admin, permiso nuevo `inventario`; el vendedor no): búsqueda, stock, apartado en pedidos sin pagar, entrada/salida/conteo, descontinuar,
+      últimos movimientos. El agente NO tiene herramientas de inventario. Pruebas: `npm run prueba:inventario` (31 comprobaciones; `npm run pruebas` = 591 OK). Escenarios pedido: 11/12 (igual que antes).
+      NO probado a mano en el navegador (la página compila y tipa; falta mirarla). Pendiente: ventas en tienda con precio (hoy una «salida» solo baja stock), alertas de stock mínimo
+      por producto, importar stock desde Excel como movimientos, datos del cliente y estados de entrega, ficha de cliente y ventas con origen para ARM.
+- [x] DATOS DEL CLIENTE + ESTADOS DE ENTREGA (2026-11-29, LOCAL)
+      Migración 0010: tabla `clientes` (ficha mínima: nombre y dirección por negocio y número) y en `pedidos`: `entrega_estado`, `direccion`, `entregado_en`.
+      `src/mastra/clientes.ts`: el CÓDIGO lee nombre («me llamo…») y dirección («mi dirección es…», «vivo en…», «calle/avenida/barrio…») del mensaje ESCRITO o hablado del cliente
+      (nunca de un PDF o foto; rechaza enlaces y correos) y lo guarda en la ficha y en sus pedidos de delivery abiertos; un pedido nuevo nace con la dirección de la ficha. Se llama al inicio de `procesarMensaje`.
+      Si el delivery no tiene dirección, el mensaje del pedido se la pide.
+      `src/mastra/entregas.ts`: por_preparar → preparando → (recojo) listo_para_recoger | (delivery) en_camino → entregado. Solo una PERSONA lo mueve desde `/panel`
+      («Entregas por atender», permiso nuevo `entregas` que SÍ tiene el vendedor), solo con el pedido `pagado`, un paso a la vez (`esperado` evita doble clic), sin «en camino» si falta la dirección,
+      todo auditado. Nova solo lo comunica (`estado-pedido.ts`: «listo para recoger», «en camino»…, y pide la dirección si falta); no tiene herramienta para cambiarlo ni inventa fechas.
+      Pruebas: `npm run prueba:entregas` (31 comprobaciones; `npm run pruebas` = 622 OK). Escenarios pedido: 11/12 (igual).
+      NO probado: la sección nueva del panel en el navegador, ni con un modelo real que el cliente dé su dirección en una conversación. Pendiente: avisar al cliente por WhatsApp en cada cambio (necesita Kapso),
+      ficha CRM más completa (historial, preferencias), ventas con origen y vendedor para ARM, dirección con mapa/ubicación.
+- [x] ARM = CENTRO DE GESTIÓN DEL DUEÑO + SE ELIMINA EL VENDEDOR (2026-11-29, LOCAL; decisión del dueño del proyecto)
+      Ya NO hay vendedores ni equipo: solo existen dos roles, `dueno` (todo dentro de SU negocio) y `admin` (plataforma, PANEL_USUARIO). Se quitaron `crearCuentaDeEquipo`, la tarjeta «Mi equipo»,
+      el permiso `equipo` y la cuenta carlos de prueba; la migración 0011 borra cuentas de vendedor y la base rechaza ese rol; una cuenta con rol desconocido NO entra.
+      Por eso el ARM de la «idea completa» (vendedor escribe ventas por WhatsApp, líder valida, comisiones) QUEDA DESCARTADO por ahora; en su lugar el ARM es un panel de gestión para el dueño:
+      `src/mastra/gestion.ts` (sin IA, todo sale de pedidos guardados; una venta = pedido con pago APROBADO; migración 0012 añade `pedidos.pagado_en`): `resumenDeGestion` (ventas del período, hoy, ticket promedio,
+      por cobrar, ventas por día, top productos, pedidos por estado, clientes que repiten, agotados/stock bajo/valor del stock, entregas pendientes), `listarPedidos`/`detalleDePedido`, `listarClientes`
+      (cuánto compró cada uno) y `editarProducto` (precio, descripción, mayoreo, nombre, marca, categoría; auditado; el precio nuevo solo vale para pedidos NUEVOS; el stock NO se edita aquí).
+      Panel con menú: `/panel` (pendientes: pagos, entregas, casos, citas) · `/panel/resumen` · `/panel/pedidos` (+ detalle) · `/panel/catalogo` · `/panel/inventario` · `/panel/clientes` · «Configurar mi negocio».
+      Pruebas: `npm run prueba:gestion` (31) y `prueba:roles` reescrita; `npm run pruebas` = 641 OK. Revisado a mano en el navegador (resumen, detalle de pedido, clientes y edición de precio); no se revisó el aspecto visual (pane oculto).
+      Pendiente: asistente de consulta en lenguaje natural sobre estos datos (solo lectura), gastos, alta de producto suelto desde el panel, exportar a Excel, gráfico más completo, avisos al cliente por WhatsApp (Kapso).
+- [x] ASISTENTE DE CONSULTA DEL DUEÑO (2026-11-29, LOCAL; solo lectura)
+      `src/mastra/consultas.ts` + `/panel/asistente` («Preguntar» en el menú). El CÓDIGO reconoce la pregunta (`detectarConsulta`, pura: ventas por hoy/ayer/semana/mes/«últimos N días», más vendido,
+      stock o precio de un producto, agotados, qué reponer, por cobrar, comprobantes por validar, entregas pendientes, un pedido P-0003, mejores clientes, un cliente, resumen), consulta los datos del negocio
+      de la SESIÓN y redacta con plantillas: los números vienen de la base, no del modelo. Si no reconoce la pregunta, un modelo (NOVA_ONBOARDING_MODEL o NOVA_MODEL) redacta SOLO con una foto de cifras
+      (sin teléfonos ni nombres de clientes) y su respuesta se DESCARTA si trae una cifra que no está en esos datos (`cifrasRespaldadas`); si el modelo falla, se muestra la ayuda con ejemplos.
+      No tiene ninguna escritura. Pruebas: `npm run prueba:consultas` (47 comprobaciones); `npm run pruebas` incluye todo. Probado en el navegador con Qwen3 8B: el respaldo respondió con cifras verificadas
+      (tutea y ofrece cosas extra: el modelo ignora «de usted»; por eso lo importante va por plantillas).
+      Pendiente: más tipos de pregunta (gastos, comparar períodos, por categoría), historial de la conversación, exportar a Excel.
 - [ ] Paso 3: Webhook de Kapso con firma + despliegue en Vercel.
 - [x] Paso 4: Cobro verificado: comprobante por visión, validaciones, panel Aprobar/Rechazar. (hecho 2026-11-24, LOCAL)
       Flujo: el cliente adjunta la captura en el chat (📎) → el CÓDIGO (`comprobantes.ts`, no el modelo) la guarda en `storage/` PRIVADO,
