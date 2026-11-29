@@ -20,6 +20,7 @@ export type EstadoDePedido = {
   situacion: string;
   tipoEntrega: string;
   zona: string | null;
+  entrega: string;
   items: Array<{ nombre: string; cantidad: number }>;
   total_bs: number;
 };
@@ -32,6 +33,15 @@ const SITUACION: Record<string, string> = {
   cancelado: "el pedido fue cancelado",
 };
 
+/** Qué decir de la entrega, según la etapa que MARCÓ una persona del equipo (Nova no inventa ni adivina fechas). */
+const ETAPA_ENTREGA: Record<string, (tipo: string) => string> = {
+  por_preparar: () => "todavía no empezó a prepararse",
+  preparando: () => "se está preparando",
+  listo_para_recoger: () => "ya está LISTO para recoger en tienda",
+  en_camino: () => "va EN CAMINO",
+  entregado: (t) => (t === "delivery" ? "ya fue ENTREGADO" : "ya fue RETIRADO por el cliente"),
+};
+
 /** Pedidos de ESE cliente (los 3 más recientes, o el que nombró si es suyo). Nunca los de otro cliente ni de otro negocio. */
 export async function pedidosDeCliente(tenantId: string, resourceId: string, codigo?: string | null): Promise<EstadoDePedido[]> {
   const filtros = [eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.resourceId, resourceId)];
@@ -41,11 +51,15 @@ export async function pedidosDeCliente(tenantId: string, resourceId: string, cod
   for (const p of peds) {
     const items = await db.select().from(schema.pedidoItems).where(and(eq(schema.pedidoItems.tenantId, tenantId), eq(schema.pedidoItems.pedidoCodigo, p.codigo)));
     let situacion = SITUACION[p.estado] ?? p.estado;
+    if (p.estado === "pagado") {
+      situacion += `; ${ETAPA_ENTREGA[p.entregaEstado]?.(p.tipoEntrega) ?? "una persona del equipo coordinará la entrega"}`;
+      if (p.tipoEntrega === "delivery" && !p.direccion && p.entregaEstado !== "entregado") situacion += "; AÚN FALTA la dirección de entrega: pídasela";
+    }
     if (p.estado === "rechazado") {
       const [c] = await db.select({ motivo: schema.comprobantes.motivoRechazo }).from(schema.comprobantes).where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.pedidoCodigo, p.codigo), eq(schema.comprobantes.estado, "rechazado"))).orderBy(desc(schema.comprobantes.id)).limit(1);
       if (c?.motivo) situacion += ` (motivo: ${c.motivo.replace(/\s+/g, " ").slice(0, 160)})`;
     }
-    salida.push({ codigo: p.codigo, estado: p.estado, situacion, tipoEntrega: p.tipoEntrega, zona: p.zona, items: items.map((i) => ({ nombre: i.nombre, cantidad: i.cantidad })), total_bs: p.totalBs });
+    salida.push({ codigo: p.codigo, estado: p.estado, situacion, tipoEntrega: p.tipoEntrega, zona: p.zona, entrega: p.entregaEstado, items: items.map((i) => ({ nombre: i.nombre, cantidad: i.cantidad })), total_bs: p.totalBs });
   }
   return salida;
 }
@@ -72,7 +86,7 @@ export async function contextoEstadoPedido(tenantId: string, resourceId: string,
       "Pedidos REALES de este cliente (datos del sistema):",
       ...peds.map((p) => `* ${p.codigo}: ${p.items.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}; ${p.tipoEntrega === "delivery" ? `delivery${p.zona ? ` a ${p.zona}` : ""}` : "recojo en tienda"}; total Bs ${p.total_bs}. Situación: ${p.situacion}.`),
       "",
-      "CÓMO RESPONDER: dígale la situación tal cual está arriba. Solo si dice «CONFIRMADO por una persona del equipo» puede decir que el pago está confirmado; si dice «TODAVÍA NO está confirmado» o «esperando el pago», NO lo dé por pagado. No invente fechas de entrega ni estados. Háblele de USTED.",
+      "CÓMO RESPONDER: dígale la situación tal cual está arriba. Solo si dice «CONFIRMADO por una persona del equipo» puede decir que el pago está confirmado; la etapa de entrega (preparando, listo, en camino, entregado) dígala solo si figura arriba; si dice «TODAVÍA NO está confirmado» o «esperando el pago», NO lo dé por pagado. No invente fechas de entrega ni estados. Háblele de USTED.",
     ].join("\n"),
   };
 }

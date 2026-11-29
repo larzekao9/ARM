@@ -18,9 +18,9 @@ const PATRONES: Array<{ motivo: MotivoEscalamiento; re: RegExp }> = [
     motivo: "pide_persona",
     re: /\b(hablar|comunicar\w*|contactar\w*|atienda\w*|atender\w*|pasa\w*|comunicame|conectame)\b.{0,30}\b(persona|humano|asesor|vendedor|encargado|due[nñ]o|gerente|alguien (real|de verdad)|operador)\b|\b(quiero|necesito|prefiero)\s+(una |un |con )?(persona|humano|asesor|vendedor|encargado|due[nñ]o|gerente|operador)\b|\b(no|sin)\b.{0,30}\b(robot|bot|maquina|asistente virtual|inteligencia artificial)\b|(persona|humano) real/,
   },
-  { motivo: "reclamo", re: /\b(reclamo|queja|devolucion|devolver|garantia|reembolso|estafa\w*|defectuos\w*|da[nñ]ad[oa]s?|en mal estado|llego (roto|rota|mal|danad\w*)|no funciona|devuelv\w* (el|mi) dinero|(me|nos) (lleg[oó]|entregaron|vendieron) .{0,25}(roto|rota|mal|danad\w*|defectuos\w*))\b/ },
-  { motivo: "descuento", re: /\b(descuento\w*|rebaja\w*|mas barato|mejor precio|precio especial|regateo|oferta especial|me (lo )?deja en)\b/ },
-  { motivo: "mayoreo", re: /\b(mayoreo|mayorista|al por mayor|por mayor|precio de mayor|en cantidad(es)? grande|revend\w*|reventa|distribuidor\w*)\b/ },
+  { motivo: "reclamo", re: /\b(reclamo|queja|devolucion|devolver|garantia|reembolso|estafa\w*|defectuos\w*|da[nñ]ad[oa]s?|en mal estado|llego (roto|rota|mal|danad\w*)|no funciona|dejo de (funcionar|calentar|enfriar|prender|encender|andar|servir|lavar|secar|cargar)|ya no (funciona|calienta|enfria|prende|enciende|sirve|carga)|se (malogro|dano|rompio|quemo|apago)|(me|nos) (lo|la|los|las) cambien|quiero que me (lo|la) cambien|devuelv\w* (el|mi) dinero|(me|nos) (lleg[oó]|entregaron|vendieron) .{0,25}(roto|rota|mal|danad\w*|defectuos\w*))\b/ },
+  { motivo: "descuento", re: /\b(descuento\w*|rebaja\w*|(me (lo |la )?(deja\w*|hace\w*|da\w*|rebaja\w*)|igual\w*|baj\w+).{0,20}(mas barato|el precio|precio)|mejor precio|precio especial|regateo|oferta especial|me (lo )?deja en)\b/ },
+  { motivo: "mayoreo", re: /\b(mayoreo|mayorista|al por mayor|por mayor|precio de mayor|en cantidad(es)? grande|revend\w*|reventa|distribuidor\w*)\b|\b(para (mi|nuestro|el|la) (hotel|hostal|restaurante|empresa|oficina|colegio|clinica|constructora))\b|\b(\d{2,}|\d{1,2}[.,]\d{3})\s+(unidades|piezas|equipos|aparatos|ventiladores|licuadoras|televisores|tvs|refrigeradores|lavadoras|aires|celulares|laptops|microondas|cocinas|tostadoras|planchas|cafeteras|focos)\b/ },
 ];
 
 export function detectarEscalamiento(texto: string): MotivoEscalamiento | null {

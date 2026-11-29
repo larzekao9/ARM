@@ -13,8 +13,8 @@ export type ClaveAtajo = "saludo" | "horario" | "ubicacion" | "pagos";
 
 const RE: Record<ClaveAtajo, RegExp> = {
   saludo: /^\W*(hola+|holi+|buenas?( tardes| noches| dias)?|buen dia|buenos dias|hey|ola)\W*$/,
-  horario: /\b(horarios?|a que hora (abren|cierran|atienden|abre|cierra)|hasta que hora|que dias (abren|atienden)|estan abiertos|abren (los )?(hoy|manana|sabados?|domingos?)|atienden (los )?(hoy|manana|sabados?|domingos?)|dias de atencion)\b/,
-  ubicacion: /\b(donde (estan|queda|quedan|se ubican|los encuentro)|direccion|ubicacion|ubicados|como llego|como (puedo )?llegar)\b/,
+  horario: /\b(hora[r]+ios?|a que hora (abren|cierran|atienden|abre|cierra)|hasta que hora|que dias (abren|atienden)|estan abiertos|abren (los )?(hoy|manana|sabados?|domingos?)|atienden (los )?(hoy|manana|sabados?|domingos?)|dias de atencion)\b/,
+  ubicacion: /\b(ubi[c]+a[c]+i[oó]n|ubica[dc]os?|donde (estan|queda|quedan|se ubican|los encuentro)|direc+i[oó]n|como llego|como (puedo )?llegar)\b/,
   pagos: /\b(formas? de pago|medios? de pago|metodos? de pago|como (puedo )?pagar|como se paga|aceptan (qr|transferencia|tarjeta|efectivo|yape|plin)|puedo pagar con (tarjeta|efectivo|qr|transferencia))\b/,
 };
 
@@ -33,6 +33,8 @@ export async function responderAtajo(tenantId: string, texto: string): Promise<{
   const n = await cargarNegocio(tenantId);
 
   if (clave === "saludo") {
+    const propio = n.agente.estilo?.saludo?.trim();
+    if (propio) return { clave, texto: propio };
     return { clave, texto: `Hola, soy ${n.agente.nombre}, la asistente virtual de ${n.negocio.nombre}. ¿En qué puedo ayudarle? Puede preguntarme por productos, precios, su pedido o cómo pagar.` };
   }
   if (clave === "horario") {

@@ -6,10 +6,26 @@ export type MetodoPago = { tipo: string; nombre: string; detalle: string };
 
 export type Ubicacion = { direccion: string; link: string; lat: number | null; lng: number | null };
 
+export type EstiloAgente = {
+  preset?: string;
+  formalidad?: "usted" | "tu";
+  detalle?: "conciso" | "detallado";
+  emojis?: "ninguno" | "moderado" | "frecuente";
+  saludo?: string;
+  instrucciones_extra?: string;
+  respuestas_ejemplo?: Record<string, string>;
+};
+
+export type AgenteConfig = {
+  nombre: string;
+  tono: string;
+  estilo?: EstiloAgente;
+};
+
 export type Negocio = {
   tenantId: string;
   negocio: { nombre: string; rubro: string; ciudad: string; moneda: string };
-  agente: { nombre: string; tono: string };
+  agente: AgenteConfig;
   horario_atencion: { texto: string; fuera_de_horario: string };
   metodos_pago: MetodoPago[];
   /** Nombres a los que se acepta el pago. El destinatario del comprobante debe coincidir con alguno. */

@@ -51,7 +51,7 @@ async function main() {
   // Concurrencia: queda 1 unidad de HE-001 y 6 clientes la piden a la vez.
   await db.update(schema.productos).set({ stock: 1 }).where(and(eq(schema.productos.tenantId, TENANT), eq(schema.productos.id, "HE-001")));
   const resultados = await Promise.all(
-    Array.from({ length: 6 }, () => run(crearPedido, { items: [{ productoId: "HE-001", cantidad: 1 }], tipoEntrega: "recojo" })),
+    Array.from({ length: 6 }, (_, i) => run(crearPedido, { items: [{ productoId: "HE-001", cantidad: 1 }], tipoEntrega: "recojo" }, `cli-conc-${i}`)),
   );
   const ganadores = resultados.filter((r) => r.ok);
   ok(ganadores.length === 1, `concurrencia: 6 clientes por la última unidad → ${ganadores.length} se la lleva`);
@@ -59,7 +59,7 @@ async function main() {
 
   // Códigos consecutivos y únicos con pedidos simultáneos.
   const rapidos = await Promise.all(
-    Array.from({ length: 5 }, () => run(crearPedido, { items: [{ productoId: "PL-003", cantidad: 1 }], tipoEntrega: "recojo" })),
+    Array.from({ length: 5 }, (_, i) => run(crearPedido, { items: [{ productoId: "PL-003", cantidad: 1 }], tipoEntrega: "recojo" }, `cli-rapido-${i}`)),
   );
   const codigos = rapidos.map((r) => r.codigo).sort();
   ok(new Set(codigos).size === 5 && codigos.every(Boolean), `5 pedidos simultáneos → códigos únicos: ${codigos.join(", ")}`);

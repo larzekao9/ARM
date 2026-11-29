@@ -1,7 +1,26 @@
 import type { ProcessOutputStepArgs, Processor } from "@mastra/core/processors";
 import { leerCatalogo, leerTarifas } from "./datos";
 import { cargarNegocio } from "./negocio";
-import { pideArmarPedido } from "./intencion";
+import { esConfirmacionSimple, pideArmarPedido } from "./intencion";
+
+/** Limpia deslices comunes de tuteo en modelos pequeños cuando el negocio requiere trato formal de usted. */
+export function limpiarTuteo(t: string): string {
+  if (!t) return t;
+  return t
+    .replace(/\b(atender|ayudar|esperar|apoyar|asesorar|guiar|contactar)te\b/gi, "$1le")
+    .replace(/\b(podemos|puedo|deseas|quieres|necesitas)\s+ayudarte\b/gi, "$1 ayudarle")
+    .replace(/\bte\s+(ofrezco|ofrecemos|esperamos|ayudo|ayudamos|asesoro|asesoramos|aviso|avisamos|envio|enviamos|paso|pasamos)\b/gi, "le $1")
+    .replace(/\b(en que podemos|en que puedo|como te)\s+ayudarte\b/gi, "$1 ayudarle")
+    .replace(/\b(dime|avisame|escribeme|contactame)\b/gi, (m) => {
+      const lower = m.toLowerCase();
+      if (lower === "dime") return "dígame";
+      if (lower === "avisame") return "avíseme";
+      if (lower === "escribeme") return "escríbame";
+      if (lower === "contactame") return "contácteme";
+      return m;
+    })
+    .replace(/\btu\s+(pedido|compra|consulta|orden|direccion|zona|solicitud|numero|telefono|nombre)\b/gi, "su $1");
+}
 import { datosNoPermitidos, datosPersonalesEn } from "./privacidad";
 
 /**
@@ -278,9 +297,28 @@ export function decidir(p: {
     );
   }
 
+  // 3e) Rechazo absurdo de delivery ("no puedo enviarle el producto")
+  if (/\b(no puedo|no es posible|no me es posible)\s+(enviar|mandar|entregar|hacerle llegar)(le)?\s+(la|el|su|los|las)?/i.test(t) && !/fuera de|no tenemos stock|agotad/i.test(t)) {
+    return bloquear(
+      "pedido",
+      "Dijiste que no puedes enviarle el producto. Como asistente de ventas, tu trabajo ES gestionar el pedido y el delivery de la tienda. Llama a crear_pedido (si ya tienes la zona) o pide la zona de entrega para cotizar el delivery. Nunca te niegues a vender ni a enviar.",
+    );
+  }
+
   // 4) Omisión (no es mentira): pidió armar el pedido con recojo/delivery y Nova solo contestó con texto.
   // Se le pide UNA vez que actúe; si insiste, se deja pasar (puede ser una duda legítima, p. ej. un producto ambiguo).
-  if (pideArmarPedido(ultimoMensajeDelCliente(p.messages)) && !llamoCrearPedido(p.steps) && p.retryCount < 1) {
+  const ultimoCliente = ultimoMensajeDelCliente(p.messages);
+  const clienteConfirmoCompra = pideArmarPedido(ultimoCliente) || esConfirmacionSimple(ultimoCliente);
+
+  // 4a) Si dijo "le confirmamos la compra" sin haber llamado a crear_pedido
+  if (clienteConfirmoCompra && !llamoCrearPedido(p.steps) && /le confirmamos (la compra|el pedido)|compra confirmada|pedido confirmado/i.test(t)) {
+    return bloquear(
+      "pedido",
+      "Dijiste que confirmas la compra, pero NO llamaste a crear_pedido: ese pedido no existe aún. Si el cliente confirmó la compra, debes llamar a crear_pedido en este turno para generar el código y el total real.",
+    );
+  }
+
+  if (pideArmarPedido(ultimoCliente) && !llamoCrearPedido(p.steps) && p.retryCount < 1) {
     return {
       accion: "reintento",
       guardia: "omision",
@@ -312,6 +350,9 @@ class GuardiaDeSalida implements Processor {
         ...tarifas.zonas.map((z) => z.costo_bs),
         ...numerosDeHerramientas(steps, messages),
         ...montosEnTexto(textoCliente),
+        // Topes y cifras de las políticas publicadas y de las fichas («garantía extendida hasta Bs 5000») son datos del negocio.
+        ...montosEnTexto(norm(String(requestContext?.get("politicasPermitidas") ?? ""))),
+        ...catalogo.flatMap((c) => montosEnTexto(norm(c.descripcion))),
       ]);
       montosInventados = montosNoPermitidos(t, permitidos);
     }
@@ -351,7 +392,17 @@ class GuardiaDeSalida implements Processor {
     // (por el contexto del pedido o por la herramienta estado_pedido).
     const pagoConfirmadoPorPersona = requestContext?.get("pedidoPagadoVerificado") === true || hayPedidoPagadoEnHerramientas(steps);
 
-    const d = decidir({ text: text ?? "", llamaHerramientas, steps: steps as unknown[], messages: messages as unknown[], retryCount, montosInventados, enlacesInventados, cifrasInventadas, datosInventados, pagoConfirmadoPorPersona });
+    let d: Decision = decidir({ text: text ?? "", llamaHerramientas, steps: steps as unknown[], messages: messages as unknown[], retryCount, montosInventados, enlacesInventados, cifrasInventadas, datosInventados, pagoConfirmadoPorPersona });
+    // Voltaje: si el contexto trae un producto que NO es de 220 V (importado de 110 V) y la respuesta lo menciona sin decir su voltaje, se rehace.
+    if (d.accion === "pasa" && !llamaHerramientas) {
+      const alertas = requestContext?.get("alertasVoltaje");
+      if (Array.isArray(alertas)) {
+        const omitida = (alertas as Array<{ marca: string; voltaje: string }>).find((a) => t.includes(norm(a.marca)) && !t.includes(a.voltaje.replace(/\D/g, "")));
+        if (omitida) {
+          d = { accion: retryCount < MAX_REINTENTOS ? "reintento" : "corta", guardia: "datos", motivo: `El producto ${omitida.marca} funciona con ${omitida.voltaje}, NO con la red de 220 V de Bolivia, y no lo dijiste. Avísale al cliente con claridad que es de ${omitida.voltaje} y que no sirve en 220 V sin transformador.` };
+        }
+      }
+    }
     if (d.accion === "pasa") return messages;
 
     console.warn(`[guardia] ${d.accion === "reintento" ? `reintento ${retryCount + 1}` : "SIN reintentos"} · ${d.guardia} · «${(text ?? "").replace(/\s+/g, " ").slice(0, 90)}»`);

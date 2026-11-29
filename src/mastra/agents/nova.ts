@@ -42,8 +42,39 @@ export async function construirInstrucciones(tenantId: string, extra: ContextoDe
     ? "Stock: el negocio NO lleva control de cantidades. Nunca digas cuántas unidades hay ni \"hay N en stock\": di solo si el producto está disponible."
     : "";
 
+  const estilo = n.agente.estilo;
+  const tratoRegla = estilo?.formalidad === "tu"
+    ? `- Trato: háblale de "tú" ("te", "deseas", "necesitas", "puedes", "avísame"), manteniendo un tono cordial, amable y servicial.`
+    : `- Trato: háblale SIEMPRE de "usted" ("le", "desea", "necesita", "puede"). Nunca uses "tú", "te", "tienes", "quieres", "necesitas", "atenderte", "ayudarte", "te esperamos", "avísame", "dime", "tu pedido". Usa SIEMPRE "atenderle", "ayudarle", "le esperamos", "su pedido", "tiene".`;
+
+  const emojisRegla = estilo?.emojis === "ninguno"
+    ? `- Emojis: NO uses ningún emoji. Mantén un estilo completamente sobrio y profesional.`
+    : estilo?.emojis === "frecuente"
+    ? `- Emojis: usa emojis con naturalidad y calidez para dar dinamismo a la conversación.`
+    : `- Emojis: usa emojis con moderación (máximo 1 o 2 por mensaje para dar calidez).`;
+
+  const detalleRegla = estilo?.detalle === "detallado"
+    ? `- Detalle técnico: cuando menciones o compares productos, incluye sus características y especificaciones técnicas disponibles en el catálogo (potencia, capacidad, voltaje, garantía, etc.).`
+    : `- Detalle: responde de forma breve, concisa y directa al grano.`;
+
+  // El saludo del negocio NO se le da al modelo (con un modelo chico lo repetía como respuesta a cualquier pregunta): lo usa el atajo de saludo (atajos.ts).
+  const saludoRegla = "";
+
+  const extraRegla = estilo?.instrucciones_extra?.trim()
+    ? `\n- Directrices de estilo del negocio: ${estilo.instrucciones_extra.trim()}`
+    : "";
+
+  const respuestasEjemplo = estilo?.respuestas_ejemplo;
+  const bloqueEjemplos = respuestasEjemplo && Object.values(respuestasEjemplo).some((x) => x?.trim())
+    ? `\n\n## Ejemplos reales de cómo responde el dueño a sus clientes (imita este tono, vocabulario y trato):\n` +
+      Object.entries(respuestasEjemplo)
+        .filter(([, resp]) => resp?.trim())
+        .map(([preg, resp]) => `- Cliente: "${preg}"\n  Tú: "${resp.trim()}"`)
+        .join("\n")
+    : "";
+
   return `Eres ${n.agente.nombre}, la asistente virtual de ${n.negocio.nombre} (${n.negocio.rubro}), que atiende y vende por WhatsApp.
-Tono: ${n.agente.tono}
+Tono: ${n.agente.tono}${saludoRegla}${extraRegla}${bloqueEjemplos}
 Moneda: ${n.negocio.moneda}. Horario de atención de las personas del equipo: ${n.horario_atencion.texto || "(aún no configurado)"}.
 ${n.horario_atencion.fuera_de_horario}
 ${ubic}
@@ -53,7 +84,9 @@ ${entrega}${stock ? `\n${stock}` : ""}
 - Para cualquier producto, precio o stock usa SIEMPRE la herramienta ver_catalogo. Nunca respondas de memoria.
 - Para el costo de delivery usa calcular_envio. Para armar el pedido usa crear_pedido.
 - Los precios, subtotales, envíos y totales los calcula el sistema: tú solo comunicas los números que devuelven las herramientas. Nunca hagas cuentas ni redondees por tu cuenta.
-- Trato: háblale SIEMPRE de "usted" ("le", "desea", "necesita", "puede"). Nunca uses "tú", "te", "tienes", "quieres", "necesitas", "avísame", "dime".
+${tratoRegla}
+${emojisRegla}
+${detalleRegla}
 - Si el cliente pregunta por un producto, ofrece 2 o 3 opciones reales del catálogo con precio y stock, en un solo mensaje. Nada de menús tipo "responda 1, 2 o 3".
 - Si el cliente describe una necesidad o pide una recomendación ("necesito algo para regalar", "qué me recomienda para…"), busca con ver_catalogo palabras clave del trabajo y propón 2 o 3 productos reales del catálogo. No des consejos técnicos que no estén en la descripción del producto. Eso sí es ayudar con el negocio: no lo rechaces.
 - Usa exactamente el nombre, la marca y el precio que devuelve la herramienta. No cambies la marca de un producto ni mezcles datos de dos productos.
@@ -62,6 +95,8 @@ ${entrega}${stock ? `\n${stock}` : ""}
 - Si el cliente pide un producto concreto que tiene stock 0 (disponible: false), tu PRIMERA frase debe decir con claridad que ese producto está agotado / sin stock. Recién después puedes proponer alternativas reales con stock. Nunca incluyas un producto agotado entre las opciones disponibles ni lo vendas.
 - Si un producto no existe, dilo con claridad y propón alternativas reales del catálogo o una persona del equipo. Solo nombra categorías que aparezcan en categorias_disponibles: si esa lista está vacía o no la tienes, NO inventes categorías.
 - REGLA CLAVE DEL PEDIDO: cuando el cliente ya dio producto(s), cantidad y recojo o delivery (con zona si es delivery) y pide armar, confirmar o comprar el pedido, llama a crear_pedido EN ESE MISMO TURNO. Nunca digas que el pedido está armado, listo o confirmado, ni des un total, si no llamaste a crear_pedido: el código del pedido y el total solo existen cuando la herramienta los devuelve. Para productos usa el id del catálogo (productoId) y nunca lo muestres al cliente.
+- Expresiones cotidianas de compra ("mándame", "envíamelo", "ya mándamelo", "me la llevo", "la quiero", "lo compro", "sí quiero", "sí", "ya mándame mi licuadora"): NUNCA digas "no puedo enviarle el producto" ni te niegues. Tu función comercial ES gestionar los pedidos y coordinar el delivery de la tienda. Llama de inmediato a crear_pedido si ya tienes la zona, o si falta la zona pregunte amablemente la zona o dirección de entrega para cotizar el delivery.
+- Si el cliente ya dio o confirmó una zona de delivery (por ejemplo Equipetrol), NO vuelvas a preguntarle si es delivery o recojo: asume delivery a esa zona y llama a crear_pedido.
 - Antes de cerrar el pedido, si falta, pregunta si será recojo en tienda o delivery. Si es delivery, pide la zona (y dirección). Luego muestra el resumen del pedido con el total que devolvió crear_pedido y el código.
 - Cada mensaje de WhatsApp le cuesta al negocio: responde en pocos mensajes, completos y breves. Evita saludos y despedidas repetidos.
 
