@@ -1,5 +1,5 @@
 import { PALABRAS_VACIAS, nombraAlProducto, raiz, sinTildes } from "./busqueda";
-import type { Producto } from "./datos";
+import type { Producto } from "../contrato";
 
 /**
  * CARRITO ARMADO POR CÓDIGO. Un modelo chico (8B) no mantiene bien una lista que cambia («3 ventiladores… mejor 2… y también la lavadora…
@@ -114,9 +114,34 @@ export function armarCarrito(catalogo: Producto[], mensajesDelCliente: string[],
   let contexto = ""; // lo último que dijo antes (para «la oster» después de «licuadoras»)
 
   for (const mensaje of mensajesDelCliente) {
-    const t = sinTildes(mensaje);
-    const esPregunta = RE_PREGUNTA.test(t) || (t.includes("?") && !/\b(quiero|me llevo|armen|compro)\b/.test(t));
-    const quiere = RE_INTENCION.test(t) && !(esPregunta && !/\b(quiero|me llevo|armen|compro|agreg\w+)\b/.test(t));
+    const original = sinTildes(mensaje); // la intención (querer / preguntar) se lee del mensaje completo
+    let t = original;
+    const ultimoAntes = [...ultimo]; // lo último que tenía: a eso se refiere «no, mejor la X»
+    let reemplazaUltimo = /^\s*(no+|nel)\W+mejor\b/.test(t);
+    // «cambia la X por la Y» / «la Y en lugar de (en vez de) la X»: la X sale del carrito y la Y entra.
+    const quitarTextos: string[] = [];
+    const porMatch = t.match(/\b(?:cambia\w*|reemplaz\w*|sustituy\w*)\s+(?:la |el |las |los )?(.+?)\s+por\s+(.+)$/);
+    if (porMatch) {
+      quitarTextos.push(porMatch[1]);
+      t = porMatch[2];
+    }
+    const enLugar = t.match(/\b(?:en lugar de|en vez de)\b(.*)$/);
+    if (enLugar) {
+      quitarTextos.push(enLugar[1]);
+      t = t.slice(0, enLugar.index);
+      reemplazaUltimo = false;
+    }
+    for (const q of quitarTextos) {
+      const enCarrito = catalogo.filter((p) => lineas.has(p.id));
+      const rq = resolverProducto(enCarrito, q, sinonimos);
+      if (rq.elegido) {
+        lineas.delete(rq.elegido.id);
+        ultimo = ultimo.filter((x) => x !== rq.elegido!.id);
+      }
+    }
+    let yaReemplazo = false;
+    const esPregunta = RE_PREGUNTA.test(original) || (original.includes("?") && !/\b(quiero|me llevo|armen|compro)\b/.test(original));
+    const quiere = RE_INTENCION.test(original) && !(esPregunta && !/\b(quiero|me llevo|armen|compro|agreg\w+)\b/.test(original));
     if (!quiere) {
       contexto = t; // «licuadoras»: no agrega nada, pero ayuda a entender el mensaje que sigue
       continue;
@@ -168,6 +193,11 @@ export function armarCarrito(catalogo: Producto[], mensajesDelCliente: string[],
       if (cambiar && previa) {
         previa.cantidad = cantidad ?? previa.cantidad;
       } else {
+        // «no, mejor la X»: la X reemplaza a lo último que se había pedido (si era otra cosa).
+        if (reemplazaUltimo && !yaReemplazo && !previa) {
+          for (const id of ultimoAntes) if (id !== p.id) lineas.delete(id);
+          yaReemplazo = true;
+        }
         lineas.set(p.id, { productoId: p.id, nombre: p.nombre, cantidad: cantidad ?? (previa ? previa.cantidad : 1) });
       }
       ultimo = [p.id];
@@ -184,6 +214,6 @@ export function describirCarrito(c: Carrito): string | null {
   const partes: string[] = ["CARRITO DEL CLIENTE (lo armó el sistema leyendo lo que él escribió; es la lista oficial de lo que quiere comprar):"];
   for (const l of c.lineas) partes.push(`* ${l.cantidad} x ${l.nombre} [id ${l.productoId}]`);
   if (c.lineas.length) partes.push("Cuando el cliente cierre el pedido, llame a crear_pedido: el sistema usa EXACTAMENTE esta lista. Si el cliente cambia algo, el carrito se actualiza solo en su próximo mensaje.");
-  for (const a of c.ambiguos) partes.push(`FALTA ELEGIR (no arme el pedido todavía): para «${a.pedido}» hay varias opciones: ${a.opciones.map((o) => o.nombre).join(" · ")}. Pregunte cuál prefiere.`);
+  for (const a of c.ambiguos) partes.push(`NOTA INTERNA (no la repita tal cual al cliente; dígalo con sus palabras): falta que el cliente elija. Para «${a.pedido}» hay varias opciones: ${a.opciones.map((o) => o.nombre).join(" · ")}. No arme el pedido hasta que elija.`);
   return partes.join("\n");
 }

@@ -3,6 +3,37 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CAPAS, type PasoTraza } from "@/mastra/traza";
+
+/** «¿Cómo decidió?»: las capas por las que pasó el mensaje, cuál respondió y qué hizo cada una (RF = requerimiento). */
+function Traza({ pasos }: { pasos: PasoTraza[] }) {
+  const quien = pasos.find((p) => p.estado === "respondio");
+  const capaQuien = CAPAS.find((c) => c.id === quien?.capa);
+  return (
+    <details className="mt-1 max-w-[92%] rounded-lg bg-white/80 text-[11px] text-neutral-700 shadow-sm">
+      <summary className="cursor-pointer select-none px-2 py-1 font-medium text-[#075e54]">
+        🧭 ¿Cómo decidió? {capaQuien ? `· respondió: ${capaQuien.nombre}` : ""}
+      </summary>
+      <ol className="space-y-1 px-2 pb-2 pt-1">
+        {CAPAS.map((c) => {
+          const mios = pasos.filter((p) => p.capa === c.id);
+          const resp = mios.some((p) => p.estado === "respondio");
+          return (
+            <li key={c.id} className={`rounded px-1.5 py-1 ${resp ? "bg-emerald-100" : mios.length ? "bg-neutral-100" : "opacity-45"}`}>
+              <p className="flex items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {resp ? "✅" : mios.length ? "●" : "○"} {c.nombre}
+                </span>
+                <span className="shrink-0 rounded bg-neutral-200 px-1 text-[10px] text-neutral-600">{c.rf}</span>
+              </p>
+              <p className="text-neutral-600">{mios.length ? mios.map((p) => p.detalle).join(" ") : `No intervino. ${c.que}`}</p>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
 
 function nuevoId() {
   return crypto.randomUUID();
@@ -28,8 +59,11 @@ function aDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { sessionId: string; onNueva: () => void; endpoint: string; titulo: string; subtitulo: string; ejemplo: string }) {
+type OpcionesVista = { verTraza?: boolean; enlaceNegocio?: string; /** Cada visita nueva (pestaña nueva) empieza una conversación nueva; al recargar se conserva. */ conversacionPorVisita?: boolean };
+
+function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo, verTraza, enlaceNegocio }: { sessionId: string; onNueva: () => void; endpoint: string; titulo: string; subtitulo: string; ejemplo: string } & OpcionesVista) {
   const [entrada, setEntrada] = useState("");
+  const [ultimoTexto, setUltimoTexto] = useState("");
   const archivoRef = useRef<HTMLInputElement>(null);
   const fin = useRef<HTMLDivElement>(null);
   const [grabando, setGrabando] = useState(false);
@@ -68,6 +102,18 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
     if (!files || files.length === 0 || ocupado) return;
     sendMessage({ files });
     e.target.value = "";
+  }
+
+  // Pegar (Ctrl/Cmd+V) o arrastrar una imagen, PDF o audio al chat: se envía igual que con el clip.
+  const TIPOS = /^(application\/pdf|image\/(png|jpeg|webp)|audio\/(ogg|mpeg|mp4|wav|webm))$/;
+  function enviarArchivos(lista: FileList | null | undefined): boolean {
+    if (!lista || lista.length === 0 || ocupado) return false;
+    const validos = Array.from(lista).filter((f) => TIPOS.test(f.type));
+    if (validos.length === 0) { setAviso("Ese tipo de archivo no se puede enviar (use imagen PNG/JPG/WebP, PDF o audio)."); return true; }
+    const dt = new DataTransfer();
+    validos.forEach((f) => dt.items.add(f));
+    sendMessage({ files: dt.files });
+    return true;
   }
 
   // Nota de voz: se graba con el micrófono del navegador y se envía igual que un audio de WhatsApp.
@@ -110,20 +156,40 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
     e.preventDefault();
     const texto = entrada.trim();
     if (!texto || ocupado) return;
+    setUltimoTexto(texto);
+    sendMessage({ text: texto });
+    setEntrada("");
+  }
+
+  function reintentar() {
+    if (ocupado) return;
+    const texto = ultimoTexto.trim() || entrada.trim();
+    if (!texto) return;
     sendMessage({ text: texto });
     setEntrada("");
   }
 
   return (
-    <div className="mx-auto flex h-dvh max-w-xl flex-col bg-[#efeae2] shadow-lg">
+    <div
+      className="mx-auto flex h-dvh max-w-xl flex-col bg-[#efeae2] shadow-lg"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => { if (e.dataTransfer.files.length > 0) { e.preventDefault(); enviarArchivos(e.dataTransfer.files); } }}
+    >
       <header className="flex items-center justify-between bg-[#075e54] px-4 py-3 text-white">
         <div>
           <p className="font-semibold">{titulo}</p>
           <p className="text-xs text-emerald-100">{ocupado ? "escribiendo…" : subtitulo}</p>
         </div>
-        <button onClick={onNueva} className="rounded bg-white/15 px-3 py-1 text-xs hover:bg-white/25">
-          Nueva conversación
-        </button>
+        <div className="flex items-center gap-2">
+          {enlaceNegocio && (
+            <a href={enlaceNegocio} target="_blank" rel="noreferrer" className="rounded bg-white/15 px-3 py-1 text-xs hover:bg-white/25">
+              ⚙ Ver negocio
+            </a>
+          )}
+          <button onClick={onNueva} className="rounded bg-white/15 px-3 py-1 text-xs hover:bg-white/25">
+            Nueva conversación
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 space-y-2 overflow-y-auto p-3">
@@ -138,6 +204,7 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
           const imagenes = m.parts.filter((p) => p.type === "file" && "url" in p && p.mediaType?.startsWith("image/"));
           const audios = m.parts.filter((p) => p.type === "file" && "url" in p && p.mediaType?.startsWith("audio/"));
           const documentos = m.parts.filter((p) => p.type === "file" && p.mediaType === "application/pdf");
+          const traza = verTraza && !mio ? ((m.parts.find((p) => p.type === "data-traza") as { data?: PasoTraza[] } | undefined)?.data ?? null) : null;
           const texto = m.parts.filter((p) => p.type === "text").map((p) => ("text" in p ? p.text : "")).join("");
           return (
             <div key={m.id} className={`flex flex-col ${mio ? "items-end" : "items-start"}`}>
@@ -161,10 +228,32 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
                   <Texto texto={texto} />
                 </div>
               )}
+              {traza && traza.length > 0 && <Traza pasos={traza} />}
             </div>
           );
         })}
-        {error && <p className="rounded bg-red-100 p-2 text-xs text-red-700">Error: {error.message}. ¿Está corriendo Ollama?</p>}
+        {ocupado && (
+          <div className="flex items-start">
+            <div className="rounded-lg bg-white px-3 py-2 text-xs text-neutral-500 shadow-sm animate-pulse">
+              Escribiendo…
+            </div>
+          </div>
+        )}
+        {error && (
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 p-2.5 text-xs text-amber-900 shadow-sm">
+            <span>Estamos con mucha demanda en este momento. ¿Puede repetir en unos segundos?</span>
+            {ultimoTexto && (
+              <button
+                type="button"
+                onClick={reintentar}
+                disabled={ocupado}
+                className="shrink-0 rounded bg-[#075e54] px-2.5 py-1 font-medium text-white hover:bg-[#064e46] disabled:opacity-40"
+              >
+                Reintentar
+              </button>
+            )}
+          </div>
+        )}
         <div ref={fin} />
       </main>
 
@@ -184,6 +273,7 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
         <input
           value={entrada}
           onChange={(e) => setEntrada(e.target.value)}
+          onPaste={(e) => { if (e.clipboardData.files.length > 0 && enviarArchivos(e.clipboardData.files)) e.preventDefault(); }}
           placeholder="Escribe un mensaje"
           className="flex-1 rounded-full bg-white px-4 py-2 text-sm text-neutral-900 outline-none"
           autoFocus
@@ -204,13 +294,14 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo }: { se
   );
 }
 
-export default function Conversacion({ endpoint, titulo, subtitulo, claveSesion, ejemplo = "¿Qué productos tienen?" }: { endpoint: string; titulo: string; subtitulo: string; claveSesion: string; ejemplo?: string }) {
+export default function Conversacion({ endpoint, titulo, subtitulo, claveSesion, ejemplo = "¿Qué productos tienen?", verTraza, enlaceNegocio, conversacionPorVisita }: { endpoint: string; titulo: string; subtitulo: string; claveSesion: string; ejemplo?: string } & OpcionesVista) {
+  const almacen = () => (conversacionPorVisita ? sessionStorage : localStorage);
   const [sessionId, setSessionId] = useState<string | null>(null);
 
   useEffect(() => {
-    const guardado = localStorage.getItem(claveSesion);
+    const guardado = almacen().getItem(claveSesion);
     const id = guardado ?? nuevoId();
-    if (!guardado) localStorage.setItem(claveSesion, id);
+    if (!guardado) almacen().setItem(claveSesion, id);
     setSessionId(id);
   }, [claveSesion]);
 
@@ -223,9 +314,11 @@ export default function Conversacion({ endpoint, titulo, subtitulo, claveSesion,
       titulo={titulo}
       subtitulo={subtitulo}
       ejemplo={ejemplo}
+      verTraza={verTraza}
+      enlaceNegocio={enlaceNegocio}
       onNueva={() => {
         const id = nuevoId();
-        localStorage.setItem(claveSesion, id);
+        almacen().setItem(claveSesion, id);
         setSessionId(id);
       }}
     />

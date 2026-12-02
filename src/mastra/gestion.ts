@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { hayControlDeStock } from "./datos";
+import { asegurarCategoria } from "./categorias";
 
 /**
  * GESTIÓN (el "ARM" del dueño): números de ventas, pedidos, clientes y edición del catálogo.
@@ -192,7 +193,6 @@ export async function editarProducto(tenantId: string, productoId: string, cambi
     if (n.length < 2) return { ok: false, error: "El nombre es muy corto." };
     nuevo.nombre = n;
   }
-  if (cambios.categoria !== undefined) nuevo.categoria = limpiarTexto(cambios.categoria, 60) || "general";
   if (cambios.marca !== undefined) nuevo.marca = limpiarTexto(cambios.marca, 60);
   if (cambios.descripcion !== undefined) nuevo.descripcion = limpiarTexto(cambios.descripcion, 600);
   if (cambios.precioBs !== undefined) {
@@ -210,6 +210,7 @@ export async function editarProducto(tenantId: string, productoId: string, cambi
   return db.transaction(async (tx) => {
     const [antes] = await tx.select().from(schema.productos).where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, productoId))).for("update");
     if (!antes) return { ok: false as const, error: "Ese producto no existe en su negocio." };
+    if (cambios.categoria !== undefined) nuevo.categoriaId = await asegurarCategoria(tx, tenantId, cambios.categoria);
     const cambiados: string[] = [];
     const ant = antes as Record<string, unknown>;
     for (const [k, v] of Object.entries(nuevo)) if (ant[k] !== v) cambiados.push(k);

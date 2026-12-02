@@ -79,7 +79,7 @@ async function auditar(tx: Pick<typeof db, "insert">, tenantId: string, quien: s
 }
 
 export type ResultadoRegistro =
-  | { ok: true; comprobanteId: number; pedidoCodigo: string; validaciones: Validaciones }
+  | { ok: true; comprobanteId: number; pedidoCodigo: string; totalBs: number; montoLeidoBs: number | null; validaciones: Validaciones }
   | { ok: false; motivo: "sin_pedido" | "demasiados_comprobantes" };
 
 /** Registra el comprobante como `por_validar`. NO confirma nada: una persona decide en el panel. */
@@ -149,7 +149,7 @@ export async function registrarComprobante(
       .set({ estado: "por_validar" })
       .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, pedido.codigo), eq(schema.pedidos.estado, "pendiente_pago")));
     await auditar(tx, tenantId, "nova", "comprobante_registrado", c.id, { pedido: pedido.codigo, validaciones });
-    return { ok: true as const, comprobanteId: c.id, pedidoCodigo: pedido.codigo, validaciones };
+    return { ok: true as const, comprobanteId: c.id, pedidoCodigo: pedido.codigo, totalBs: pedido.totalBs, montoLeidoBs: datos.montoBs ?? null, validaciones };
   });
 }
 

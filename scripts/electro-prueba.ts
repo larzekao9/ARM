@@ -6,6 +6,7 @@ import { FILAS as FILAS_BASE } from "../data/electro-prueba/catalogo";
 import { FILAS_AMPLIADAS } from "../data/electro-prueba/catalogo-ampliado";
 import { POLITICAS } from "../data/electro-prueba/politicas";
 import { db, pool, schema } from "../src/db";
+import { asegurarCategoria } from "../src/mastra/categorias";
 import { crearFuente, publicarFuente } from "../src/mastra/conocimiento";
 import { idDeZona } from "../src/mastra/configuracion";
 import { hashClave } from "../src/panel/cuentas";
@@ -70,13 +71,15 @@ async function main() {
     else await tx.insert(schema.negocios).values({ tenantId, ...datos });
 
     // Hijos primero (claves foráneas). Las cuentas y el negocio se conservan.
-    for (const t of [schema.citas, schema.fragmentos, schema.fuentesConocimiento, schema.comprobantes, schema.auditoria, schema.escalamientos, schema.pedidoItems, schema.pedidos, schema.productos, schema.zonasEnvio, schema.contadoresPedido, schema.usoModelo] as const) {
+    for (const t of [schema.citas, schema.fragmentos, schema.fuentesConocimiento, schema.comprobantes, schema.auditoria, schema.escalamientos, schema.pedidoItems, schema.pedidos, schema.productos, schema.categorias, schema.zonasEnvio, schema.contadoresPedido, schema.usoModelo] as const) {
       await tx.delete(t).where(eq((t as typeof schema.productos).tenantId, tenantId));
     }
     await tx.insert(schema.contadoresPedido).values({ tenantId, ultimo: 0 });
+    const categoriaIds = new Map<string, number>();
+    for (const c of new Set(FILAS.map((f) => f[1]))) categoriaIds.set(c, await asegurarCategoria(tx, tenantId, c));
     await tx.insert(schema.productos).values(
       FILAS.map(([nombre, categoria, marca, descripcion, precioBs, stock, mayoreo, atributos], i) => ({
-        tenantId, id: `EL-${String(i + 1).padStart(3, "0")}`, nombre, categoria, marca, descripcion, precioBs, stock, mayoreoDesdeUnidades: mayoreo, atributos,
+        tenantId, id: `EL-${String(i + 1).padStart(3, "0")}`, nombre, categoriaId: categoriaIds.get(categoria)!, marca, descripcion, precioBs, stock, mayoreoDesdeUnidades: mayoreo, atributos,
       })),
     );
     await tx.insert(schema.zonasEnvio).values(n.zonas.map(([nombre, costoBs]) => ({ tenantId, id: idDeZona(nombre), nombre, costoBs, descripcion: "" })));

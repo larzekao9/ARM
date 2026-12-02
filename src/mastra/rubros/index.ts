@@ -57,6 +57,8 @@ export const PLANTILLAS: Record<string, PlantillaRubro> = {
       ...s(["tele", "televisión", "television"], ["televisor", "smart tv"]),
       ...s(["celu", "celular", "telefono"], ["smartphone", "celular"]),
       ...s(["lavarropas", "lavadora"], ["lavadora"]),
+      ...s(["calor", "fresco", "refrescar", "ventilar", "bochorno", "verano"], ["ventilador", "enfriador", "aire"]),
+      ...s(["frio", "invierno", "calentar"], ["calefactor", "estufa"]),
     },
     atributos: ["capacidad", "potencia", "garantia", "voltaje"],
   },

@@ -1,6 +1,7 @@
 import { and, asc, count, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db";
 import { SIN_CONTROL_STOCK } from "./datos";
+import { asegurarCategoria } from "./categorias";
 import { limpiarTexto } from "./configuracion";
 import { leerNumero, type ItemBorrador } from "./importador";
 
@@ -122,7 +123,7 @@ export async function publicarBorrador(tenantId: string, maxProductos: number): 
       // Si el mismo producto aparece dos veces en la tanda, gana el último (queda el precio más reciente).
       const valores = {
         nombre: f.nombre,
-        categoria: f.categoria || "general",
+        categoriaId: await asegurarCategoria(tx, tenantId, f.categoria),
         marca: f.marca ?? "",
         descripcion: f.descripcion ?? "",
         precioBs: f.precioBs as number,

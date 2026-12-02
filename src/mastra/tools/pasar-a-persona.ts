@@ -1,6 +1,6 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
-import { abrirEscalamiento } from "../datos";
+import { arm } from "../../arm-cliente";
 import { tenantDe } from "./tenant";
 
 /**
@@ -23,7 +23,7 @@ export const pasarAPersona = createTool({
   execute: async ({ motivo, resumen }, ctx) => {
     const tenantId = tenantDe(ctx);
     const resourceId = ctx.agent?.resourceId ?? "sin-cliente";
-    const { escalamiento, yaAbierto } = await abrirEscalamiento(tenantId, {
+    const { tarea: escalamiento, yaAbierta: yaAbierto } = await arm.crearTareaHumana({ tenantId }, {
       resourceId,
       threadId: ctx.agent?.threadId,
       motivo,

@@ -3,6 +3,7 @@ import path from "node:path";
 import { db, pool, schema } from "./index";
 import { eq } from "drizzle-orm";
 import { raizProyecto } from "../mastra/raiz";
+import { asegurarCategoria } from "../mastra/categorias";
 
 /**
  * Carga (o RECARGA desde cero) los datos de un negocio desde data/<fuente>/*.json.
@@ -51,12 +52,14 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
       recojoHorario: tarifas.recojo.horario,
     });
     await tx.insert(schema.contadoresPedido).values({ tenantId, ultimo: 0 });
+    const categoriaIds = new Map<string, number>();
+    for (const c of new Set(catalogo.map((p) => p.categoria))) categoriaIds.set(c, await asegurarCategoria(tx, tenantId, c));
     await tx.insert(schema.productos).values(
       catalogo.map((p) => ({
         tenantId,
         id: p.id,
         nombre: p.nombre,
-        categoria: p.categoria,
+        categoriaId: categoriaIds.get(p.categoria)!,
         marca: p.marca,
         descripcion: p.descripcion,
         precioBs: p.precio_bs,

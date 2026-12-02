@@ -1,6 +1,6 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
-import { pedidosDeCliente } from "../estado-pedido";
+import { arm } from "../../arm-cliente";
 import { tenantDe } from "./tenant";
 
 /** Consulta el estado de los pedidos de ESTE cliente. El cliente lo decide el servidor (resourceId de la conversación), no el modelo. */
@@ -12,7 +12,7 @@ export const estadoPedido = createTool({
     const tenantId = tenantDe(ctx);
     const resourceId = ctx.agent?.resourceId;
     if (!resourceId) return { encontrados: 0, pedidos: [], nota: "No hay cliente identificado." };
-    const pedidos = await pedidosDeCliente(tenantId, resourceId, codigo ?? null);
+    const pedidos = await arm.estadoPedido({ tenantId }, { resourceId, codigo: codigo ?? null });
     return pedidos.length
       ? { encontrados: pedidos.length, pedidos, nota: "Solo diga que el pago está confirmado si el estado es «pagado»." }
       : { encontrados: 0, pedidos: [], nota: "No hay pedidos a nombre de este cliente. No dé datos de pedidos de otros." };

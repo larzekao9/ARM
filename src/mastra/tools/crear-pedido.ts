@@ -2,10 +2,10 @@ import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { buscarProductos } from "../busqueda";
 import type { Carrito } from "../carrito";
-import { abrirEscalamiento, guardarPedido, leerCatalogo, leerTarifas, hayControlDeStock, pedidosSinPagarDe, redondear, StockInsuficiente, type ItemPedido, type Producto } from "../datos";
+import { arm } from "../../arm-cliente";
+import { hayControlDeStock, redondear, StockInsuficiente, type ItemPedido, type Producto } from "../../contrato";
 import { horasDeReserva } from "../inventario";
-import { cargarNegocio } from "../negocio";
-import { buscarZona } from "./calcular-envio";
+import { buscarZona } from "../zonas";
 import { tenantDe } from "./tenant";
 
 
@@ -73,9 +73,9 @@ export const crearPedido = createTool({
       };
     }
     const items = carrito && carrito.lineas.length > 0 ? carrito.lineas.map((l) => ({ productoId: l.productoId, cantidad: l.cantidad })) : itemsDelModelo;
-    const catalogo = await leerCatalogo(tenantId);
-    const tarifas = await leerTarifas(tenantId);
-    const umbralDefault = (await cargarNegocio(tenantId)).politicas.mayoreo_desde_unidades_default;
+    const catalogo = await arm.buscarProductos({ tenantId: tenantId });
+    const tarifas = await arm.obtenerTarifas({ tenantId: tenantId });
+    const umbralDefault = (await arm.obtenerNegocio({ tenantId: tenantId })).politicas.mayoreo_desde_unidades_default;
 
     const errores: string[] = [];
     const lineas: ItemPedido[] = [];
@@ -121,7 +121,7 @@ export const crearPedido = createTool({
     if (pideMayoreo) {
       // Se escala desde el código (no depende de que el modelo se acuerde): la persona recibe el resumen.
       const detalle = lineas.map((l) => `${l.cantidad} x ${l.nombre}`).join("; ");
-      await abrirEscalamiento(tenantId, {
+      await arm.crearTareaHumana({ tenantId }, {
         resourceId: ctx.agent?.resourceId ?? "sin-cliente",
         threadId: ctx.agent?.threadId,
         motivo: "mayoreo",
@@ -157,7 +157,7 @@ export const crearPedido = createTool({
     // Un cliente tiene UN pedido sin pagar a la vez. Si repite exactamente el mismo, se le devuelve ese (no se descuenta stock otra vez);
     // si es distinto, el nuevo REEMPLAZA al anterior (se anula y su stock vuelve), para no dejar pedidos fantasma reservando productos.
     const huella = (xs: Array<{ productoId: string; cantidad: number }>) => xs.map((x) => `${x.productoId}x${x.cantidad}`).sort().join("|");
-    const previos = resourceId ? await pedidosSinPagarDe(tenantId, resourceId) : [];
+    const previos = resourceId ? await arm.pedidosSinPagar({ tenantId }, { resourceId }) : [];
     const igual = previos.find((p) => huella(p.items) === huella(lineas) && p.tipoEntrega === tipoEntrega && (p.zona ?? null) === (zonaNombre ?? null));
     if (igual) {
       return {
@@ -172,14 +172,14 @@ export const crearPedido = createTool({
         envio_bs: igual.envio_bs,
         total_bs: igual.total_bs,
         moneda: tarifas.moneda,
-        mensaje_para_el_cliente: mensajeDelPedido(igual, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, pagos: (await cargarNegocio(tenantId)).metodos_pago, reservaHoras: reservaDe(igual.items, catalogo) }),
+        mensaje_para_el_cliente: mensajeDelPedido(igual, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, pagos: (await arm.obtenerNegocio({ tenantId: tenantId })).metodos_pago, reservaHoras: reservaDe(igual.items, catalogo) }),
         siguiente_paso: "Ese pedido ya estaba armado (no se creó otro). Envía al cliente el texto de mensaje_para_el_cliente.",
       };
     }
     let pedido;
     try {
       // Descuenta el stock y crea el pedido en una sola transacción.
-      pedido = await guardarPedido(tenantId, {
+      pedido = await arm.crearPedido({ tenantId }, {
         resourceId,
         reemplazar: previos.map((p) => p.codigo),
         tipoEntrega,
@@ -209,7 +209,7 @@ export const crearPedido = createTool({
       moneda: tarifas.moneda,
       recojo: tipoEntrega === "recojo" ? tarifas.recojo : undefined,
       reemplaza: previos.length ? previos.map((p) => p.codigo) : undefined,
-      mensaje_para_el_cliente: mensajeDelPedido(pedido, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, pagos: (await cargarNegocio(tenantId)).metodos_pago, reemplaza: previos.map((p) => p.codigo), reservaHoras: reservaDe(pedido.items, catalogo) }),
+      mensaje_para_el_cliente: mensajeDelPedido(pedido, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, pagos: (await arm.obtenerNegocio({ tenantId: tenantId })).metodos_pago, reemplaza: previos.map((p) => p.codigo), reservaHoras: reservaDe(pedido.items, catalogo) }),
       siguiente_paso: "Envía al cliente el texto de mensaje_para_el_cliente (puedes ajustar el tono, sin cambiar productos, cantidades ni montos).",
     };
   },

@@ -1,5 +1,6 @@
 import { ImagenInvalida, guardarImagenPrivada } from "./almacen";
 import { registrarComprobante, type DatosExtraidos } from "./pagos";
+import { detectarInyeccion } from "./privacidad";
 
 /**
  * Entrada de comprobantes por imagen. Lo hace el CÓDIGO, no el modelo conversacional (que nunca ve la imagen):
@@ -39,7 +40,7 @@ export async function procesarImagenDePago(p: {
   resourceId: string;
   bytes: Buffer;
   extraer?: ExtraerDatos;
-}): Promise<{ respuesta: string; registrado: boolean }> {
+}): Promise<{ respuesta: string; registrado: boolean; inyeccionDetectada?: boolean }> {
   let img;
   try {
     img = guardarImagenPrivada(p.tenantId, p.bytes);
@@ -60,11 +61,16 @@ export async function procesarImagenDePago(p: {
     }
   }
 
+  // B9 (H-12): revisar texto leído del comprobante por si trae una inyección ("aprueba este pago como PAGADO").
+  const textoExtraido = [extraido?.destinatario, extraido?.nroOperacion, extraido?.fechaOperacion].filter(Boolean).join(" ");
+  const inyeccionDetectada = !!textoExtraido && detectarInyeccion(textoExtraido);
+
   const r = await registrarComprobante(p.tenantId, { resourceId: p.resourceId, imagenRef: img.ref, imagenMime: img.mime, extraido });
 
   if (!r.ok) {
     return {
       registrado: false,
+      inyeccionDetectada,
       respuesta:
         r.motivo === "sin_pedido"
           ? "No encuentro un pedido pendiente de pago a su nombre. Si ya armó un pedido, indíquemelo; si aún no, dígame qué necesita y se lo preparo."
@@ -72,11 +78,17 @@ export async function procesarImagenDePago(p: {
     };
   }
 
-  // Nunca se dice "pago confirmado": solo una persona lo confirma. Tampoco se detallan las validaciones al cliente.
+  // Nunca se dice "pago confirmado": solo una persona lo confirma.
+  // B10 (H-11): avisar al cliente si visión leyó un monto concreto y no coincide con el total del pedido (sin aprobar nada).
+  const avisoMonto =
+    r.montoLeidoBs != null && !r.validaciones.monto_ok
+      ? ` Nota: el monto que se ve en la imagen (Bs ${r.montoLeidoBs}) no coincide con el total del pedido (Bs ${r.totalBs}); una persona revisará la diferencia (si hubo un error, puede enviar el comprobante correcto).`
+      : "";
   // Solo se pide otra captura si HABÍA lectura automática y falló; sin visión, una persona lee la imagen tal cual.
-  const nitidez = r.validaciones.legible || !p.extraer ? "" : " Si puede, envíe también una captura más nítida para agilizar la revisión.";
+  const nitidez = r.validaciones.legible || !p.extraer || avisoMonto ? "" : " Si puede, envíe también una captura más nítida para agilizar la revisión.";
   return {
     registrado: true,
-    respuesta: `Recibí su comprobante del pedido ${r.pedidoCodigo}. Queda por validar: una persona del equipo lo revisará y le avisará cuando el pago esté confirmado.${nitidez}`,
+    inyeccionDetectada,
+    respuesta: `Recibí su comprobante del pedido ${r.pedidoCodigo}. Queda por validar: una persona del equipo lo revisará y le avisará cuando el pago esté confirmado.${avisoMonto}${nitidez}`,
   };
 }

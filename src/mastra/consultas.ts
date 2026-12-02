@@ -1,5 +1,5 @@
 import { Agent } from "@mastra/core/agent";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray } from "drizzle-orm";
 import { db, schema } from "../db";
 import { fechaLocal, listarClientes, resumenDeGestion, ventasEntre, detalleDePedido } from "./gestion";
 import { leerInventario, type FilaInventario } from "./inventario";
@@ -180,7 +180,7 @@ export async function responderConsulta(tenantId: string, c: Consulta): Promise<
       return [`Stock de «${c.termino}»:`, ...hallados.slice(0, 12).map(lineaStock), hallados.length > 12 ? `…y ${hallados.length - 12} más; sea más específico.` : ""].filter(Boolean).join("\n");
     }
     case "precio": {
-      const prods = await db.select().from(schema.productos).where(and(eq(schema.productos.tenantId, tenantId)));
+      const prods = await db.select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre }).from(schema.productos).innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId)).where(eq(schema.productos.tenantId, tenantId));
       const hallados = prods.filter((p) => coincide(p, c.termino));
       if (hallados.length === 0) return `No encuentro productos que coincidan con «${c.termino}».`;
       return [`Precios de «${c.termino}»:`, ...hallados.slice(0, 12).map((p) => `• ${p.nombre} (${p.id}): ${bs(p.precioBs)}${p.activo ? "" : " — descontinuado"}`), hallados.length > 12 ? `…y ${hallados.length - 12} más; sea más específico.` : ""].filter(Boolean).join("\n");

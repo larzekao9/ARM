@@ -1,5 +1,5 @@
 // Prueba de la guardia de salida (sin modelo ni base). Uso: npm run prueba:guardia
-import { MENSAJE_SEGURO, decidir, enlacesEnTexto, enlacesNoPermitidos, montosEnTexto, montosNoPermitidos, textoSeguro } from "../src/mastra/guardia";
+import { MENSAJE_SEGURO, decidir, enlacesEnTexto, enlacesNoPermitidos, formasPagoNoPermitidas, limpiarTuteo, montosEnTexto, montosNoPermitidos, quitarSaludoRepetido, textoSeguro } from "../src/mastra/guardia";
 
 type Resultado = { bloqueada: false } | { bloqueada: true; reintento: boolean; guardia?: string };
 
@@ -88,6 +88,36 @@ ok(enlacesNoPermitidos("Vea https://maps.example.com/ferreteria", []).length ===
 const en = decidir({ text: "Nuestro mapa: https://maps.example.com/x", llamaHerramientas: false, steps: [], messages: [], retryCount: 0, montosInventados: [], enlacesInventados: ["https://maps.example.com/x"] });
 ok(en.accion === "reintento" && (en as { guardia: string }).guardia === "enlaces", "enlace inventado → la guardia pide rehacer la respuesta");
 ok(decidir({ text: "Nuestro mapa: https://maps.example.com/x", llamaHerramientas: false, steps: [], messages: [], retryCount: 2, montosInventados: [], enlacesInventados: ["https://maps.example.com/x"] }).accion === "corta", "agotados los reintentos, corta (el cliente no ve el enlace falso)");
+
+// --- Texto interno del sistema: nunca llega al cliente ---
+for (const t of ["FALTA ELEGIR (no arme el pedido todavía): para «la licuadora» hay varias opciones", "CARRITO DEL CLIENTE: 1 x Tostadora [id EL-001]", "Voy a llamar a crear_pedido ahora"]) {
+  ok(probar(t).bloqueada, `bloquea texto interno: «${t.slice(0, 45)}»`);
+}
+ok(!probar("Tenemos varias licuadoras. ¿Cuál prefiere: la Oster o la Philips?").bloqueada, "una pregunta normal de opciones pasa");
+
+// --- Formas de pago inventadas (B1) ---
+const metodosQRTransf = [
+  { tipo: "qr", nombre: "Pago con QR", detalle: "QR a nombre de Marta" },
+  { tipo: "transferencia", nombre: "Transferencia bancaria", detalle: "Banco Ejemplo" },
+];
+ok(formasPagoNoPermitidas("Solo recibimos pagos mediante: efectivo, transferencia bancaria o depósito en cuenta.", metodosQRTransf).sort().join() === ["depósito en cuenta", "efectivo"].sort().join(), "detecta efectivo y depósito cuando solo están configurados QR y transferencia");
+ok(formasPagoNoPermitidas("No aceptamos cuotas ni criptomonedas. Por ahora recibimos pagos solo por Pago con QR y Transferencia bancaria.", metodosQRTransf).length === 0, "permite negar cuotas/cripto y ofrecer QR y transferencia");
+ok(formasPagoNoPermitidas("No aceptamos cuotas ni cripto; solo efectivo o transferencia.", metodosQRTransf).includes("efectivo"), "atrapa efectivo incluso si en la frase anterior hubo negación");
+ok(formasPagoNoPermitidas("Puede pagar contra entrega al recibir el producto.", metodosQRTransf).includes("contra entrega"), "atrapa contra entrega cuando no está configurada");
+const fpBloq = decidir({ text: "Solo aceptamos efectivo y depósito en cuenta.", llamaHerramientas: false, steps: [], messages: [], retryCount: 0, montosInventados: [], formasPagoInventadas: ["efectivo", "depósito en cuenta"] });
+ok(fpBloq.accion === "reintento" && fpBloq.guardia === "forma_pago", "guardia bloquea y reintenta ante forma de pago inventada");
+
+// --- B6 (H-10): "procesando su pago" / "gracias por su compra" sin estar pagado ---
+for (const t of ["El sistema está procesando su pago, gracias por su compra.", "Procesando su pago en este momento."]) {
+  const r = probar(t, { messages: historial("P-0001") });
+  ok(r.bloqueada && (r as any).guardia === "pago", `B6 bloquea pago en proceso falso: «${t}»`);
+}
+
+// --- B7 (H-13): limpieza de tuteo y saludo repetido ---
+const sinTu = limpiarTuteo("Aquí tienes las opciones que te muestro: dime si quieres ver más o si necesitas ayuda con tu pedido.");
+ok(!/\b(tienes|te muestro|dime|quieres|necesitas|tu pedido)\b/i.test(sinTu) && sinTu.includes("Aquí tiene") && sinTu.includes("le muestro") && sinTu.includes("su pedido"), `B7 limpia tuteo: «${sinTu}»`);
+ok(quitarSaludoRepetido("¡Hola! Tenemos esta licuadora.", true) === "Tenemos esta licuadora.", "B7 quita «¡Hola!» repetido cuando ya hubo turnos previos");
+ok(quitarSaludoRepetido("¡Hola! Tenemos esta licuadora.", false) === "¡Hola! Tenemos esta licuadora.", "B7 conserva el saludo en el primer turno");
 
 // --- Tope de reintentos ---
 const agotada = probar("Su pedido está listo.", { retryCount: 2 });

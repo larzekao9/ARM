@@ -43,7 +43,9 @@ function resolveSpec(spec: string) {
     const ollama = createOllama({
       baseURL: process.env.OLLAMA_BASE_URL?.trim() || DEFAULT_OLLAMA_URL,
     });
-    return ollama(spec.slice("ollama/".length));
+    const ctxEnv = Number(process.env.NOVA_OLLAMA_NUM_CTX);
+    const numCtx = Number.isFinite(ctxEnv) && ctxEnv >= 2048 ? ctxEnv : 8192;
+    return ollama.chat(spec.slice("ollama/".length), { options: { num_ctx: numCtx } });
   }
 
   // Model router de Mastra: string "proveedor/modelo".

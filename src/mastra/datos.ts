@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 
 /**
@@ -6,61 +6,16 @@ import { db, schema } from "../db";
  * Las herramientas solo hablan con este archivo: aquí vive el acceso a la base.
  */
 
-export type Producto = {
-  id: string;
-  nombre: string;
-  categoria: string;
-  marca: string;
-  descripcion: string;
-  precio_bs: number;
-  stock: number;
-  precio_mayoreo_desde_unidades: number;
-  /** Atributos del rubro (medida, talla...). Vacío si el negocio no los usa. */
-  atributos: Record<string, string>;
-};
-
-export type Zona = { id: string; nombre: string; costo_bs: number; descripcion: string };
-export type Tarifas = {
-  moneda: string;
-  zonas: Zona[];
-  recojo: { direccion: string; horario: string };
-};
-
-export type ItemPedido = {
-  productoId: string;
-  nombre: string;
-  cantidad: number;
-  precio_unitario_bs: number;
-  subtotal_bs: number;
-};
-
-export type Pedido = {
-  codigo: string;
-  tenantId: string;
-  estado: string;
-  tipoEntrega: "recojo" | "delivery";
-  zona: string | null;
-  items: ItemPedido[];
-  subtotal_bs: number;
-  envio_bs: number;
-  total_bs: number;
-  creado: string;
-  /** Dirección de delivery que dio el cliente (si la dio). */
-  direccion?: string | null;
-  entregaEstado?: string;
-};
-
-/** Stock que se guarda cuando el negocio NO lleva control de stock: Nova no dirá cuántas unidades hay. */
-export const SIN_CONTROL_STOCK = 100_000;
-export const hayControlDeStock = (stock: number) => stock < SIN_CONTROL_STOCK;
-
-/** Dinero con 2 decimales, siempre calculado en código. */
-export const redondear = (n: number) => Math.round(n * 100) / 100;
+// Los tipos y ayudas puras viven en el contrato (src/contrato); se re-exportan para el código del ARM.
+import { SIN_CONTROL_STOCK, StockInsuficiente, hayControlDeStock, redondear, type ItemPedido, type Pedido, type Producto, type Tarifas } from "../contrato";
+export { SIN_CONTROL_STOCK, StockInsuficiente, hayControlDeStock, redondear };
+export type { ItemPedido, Pedido, Producto, Tarifas, Zona } from "../contrato";
 
 export async function leerCatalogo(tenantId: string): Promise<Producto[]> {
   const filas = await db
-    .select()
+    .select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre })
     .from(schema.productos)
+    .innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId))
     .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true)))
     .orderBy(asc(schema.productos.id));
   return filas.map((p) => ({
@@ -182,13 +137,6 @@ export async function pedidosSinPagarDe(tenantId: string, resourceId: string): P
       .filter((i) => i.pedidoCodigo === c.codigo)
       .map((i) => ({ productoId: i.productoId, nombre: i.nombre, cantidad: i.cantidad, precio_unitario_bs: i.precioUnitarioBs, subtotal_bs: i.subtotalBs })),
   }));
-}
-
-/** Otro cliente se llevó el stock entre la consulta y la creación del pedido. */
-export class StockInsuficiente extends Error {
-  constructor(public productoId: string) {
-    super(`Sin stock suficiente de ${productoId}`);
-  }
 }
 
 /**

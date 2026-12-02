@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, getTableColumns } from "drizzle-orm";
 import { Suspense } from "react";
 import { db, schema } from "@/db";
 import { hayControlDeStock } from "@/mastra/datos";
@@ -24,10 +24,11 @@ async function Contenido({ searchParams }: Props) {
   const s = await sesionConPermiso("catalogo");
   const { q = "", ok, error, pag } = await searchParams;
   const todos = await db
-    .select()
+    .select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre })
     .from(schema.productos)
+    .innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId))
     .where(and(eq(schema.productos.tenantId, s.tenantId), eq(schema.productos.activo, true)))
-    .orderBy(asc(schema.productos.categoria), asc(schema.productos.nombre));
+    .orderBy(asc(schema.categorias.nombre), asc(schema.productos.nombre));
   const palabras = norm(q).split(/\s+/).filter(Boolean);
   const filtrados = todos.filter((p) => palabras.every((w) => norm(`${p.id} ${p.nombre} ${p.marca} ${p.categoria}`).includes(w)));
   const pagina = Math.max(1, Math.floor(Number(pag)) || 1);

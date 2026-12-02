@@ -42,13 +42,29 @@ export const negocios = pgTable("negocios", {
   creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Tipos de producto (categorías) de cada negocio. `slug` = nombre sin tildes/mayúsculas: evita que «Herramientas» y
+ * «herramientas» sean dos categorías. Los productos apuntan a una por `categoria_id`.
+ */
+export const categorias = pgTable(
+  "categorias",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
+    nombre: text("nombre").notNull(),
+    slug: text("slug").notNull(),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique("categorias_tenant_slug").on(t.tenantId, t.slug)],
+);
+
 export const productos = pgTable(
   "productos",
   {
     tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
     id: text("id").notNull(),
     nombre: text("nombre").notNull(),
-    categoria: text("categoria").notNull(),
+    categoriaId: integer("categoria_id").notNull().references(() => categorias.id),
     marca: text("marca").notNull(),
     descripcion: text("descripcion").notNull(),
     precioBs: dinero("precio_bs").notNull(),

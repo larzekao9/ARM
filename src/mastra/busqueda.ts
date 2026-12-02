@@ -1,10 +1,10 @@
-import { SIN_CONTROL_STOCK, type Producto } from "./datos";
+import { SIN_CONTROL_STOCK, type Producto } from "../contrato";
 
 /** Búsqueda en el catálogo. La usan la herramienta ver_catalogo y la recuperación previa (recuperacion.ts). */
 
 export const sinTildes = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-export const PALABRAS_VACIAS = new Set(["de", "del", "la", "el", "los", "las", "un", "una", "para", "con", "y", "o", "en", "por", "que", "tienen", "tiene", "hay", "quiero", "necesito", "busco", "precio", "cuanto", "cuesta", "algun", "alguna", "quier", "quiere", "queria", "osea", "dame", "tengo", "hasta", "menos", "maximo", "catalogo", "enviame", "mandame", "ayuda", "favor"]);
+export const PALABRAS_VACIAS = new Set(["de", "del", "la", "el", "los", "las", "un", "una", "unos", "unas", "para", "con", "y", "o", "en", "por", "que", "quien", "saber", "gano", "tienen", "tiene", "hay", "quiero", "necesito", "busco", "precio", "cuanto", "cuesta", "algun", "alguna", "quier", "quiere", "queria", "osea", "dame", "tengo", "hasta", "menos", "maximo", "catalogo", "enviame", "mandame", "ayuda", "favor"]);
 
 /** "rotomartillos" → "rotomartillo", "codos" → "codo": raíz simple para plural en español. */
 export const raiz = (p: string) => (p.length > 4 && p.endsWith("es") ? p.slice(0, -2) : p.length > 3 && p.endsWith("s") ? p.slice(0, -1) : p);
@@ -50,9 +50,11 @@ function puntaje(p: Producto, palabras: string[]): number {
   const categoria = sinTildes(p.categoria);
   const resto = sinTildes(`${p.marca} ${p.descripcion} ${Object.values(p.atributos ?? {}).join(" ")}`);
   return palabras.reduce((acc, w) => {
-    if (nombre.includes(w)) return acc + 3;
+    // Una medida o número concreto en el nombre (55", 24000 BTU, 300L) pesa más que palabras genéricas ("TV", "split").
+    const esMedida = /^\d{2,5}[a-z"]*$/.test(w);
+    if (nombre.includes(w)) return acc + (esMedida ? 5 : 3);
     if (categoria.includes(w)) return acc + 2;
-    if (resto.includes(w)) return acc + 1;
+    if (resto.includes(w)) return acc + (esMedida ? 2 : 1);
     if (coincideFuzzy(w, nombre)) return acc + 2.5;
     if (coincideFuzzy(w, categoria, 1)) return acc + 1.5;
     if (coincideFuzzy(w, resto, 1)) return acc + 0.8;
@@ -127,24 +129,51 @@ export function extraerPresupuesto(texto: string): number | null {
   return Number.isFinite(n) && n >= 50 ? n : null;
 }
 
+const RE_PIDE_SERVICIO = /\b(garantia|extendida|servicio|instalacion|mantenimiento)\b/;
+const RE_PARA_EL_CALOR = /\b(para el calor|contra el calor|mucho calor|hace calor|quitar el calor|fresco|refrescar|ventilar)\b/;
+
+const esServicioOGarantia = (p: Producto): boolean =>
+  sinTildes(p.atributos?.tipo ?? "") === "servicio" || /\bgarantia extendida\b/.test(sinTildes(p.nombre));
+
+const esCalefactor = (p: Producto): boolean => /\b(calefactor|estufa)\b/.test(sinTildes(p.nombre));
+
 export function buscarProductos(catalogo: Producto[], texto: string, sinonimos: Record<string, string[]> = {}): ProductoEncontrado[] {
-  const palabras = sinTildes(texto)
+  const textoNorm = sinTildes(texto);
+  const palabras = textoNorm
     .split(/[^a-z0-9"/.]+/)
     .filter((w) => w.length > 1 && !PALABRAS_VACIAS.has(w))
     .map(raiz)
     .flatMap((w) => [w, ...(sinonimos[w] ?? [])]);
 
-  const puntuados = catalogo
+  const pideServicio = RE_PIDE_SERVICIO.test(textoNorm);
+  const pideParaCalor = RE_PARA_EL_CALOR.test(textoNorm);
+  const catalogoFiltrado = catalogo.filter((p) => {
+    if (!pideServicio && esServicioOGarantia(p)) return false;
+    if (pideParaCalor && esCalefactor(p)) return false;
+    return true;
+  });
+
+  const puntuados = catalogoFiltrado
     .map((p) => ({ p, puntos: puntaje(p, palabras) }))
     .filter((r) => r.puntos > 0)
-    .sort((a, b) => b.puntos - a.puntos || Number(b.p.stock > 0) - Number(a.p.stock > 0));
+    .sort((a, b) => b.puntos - a.puntos || Number(b.p.stock > 0) - Number(a.p.stock > 0) || a.p.precio_bs - b.p.precio_bs || a.p.nombre.localeCompare(b.p.nombre));
   // Solo lo realmente relevante: al menos la mitad del puntaje del mejor resultado.
   const mejor = puntuados[0]?.puntos ?? 0;
   // Con presupuesto («hasta 3000»), solo lo que entra; si nada entra, se muestra lo más cercano para que Nova lo diga con claridad.
   const tope = extraerPresupuesto(texto);
   const relevantes = puntuados.filter((r) => r.puntos >= mejor / 2);
-  const dentro = tope === null ? relevantes : relevantes.filter((r) => r.p.precio_bs <= tope);
-  return (tope !== null && dentro.length === 0 ? relevantes.sort((a, b) => a.p.precio_bs - b.p.precio_bs) : dentro)
+  if (tope !== null) {
+    const dentro = relevantes
+      .filter((r) => r.p.precio_bs <= tope)
+      // Dentro del presupuesto: disponibles primero, luego más cercanos al tope (mejor equipo que entra) y orden determinista.
+      .sort((a, b) => Number(b.p.stock > 0) - Number(a.p.stock > 0) || b.puntos - a.puntos || b.p.precio_bs - a.p.precio_bs || a.p.nombre.localeCompare(b.p.nombre));
+    if (dentro.length > 0) return dentro.slice(0, 5).map(({ p }) => aEncontrado(p));
+    return relevantes
+      .sort((a, b) => a.p.precio_bs - b.p.precio_bs || a.p.nombre.localeCompare(b.p.nombre))
+      .slice(0, 5)
+      .map(({ p }) => aEncontrado(p));
+  }
+  return relevantes
     .slice(0, 5)
     .map(({ p }) => aEncontrado(p));
 }

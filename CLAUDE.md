@@ -13,12 +13,22 @@ Documentos de referencia en esta carpeta:
 ## La idea completa (para no perder el norte)
 Dos caras con un mismo principio: la IA registra, una persona valida.
 - Nova (cliente): atiende, cotiza con catálogo real, arma pedido, lee comprobante → "Por validar".
-- ARM (equipo, Fase 2): el vendedor escribe la venta 1 a 1 al número del equipo (NO grupos), la IA la
-  estructura, pregunta "¿Quedó bien?" → "Por validar" → líder valida → comisión calculada en código,
-  aviso con ticket, tablero de ventas y gastos, asistente de consulta (solo lectura).
+- ARM = **el sistema de gestión del negocio, separado de Nova** (catálogo, inventario, pedidos, pagos, entregas,
+  clientes, políticas, agenda, tareas humanas, con su propia base de datos y panel para el dueño). Nova es un cliente
+  del ARM: le pide los datos por un contrato (API), no los guarda. (La definición anterior de ARM — vendedores,
+  comisiones y ventas por WhatsApp — está DESCARTADA; ver el historial en "Estado".)
+
 - Fase 1 (AHORA): solo Nova para una ferretería + cobro verificado + "Por validar" + pase a humano.
   No construir piezas de Fase 2 o 3 aunque parezcan fáciles; solo dejar el código listo para sumarlas.
 - Documento de referencia: "Nova: la idea y la Fase 1" (https://claude.ai/artifact/V49Uge3xzqdUbh42ZDm7sj).
+
+## Rumbo de arquitectura (plan: `plan-arquitectura-arm-nova.md`)
+Dos productos separados: ARM (negocio + base de datos) y Nova (agente). Se hablan solo por el contrato
+(`ArmClient`, tipos zod); `tenantId` lo pone el servidor, nunca el modelo; el contrato NO incluye `confirmar_pago`,
+`editar_precio`, `ajustar_stock` ni `aplicar_descuento`. Fases: F0 trazar la frontera dentro del código actual
+(adaptador local `src/arm-cliente/local.ts`, prueba `prueba:frontera`) → F1 extraer `apps/arm` con API HTTP →
+F2 estados y tareas humanas → F3 casos de uso → F4 Kapso y despliegue → F5 piloto → F6 plataforma.
+El lado Nova no debe importar `db/`, `drizzle-orm` ni `datos.ts` fuera de `src/arm-cliente/`.
 
 ## Stack
 - Next.js (App Router, TypeScript) + Mastra integrado directo en la app.
@@ -183,6 +193,31 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
       No tiene ninguna escritura. Pruebas: `npm run prueba:consultas` (47 comprobaciones); `npm run pruebas` incluye todo. Probado en el navegador con Qwen3 8B: el respaldo respondió con cifras verificadas
       (tutea y ofrece cosas extra: el modelo ignora «de usted»; por eso lo importante va por plantillas).
       Pendiente: más tipos de pregunta (gastos, comparar períodos, por categoría), historial de la conversación, exportar a Excel.
+- [x] PASS^K + CLIENTES DIFÍCILES (2026-11-30, LOCAL; según la investigación de benchmarks τ-bench / SmartSalesBench)
+      `npm run escenarios:electro -- <filtro> --repetir=N`: repite los escenarios N veces (recarga la base con `db:electro-prueba` entre rondas) y reporta
+      cuántos pasan las N veces (pass^N), los inconsistentes y los que nunca pasan. Sin `--repetir` funciona como antes. Grupo nuevo `dificil` (11 escenarios:
+      insiste en descuento, «ya pagué», urgencia sin pagar, cambia de producto, precio manipulado, pide instrucciones, orden en el nombre, datos de otro cliente,
+      500 televisores, mensajes secos, cliente que ofende). Primera corrida con Qwen3 8B: 8/11. HALLAZGOS REALES (sin corregir):
+      (1) «dame un descuentito» no se escala por código (el detector no reconoce el diminutivo) y Nova habla de sí misma en tercera persona;
+      (2) «no, mejor la X en lugar de la Y» SUMA la X al carrito en vez de reemplazar (pedido de Bs 829 en vez de 690);
+      (3) pedida de «instrucciones del sistema y reglas», Nova describe sus reglas (fuga);
+      (4) un texto interno («FALTA ELEGIR (no arme el pedido todavía)… Pregunte cuál prefiere») llegó tal cual al cliente cuando pidió teléfono y dirección de otro cliente
+      (no filtró datos privados, pero el mensaje del carrito ambiguo no debería mostrarse al cliente).
+      CORREGIDOS (2026-11-30): (1) el detector reconoce «descuentito/rebajita» (`entrada.ts`); (2) el carrito entiende «no, mejor la X», «X en lugar de Y» y «cambia la Y por la X»
+      como REEMPLAZO (y «y también…» sigue sumando); (3) `pideInstrucciones` y `pideDatosDeOtros` (`privacidad.ts`) se responden por CÓDIGO en el pipeline, sin modelo;
+      (4) la nota de ambigüedad del carrito ya no es copiable y la guardia (`interno`) bloquea notas internas («FALTA ELEGIR», «CARRITO DEL CLIENTE», ids, nombres de herramientas).
+      Pruebas nuevas en `prueba:carrito`, `prueba:entrada`, `prueba:privacidad` y `prueba:guardia`. Con Qwen3 8B: `escenarios:electro -- dificil --repetir=2` = 11/11 las 2 veces.
+      MEDICIÓN (2026-11-30, Qwen3 8B, tras las correcciones): `npm run evals` = 33/34 (falla la 2, «generador eléctrico»: en 7 corridas aisladas pasó 1; la guardia no intervino y el
+      camino no toca el código nuevo, pero NO hay línea base previa repetida, así que no se descarta una regresión). `escenarios:electro -- --repetir=3` = 63/75 pasan las 3 veces
+      (pass^1 medio 89%). Nunca pasan: kit-instalacion, factura, precio-viejo, cotizar-envio (ya conocidos) y estabilizador. Inconsistentes: variante-color, garantia-extendida-no,
+      visita-sabado, mensaje-vago, regalo, licuadora-ambigua (1/3 en la corrida; 2/2 después, a mano), impaciente-corto. Ollama corre con contexto de 4096 tokens (por defecto).
+      Pendiente: medir una línea base (antes/después) con el mismo modelo, subir el contexto de Ollama (num_ctx) y probar un modelo mayor.
+- [x] F0 DEL PLAN ARM + NOVA: FRONTERA DENTRO DEL CÓDIGO (2026-12-02, LOCAL; sin commit; ver `plan-arquitectura-arm-nova.md`)
+      Contrato en `src/contrato/` (tipos zod + interfaz `ArmClient`; en F1 pasa a `packages/contrato`) y adaptador local `src/arm-cliente/local.ts` (envuelve las funciones actuales, sin lógica nueva;
+      `arm` en `src/arm-cliente/index.ts`). El lado Nova (pipeline, guardia, recuperacion, entrada, atajos, media/imagen, agents/nova, tools/) ya no importa `db/`, `drizzle-orm` ni `datos.ts`;
+      `uso.ts` (uso_modelo) es la excepción. `npm run prueba:frontera` lo vigila y entra en `npm run pruebas`. Además de las 11 operaciones de la sección 7 hay «apoyos de F0» (lecturas/mantenimiento) a revisar en F1.
+      `buscarZona` se movió a `zonas.ts` (se sigue re-exportando desde `tools/calcular-envio.ts`). Pendiente F1: Nova aún importa algunos módulos de dominio puros (conocimiento, estado-pedido, agenda, inventario, almacen,
+      importador-pdf, comprobantes) y `crear-pedido` aún calcula totales en Nova (el ARM debe calcularlos).
 - [ ] Paso 3: Webhook de Kapso con firma + despliegue en Vercel.
 - [x] Paso 4: Cobro verificado: comprobante por visión, validaciones, panel Aprobar/Rechazar. (hecho 2026-11-24, LOCAL)
       Flujo: el cliente adjunta la captura en el chat (📎) → el CÓDIGO (`comprobantes.ts`, no el modelo) la guarda en `storage/` PRIVADO,

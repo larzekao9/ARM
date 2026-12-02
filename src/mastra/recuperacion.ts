@@ -1,14 +1,10 @@
 import type { RequestContext } from "@mastra/core/request-context";
-import { buscarProductos, buscarProductosVarios, categoriasDe, sinTildes, unidadDeVenta } from "./busqueda";
-import { and, desc, eq, inArray } from "drizzle-orm";
-import { db, schema } from "../db";
+import { buscarProductos, buscarProductosVarios, categoriasDe, extraerPresupuesto, sinTildes, unidadDeVenta } from "./busqueda";
+import { arm } from "../arm-cliente";
 import { armarCarrito, describirCarrito } from "./carrito";
-import { leerCatalogo, leerTarifas, pedidosSinPagarDe, type Producto } from "./datos";
-import { cargarNegocio } from "./negocio";
+import type { Producto } from "../contrato";
 import { entregaDicha, esConfirmacionSimple, pideArmarPedido } from "./intencion";
-import { contextoPoliticas } from "./conocimiento";
-import { contextoEstadoPedido } from "./estado-pedido";
-import { buscarZona } from "./tools/calcular-envio";
+import { buscarZona } from "./zonas";
 import { mastra } from "./index";
 
 /**
@@ -45,7 +41,7 @@ function buscarProductoEnHistorial(catalogo: Producto[], mensajes: string[], sin
 
 /** Texto con los resultados reales para este mensaje, o null si el mensaje no trata de productos. */
 export async function contextoCatalogo(tenantId: string, texto: string, mensajesHistorial: string[] = []): Promise<string | null> {
-  const [catalogo, negocio, tarifas] = await Promise.all([leerCatalogo(tenantId), cargarNegocio(tenantId), leerTarifas(tenantId)]);
+  const [catalogo, negocio, tarifas] = await Promise.all([arm.buscarProductos({ tenantId: tenantId }), arm.obtenerNegocio({ tenantId: tenantId }), arm.obtenerTarifas({ tenantId: tenantId })]);
   // Catálogo vacío: se le dice al modelo ANTES de que responda, para que no invente productos ni categorías.
   if (catalogo.length === 0) {
     return "El negocio AÚN NO TIENE PRODUCTOS CARGADOS: no existe ningún producto ni categoría. No inventes ninguno (ni «herramientas», ni «accesorios», ni nada). Si el cliente pregunta por productos, dile con amabilidad que el catálogo se está preparando y que una persona del equipo le ayudará. Háblale SIEMPRE de USTED (nunca «tú», «contigo», «espera», «necesitas»).";
@@ -69,6 +65,37 @@ export async function contextoCatalogo(tenantId: string, texto: string, mensajes
 
   if (encontrados.length > 0) {
     const disponibles = encontrados.filter((p) => p.disponible);
+    // Si el cliente pregunta por una cantidad concreta ("¿si quiero 3 aires?") que supera el stock real, avisar explícitamente al modelo.
+    const mCant = !delHistorial
+      ? sinTildes(texto).match(/\b(?:quiero|necesito|comprar|llevar|pedir|son|hay|tiene[ns]?|si quiero|para)\s+(\d{1,3})\s+(?!btu\b|v\b|w\b|kg\b|cm\b|mm\b|l\b|litros?\b|pulgadas?\b|bs\b|meses?\b|dias?\b|anos?\b|horas?\b)[a-z]{3,}/)
+      : null;
+    const cantPedida = mCant ? Number(mCant[1]) : null;
+    const tope = !delHistorial ? extraerPresupuesto(texto) : null;
+    const todosSuperanTope = tope !== null && encontrados.every((p) => p.precio_bs > tope);
+    const notaPresupuesto =
+      tope !== null
+        ? todosSuperanTope
+          ? `PRESUPUESTO: el cliente indicó un tope de Bs ${tope}, pero NINGÚN producto encontrado cuesta Bs ${tope} o menos. Dígalo con claridad y muestre estas opciones más cercanas en precio, sin inventar productos ni precios.`
+          : `PRESUPUESTO: el cliente indicó un máximo de Bs ${tope}. Muestre ÚNICAMENTE estos productos que SÍ entran en su presupuesto (con nombre completo, marca, precio y stock). No invente ni ofrezca equipos fuera de Bs ${tope}.`
+        : "";
+
+    // B12 (H-19): solo si el cliente preguntó por 110 V o el primer resultado es 110 V, incluir hasta 2 equivalentes reales de 220 V.
+    const pide110v = /\b110\s*v?\b/i.test(texto) || !!(encontrados[0]?.atributos?.voltaje && !/220/.test(encontrados[0].atributos.voltaje));
+    let bloque220v = "";
+    if (pide110v) {
+      const idsYa = new Set(encontrados.map((p) => p.id));
+      const cats110 = new Set(encontrados.filter((p) => p.atributos?.voltaje && !/220/.test(p.atributos.voltaje)).map((p) => p.categoria));
+      const eq220 = catalogo
+        .filter((p) => p.stock > 0 && !idsYa.has(p.id) && cats110.has(p.categoria) && /220/.test(p.atributos?.voltaje ?? ""))
+        .sort((a, b) => a.precio_bs - b.precio_bs)
+        .slice(0, 2);
+      if (eq220.length > 0) {
+        bloque220v =
+          "\nAlternativas REALES compatibles con 220 V (sugiéralas al avisar sobre el equipo de 110 V):\n" +
+          eq220.map((p) => `* (id ${p.id}) ${p.nombre}, marca ${p.marca}: Bs ${p.precio_bs}; hay ${p.stock} en stock. Voltaje: ${p.atributos.voltaje}.`).join("\n");
+      }
+    }
+
     // Si el cliente YA pidió armar el pedido (y dijo recojo/delivery), la acción correcta es crear_pedido, no volver a listar.
     const cierra = pideArmarPedido(texto) || (esConfirmacionSimple(texto) && (!!zonaEnHistorial || entregaDicha(mensajesHistorial)));
     const instruccion = cierra
@@ -82,16 +109,21 @@ export async function contextoCatalogo(tenantId: string, texto: string, mensajes
         (p) =>
           `* (id ${p.id}) ${p.nombre}, marca ${p.marca}: Bs ${p.precio_bs} por ${p.se_vende_por}; ` +
           (p.disponible ? (p.controla_stock ? `hay ${p.stock} en stock` : "disponible (no se informa la cantidad)") : "AGOTADO, no se puede vender") +
+          (cantPedida && p.disponible && p.controla_stock && cantPedida > p.stock
+            ? ` [¡ATENCIÓN STOCK INSUFICIENTE! El cliente preguntó por ${cantPedida}, pero SOLO hay ${p.stock} en stock: diga claramente que solo hay ${p.stock} y NO alcanza para ${cantPedida}]`
+            : "") +
           `; mayoreo desde ${p.mayoreo_desde_unidades} unidades. ${p.descripcion}` +
           (Object.keys(p.atributos).length ? ` Atributos: ${Object.entries(p.atributos).map(([k, v]) => `${k}: ${v}`).join(", ")}.` : "") +
           avisosDeFicha(p.atributos),
       ),
+      bloque220v,
+      notaPresupuesto,
       "",
       instruccion ??
         "CÓMO RESPONDER: háblale de USTED (nunca \"tienes\", \"aquí tienes\", \"te\"); muestra YA estos productos al cliente (los disponibles primero, máximo 3) con nombre, marca, precio por su unidad y stock, en frases naturales y en un solo mensaje. No preguntes si quiere ver opciones: dáselas. El id es SOLO para usarlo en crear_pedido (productoId): nunca lo muestres al cliente ni inventes otros ids. " +
-        (disponibles.length < encontrados.length ? "Si alguno está AGOTADO, dilo en una línea aparte y no lo ofrezcas como opción. " : "") +
-        "Si el cliente dice que quiere comprar algo pero aún no dijo si será recojo en tienda o delivery, pregúnteselo en una frase (y la zona si es delivery) antes de armar nada. No uses números ni datos que no estén arriba.",
-    ].join("\n");
+        (disponibles.length < encontrados.length ? "Si alguno está AGOTADO, dilo en una línea aparte y no lo ofrezcas como opción (no inventes códigos ni frases como 'no se puede vender individualmente'). " : "") +
+        "Solo pregunte si será recojo en tienda o delivery cuando el cliente muestre intención de comprar (no en simples consultas de precio). No uses números ni datos que no estén arriba.",
+    ].filter((x) => x !== "").join("\n");
   }
 
   // Preguntó por algo y no hubo coincidencia: NO se afirma que no existe (puede ser otra forma de nombrarlo).
@@ -149,26 +181,25 @@ export async function prepararContexto(
   textoDelCliente?: string,
 ): Promise<boolean> {
   const recientes = await obtenerMensajesRecientes(threadId, resourceId);
+  requestContext.set("huboTurnosPrevios", recientes.todos.length > 0);
   // ¿El cliente ya dijo recojo o delivery? crear_pedido lo exige: Nova pregunta, nunca supone.
   requestContext.set("entregaDicha", entregaDicha([...recientes.cliente, texto]));
   requestContext.set("textoCliente", [...recientes.cliente.slice(-3), texto].join(" . "));
   const [catalogo, politicas, estado] = await Promise.all([
     contextoCatalogo(tenantId, texto, recientes.cliente.slice(-4)),
-    contextoPoliticas(tenantId, texto),
-    resourceId ? contextoEstadoPedido(tenantId, resourceId, texto) : Promise.resolve(null),
+    arm.contextoPoliticas({ tenantId }, { texto }),
+    resourceId ? arm.contextoEstadoPedido({ tenantId }, { resourceId, texto }) : Promise.resolve(null),
   ]);
   // CARRITO por código: lo que el cliente pidió (agregar, cambiar cantidad, quitar), leído de lo que ÉL escribió. Un pedido ya en revisión o pagado cierra el carrito.
   let carritoTexto: string | null = null;
   if (resourceId && textoDelCliente !== undefined) {
     try {
       const [productos, negocio, cerrado] = await Promise.all([
-        leerCatalogo(tenantId),
-        cargarNegocio(tenantId),
-        db.select({ creado: schema.pedidos.creado }).from(schema.pedidos)
-          .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.resourceId, resourceId), inArray(schema.pedidos.estado, ["por_validar", "pagado"])))
-          .orderBy(desc(schema.pedidos.numero)).limit(1),
+        arm.buscarProductos({ tenantId: tenantId }),
+        arm.obtenerNegocio({ tenantId: tenantId }),
+        arm.ultimoPedidoEnRevision({ tenantId }, { resourceId }),
       ]);
-      const corte = cerrado[0]?.creado ?? null;
+      const corte = cerrado?.creado ?? null;
       const mensajes = recientes.clienteConFecha.filter((m) => !corte || !m.fecha || m.fecha > corte).map((m) => m.texto);
       const carrito = armarCarrito(productos, [...mensajes, textoDelCliente], negocio.sinonimos ?? {});
       requestContext.set("carrito", carrito);
@@ -182,13 +213,16 @@ export async function prepararContexto(
     // Productos de la lista con un voltaje distinto de 220 V: la guardia exige que la respuesta lo diga.
     const alertas = [...catalogo.matchAll(/marca ([^:,]+): .*?voltaje: ([^,.]*(?:110)[^,.]*)/g)].map((m) => ({ marca: m[1].trim(), voltaje: m[2].trim() }));
     if (alertas.length) requestContext.set("alertasVoltaje", alertas);
+    // Stock insuficiente explícito en el primer producto: la guardia exige comunicar la cantidad real disponible.
+    const mStock = catalogo.match(/\* \(id [^)]+\) ([^,]+),.*?El cliente preguntó por (\d+), pero SOLO hay (\d+) en stock/);
+    if (mStock) requestContext.set("alertaStock", { nombre: mStock[1].trim(), pedida: Number(mStock[2]), disponible: Number(mStock[3]) });
   }
   if (politicas) {
     requestContext.set("contextoPoliticas", politicas.contexto);
     requestContext.set("politicasPermitidas", politicas.textoPermitido);
   }
   // Si el cliente ya tiene un pedido sin pagar, el modelo lo sabe: agregar o quitar algo = UN pedido nuevo con todo (reemplaza al anterior).
-  const abiertos = resourceId ? await pedidosSinPagarDe(tenantId, resourceId) : [];
+  const abiertos = resourceId ? await arm.pedidosSinPagar({ tenantId }, { resourceId }) : [];
   const notaAbierto = abiertos.length
     ? "PEDIDO SIN PAGAR de este cliente (datos del sistema):\n" +
       abiertos.map((p) => `* ${p.codigo} (${p.tipoEntrega}${p.zona ? ` a ${p.zona}` : ""}): ${p.items.map((i) => `${i.cantidad} x ${i.nombre} [id ${i.productoId}]`).join("; ")}; total Bs ${p.total_bs}`).join("\n") +

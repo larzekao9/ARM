@@ -1,6 +1,7 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
-import { agendarCita, disponibilidadDelDia, fechaValida, proximasDisponibilidades } from "../agenda";
+import { arm } from "../../arm-cliente";
+import { fechaValida } from "../agenda";
 import { tenantDe } from "./tenant";
 
 /** Franjas REALES del negocio. El modelo solo puede ofrecer lo que esta herramienta devuelve. */
@@ -10,8 +11,13 @@ export const verDisponibilidad = createTool({
   inputSchema: z.object({ fecha: z.string().optional().describe("Fecha AAAA-MM-DD (opcional).") }),
   execute: async ({ fecha }, ctx) => {
     const tenantId = tenantDe(ctx);
-    if (fecha) return fechaValida(fecha) ? { fecha, horas_libres: await disponibilidadDelDia(tenantId, fecha) } : { error: "Fecha no válida." };
-    return { proximos_dias: await proximasDisponibilidades(tenantId, 3) };
+    if (fecha) {
+      if (!fechaValida(fecha)) return { error: "Fecha no válida." };
+      const d = await arm.agendaDisponible({ tenantId }, { fecha });
+      return { fecha, horas_libres: d.tipo === "dia" ? d.horas : [] };
+    }
+    const d = await arm.agendaDisponible({ tenantId }, { max: 3 });
+    return { proximos_dias: d.tipo === "proximas" ? d.proximas : [] };
   },
 });
 
@@ -29,7 +35,7 @@ export const agendarCitaTool = createTool({
     const tenantId = tenantDe(ctx);
     const resourceId = ctx.agent?.resourceId;
     if (!resourceId) return { ok: false, motivo: "sin_cliente" };
-    const r = await agendarCita(tenantId, { resourceId, tipo, fecha, hora, pedidoCodigo: pedidoCodigo?.toUpperCase() ?? null });
+    const r = await arm.reservarCita({ tenantId }, { resourceId, tipo, fecha, hora, pedidoCodigo: pedidoCodigo?.toUpperCase() ?? null });
     return r.ok ? { ok: true, cita: { tipo: r.tipo, dia: r.nombre, hora: r.hora, estado: "por_confirmar" }, nota: "Dígale el día y la hora exactos y que una persona del equipo la confirma." } : { ok: false, motivo: r.motivo };
   },
 });

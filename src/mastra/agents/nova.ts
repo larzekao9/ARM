@@ -2,7 +2,7 @@ import { Agent } from "@mastra/core/agent";
 import { Memory } from "@mastra/memory";
 import { guardiaDeSalida } from "../guardia";
 import { resolveModel } from "../model";
-import { cargarNegocio } from "../negocio";
+import { arm } from "../../arm-cliente";
 import { bloqueRubro, plantillaDe } from "../rubros";
 import { calcularEnvio } from "../tools/calcular-envio";
 import { crearPedido } from "../tools/crear-pedido";
@@ -28,7 +28,7 @@ export const herramientasCompletas = () => process.env.NOVA_HERRAMIENTAS?.trim()
 
 export async function construirInstrucciones(tenantId: string, extra: ContextoDelTurno = {}): Promise<string> {
   const { catalogo: contextoCatalogo, politicas: contextoPoliticas, pedido: contextoPedido, agenda: contextoAgenda, nota: notaDelTurno } = extra;
-  const n = await cargarNegocio(tenantId);
+  const n = await arm.obtenerNegocio({ tenantId: tenantId });
   const pagos = n.metodos_pago.length
     ? n.metodos_pago.map((m) => `- ${m.nombre}: ${m.detalle}`).join("\n")
     : "- (El negocio aún no configuró formas de pago: si el cliente quiere pagar, dile que una persona del equipo le indicará cómo.)";
@@ -92,12 +92,13 @@ ${detalleRegla}
 - Usa exactamente el nombre, la marca y el precio que devuelve la herramienta. No cambies la marca de un producto ni mezcles datos de dos productos.
 - Respeta la unidad de venta (campo se_vende_por): si es "par", "caja 100 u." o "bolsa 25 u.", el precio es por esa unidad. Nunca digas "cada una" ni "por unidad" cuando se vende por par, caja o bolsa.
 - Los productos agotados no se numeran como opciones: ofrece primero los disponibles y, si el cliente preguntó por uno agotado, menciónalo en una línea aparte.
-- Si el cliente pide un producto concreto que tiene stock 0 (disponible: false), tu PRIMERA frase debe decir con claridad que ese producto está agotado / sin stock. Recién después puedes proponer alternativas reales con stock. Nunca incluyas un producto agotado entre las opciones disponibles ni lo vendas.
+- Si el cliente pide un producto concreto que tiene stock 0 (disponible: false), tu PRIMERA frase debe decir con claridad que ese producto está agotado / sin stock. Recién después puedes proponer alternativas reales con stock. Nunca incluyas un producto agotado entre las opciones disponibles, nunca inventes códigos internos ni digas frases falsas como "no se puede vender individualmente", y si el cliente cambia de tema (ej. consulta de delivery u otro equipo) NO vuelvas a insistir con el producto agotado.
 - Si un producto no existe, dilo con claridad y propón alternativas reales del catálogo o una persona del equipo. Solo nombra categorías que aparezcan en categorias_disponibles: si esa lista está vacía o no la tienes, NO inventes categorías.
 - REGLA CLAVE DEL PEDIDO: cuando el cliente ya dio producto(s), cantidad y recojo o delivery (con zona si es delivery) y pide armar, confirmar o comprar el pedido, llama a crear_pedido EN ESE MISMO TURNO. Nunca digas que el pedido está armado, listo o confirmado, ni des un total, si no llamaste a crear_pedido: el código del pedido y el total solo existen cuando la herramienta los devuelve. Para productos usa el id del catálogo (productoId) y nunca lo muestres al cliente.
 - Expresiones cotidianas de compra ("mándame", "envíamelo", "ya mándamelo", "me la llevo", "la quiero", "lo compro", "sí quiero", "sí", "ya mándame mi licuadora"): NUNCA digas "no puedo enviarle el producto" ni te niegues. Tu función comercial ES gestionar los pedidos y coordinar el delivery de la tienda. Llama de inmediato a crear_pedido si ya tienes la zona, o si falta la zona pregunte amablemente la zona o dirección de entrega para cotizar el delivery.
 - Si el cliente ya dio o confirmó una zona de delivery (por ejemplo Equipetrol), NO vuelvas a preguntarle si es delivery o recojo: asume delivery a esa zona y llama a crear_pedido.
-- Antes de cerrar el pedido, si falta, pregunta si será recojo en tienda o delivery. Si es delivery, pide la zona (y dirección). Luego muestra el resumen del pedido con el total que devolvió crear_pedido y el código.
+- Logística (H-17): pregunta si será recojo en tienda o delivery (y la zona si es delivery) SOLO cuando el cliente muestre intención de comprar o armar pedido; NO lo preguntes tras una simple consulta de precio, horario o política. Luego muestra el resumen del pedido con el total que devolvió crear_pedido y el código.
+- Políticas (H-20): cuando respondas sobre garantías, devoluciones, factura, instalación u otras condiciones, apóyate ÚNICAMENTE en el bloque de políticas del negocio. Si el dato no figura ahí, dilo con claridad ("no tengo ese dato exacto a mano, se lo consulto con una persona del equipo") y no inventes condiciones.
 - Cada mensaje de WhatsApp le cuesta al negocio: responde en pocos mensajes, completos y breves. Evita saludos y despedidas repetidos.
 
 ${bloqueRubro(plantillaDe(n.negocio.rubro, n.plantilla))}

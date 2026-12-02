@@ -10,6 +10,7 @@ import type { Producto } from "../src/mastra/datos";
 import { detectarEscalamiento } from "../src/mastra/entrada";
 import { entregaDicha, pideArmarPedido } from "../src/mastra/intencion";
 import { crearPedido } from "../src/mastra/tools/crear-pedido";
+import { procesarMensaje, lectoresReales } from "../src/mastra/pipeline";
 
 const TENANT = "demo-flujo";
 const ctx = (resourceId: string, entrega: boolean | undefined) => {
@@ -138,6 +139,32 @@ async function main() {
   ok(esc("Necesito 12 ventiladores de pie para mi hotel") === "mayoreo", "12 ventiladores para un hotel → mayoreo");
   ok(esc("¿Tienen algún refrigerador de exhibición más barato?") === null, "«algún refrigerador más barato» es una búsqueda, no un descuento");
   ok(esc("¿Me lo dejan más barato si pago hoy?") === "descuento" && esc("igualen el precio de la otra tienda") === "descuento", "pedir rebaja o igualar precio → descuento");
+
+  // ---------- B11 (H-06): modelo lento / caído → timeout y mensaje amable (sin mencionar Ollama) ----------
+  const lento = await procesarMensaje(
+    { tenantId: TENANT, resourceId: `${TENANT}:cli-timeout`, threadId: "t-timeout", texto: "busco una bisagra especial" },
+    {
+      ...lectoresReales(),
+      timeoutMs: 120,
+      llamarModelo: () => new Promise(() => {}),
+    },
+  );
+  ok(lento.tipo === "codigo" && lento.origen === "error" && !/ollama|500|exception/i.test(lento.texto) && /demanda|repetir/i.test(lento.texto), `B11 timeout: responde mensaje amable sin infraestructura: «${lento.tipo === "codigo" ? lento.texto : ""}»`);
+
+  let intentos = 0;
+  const transitorio = await procesarMensaje(
+    { tenantId: TENANT, resourceId: `${TENANT}:cli-retry`, threadId: "t-retry", texto: "busco una bisagra especial" },
+    {
+      ...lectoresReales(),
+      timeoutMs: 500,
+      llamarModelo: async () => {
+        intentos++;
+        if (intentos === 1) throw new Error("ECONNRESET");
+        return { text: "Tenemos bisagras disponibles.", steps: [] } as any;
+      },
+    },
+  );
+  ok(transitorio.tipo === "agente" && intentos === 2 && transitorio.texto.includes("bisagras"), "B11 error transitorio: reintenta 1 vez automáticamente y responde");
 
   console.log(fallos ? `\n${fallos} fallo(s)` : "\nTodo OK");
   process.exitCode = fallos ? 1 : 0;

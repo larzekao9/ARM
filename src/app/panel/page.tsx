@@ -86,11 +86,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
                     Leído del comprobante: monto {bs(c.montoBs)} · fecha {c.fechaOperacion ?? "—"} · operación {c.nroOperacion ?? "—"} · a nombre de «{c.destinatario ?? "—"}»
                   </p>
                   <div className="flex flex-wrap gap-1">
-                    <Chequeo ok={v.legible} texto="Legible" />
-                    <Chequeo ok={v.monto_ok} texto="Monto coincide" />
-                    <Chequeo ok={v.destinatario_ok} texto="Destinatario correcto" />
-                    <Chequeo ok={v.operacion_nueva} texto="Operación no usada" />
-                    <Chequeo ok={v.fecha_ok} texto="Fecha reciente" />
+                    <Chequeo ok={v.legible} texto={v.legible ? "Legible" : "Lectura incompleta"} />
+                    <Chequeo ok={v.monto_ok} texto={v.monto_ok ? "Monto coincide" : c.montoBs != null ? `Monto NO coincide (${bs(c.montoBs)} ≠ ${bs(total)})` : "Monto no verificado"} />
+                    <Chequeo ok={v.destinatario_ok} texto={v.destinatario_ok ? "Destinatario correcto" : "Destinatario no coincide"} />
+                    <Chequeo ok={v.operacion_nueva} texto={v.operacion_nueva ? "Operación no usada" : "Operación REPETIDA"} />
+                    <Chequeo ok={v.fecha_ok} texto={v.fecha_ok ? "Fecha reciente" : "Fecha vieja o futura"} />
                   </div>
                   <p className="text-xs text-neutral-500">
                     {todoOk ? "Las validaciones automáticas pasaron, pero confirme en el banco que el dinero llegó." : "Hay avisos: revise la imagen con cuidado. Las validaciones no deciden por usted."}

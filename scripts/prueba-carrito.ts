@@ -31,6 +31,14 @@ caso("solo recojo/delivery no agrega nada", ["Los recojo, armen el pedido"]);
 caso("delivery a «Plan 3000» no se confunde con productos", ["Quiero la tostadora de 2 ranuras con delivery a Plan 3000, armen el pedido"], [1, "Tostadora 2 ranuras"]);
 caso("con número en palabras: «dos licuadoras Philips»", ["quiero dos licuadoras Philips de 1000W"], [2, "Licuadora Philips 1000W"]);
 
+// ---- reemplazos: «no, mejor la X», «X en lugar de Y», «cambia la Y por la X» ----
+caso("«no, mejor la licuadora Philips en lugar de la tostadora» reemplaza", ["Quiero la tostadora de 2 ranuras", "no, mejor la licuadora Philips de 1000W en lugar de la tostadora", "la recojo en tienda, armen el pedido"], [1, "Licuadora Philips 1000W"]);
+caso("«no, mejor la licuadora Philips» (sin decir cuál sale) reemplaza lo último", ["Quiero la tostadora de 2 ranuras", "no, mejor la licuadora Philips de 1000W"], [1, "Licuadora Philips 1000W"]);
+caso("«cambia la tostadora por la licuadora Philips de 1000W»", ["Quiero la tostadora de 2 ranuras", "cambia la tostadora por la licuadora Philips de 1000W"], [1, "Licuadora Philips 1000W"]);
+caso("«y también la licuadora» sigue SUMANDO (no reemplaza)", ["Quiero la tostadora de 2 ranuras", "y también la licuadora Philips de 1000W"], [1, "Tostadora 2 ranuras"], [1, "Licuadora Philips 1000W"]);
+caso("«no, mejor solo 2» sigue cambiando cantidad", ["Quiero 3 ventiladores de pie de 18 pulgadas", "no, mejor solo 2"], [2, "Ventilador de pie 18 pulgadas"]);
+ok(!/FALTA ELEGIR|no arme el pedido todavía/.test(describirCarrito(armarCarrito(CAT, ["Quiero la licuadora"])) ?? ""), "la nota de ambigüedad ya no es copiable al cliente");
+
 // ---- ambigüedad: no elige por el cliente ----
 const amb = armarCarrito(CAT, ["Quiero la licuadora"]);
 ok(amb.lineas.length === 0 && amb.ambiguos.length === 1 && amb.ambiguos[0].opciones.length >= 2, "«la licuadora» (hay varias) → ambiguo, no elige", JSON.stringify(amb.ambiguos.map((a) => a.opciones.map((o) => o.nombre))));

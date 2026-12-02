@@ -1,5 +1,6 @@
 // Pruebas de «¿cómo va mi pedido?» y de la guardia de pago confirmado. Uso: npm run prueba:estado (usa la base, sin modelo)
 import { eq } from "drizzle-orm";
+import { asegurarCategoria } from "../src/mastra/categorias";
 import { db, pool, schema } from "../src/db";
 import { construirInstrucciones, herramientasCompletas, nova } from "../src/mastra/agents/nova";
 import { contextoEstadoPedido, pareceConsultaDeEstado, pedidosDeCliente } from "../src/mastra/estado-pedido";
@@ -27,7 +28,8 @@ async function main() {
   if (!r2.ok) throw new Error(r2.error);
   const T2 = r2.tenantId;
   try {
-    await db.insert(schema.productos).values({ tenantId: T, id: "X-1", nombre: "Llave de paso", categoria: "plomería", marca: "Acme", descripcion: "Llave", precioBs: 40, stock: 10, mayoreoDesdeUnidades: 5 });
+    const categoriaId = await asegurarCategoria(db, T, "plomería");
+    await db.insert(schema.productos).values({ tenantId: T, id: "X-1", nombre: "Llave de paso", categoriaId, marca: "Acme", descripcion: "Llave", precioBs: 40, stock: 10, mayoreoDesdeUnidades: 5 });
     const pedido = (codigo: string, numero: number, resourceId: string, estado: string) =>
       db.insert(schema.pedidos).values({ tenantId: T, codigo, numero, resourceId, estado, tipoEntrega: "recojo", subtotalBs: 80, envioBs: 0, totalBs: 80 });
     const A = `${T}:ana`, B = `${T}:beto`;

@@ -1,25 +1,69 @@
 import type { ProcessOutputStepArgs, Processor } from "@mastra/core/processors";
-import { leerCatalogo, leerTarifas } from "./datos";
-import { cargarNegocio } from "./negocio";
+import { arm } from "../arm-cliente";
 import { esConfirmacionSimple, pideArmarPedido } from "./intencion";
 
-/** Limpia deslices comunes de tuteo en modelos pequeños cuando el negocio requiere trato formal de usted. */
+const conservarMayus = (orig: string, reemplazo: string) =>
+  orig[0] && orig[0] === orig[0].toUpperCase() && orig[0] !== orig[0].toLowerCase()
+    ? reemplazo[0].toUpperCase() + reemplazo.slice(1)
+    : reemplazo;
+
+/** Limpia deslices comunes de tuteo en modelos pequeños cuando el negocio requiere trato formal de usted (B7). */
 export function limpiarTuteo(t: string): string {
   if (!t) return t;
+  const IMPERATIVOS: Record<string, string> = {
+    dime: "dígame",
+    avisame: "avíseme",
+    avísame: "avíseme",
+    escribeme: "escríbame",
+    escríbeme: "escríbame",
+    contactame: "contácteme",
+    contáctame: "contácteme",
+    cuentame: "cuénteme",
+    cuéntame: "cuénteme",
+    indicame: "indíqueme",
+    indícame: "indíqueme",
+    enviame: "envíeme",
+    envíame: "envíeme",
+    mandame: "mándeme",
+    mándame: "mándeme",
+    confirmame: "confírmeme",
+    confírmame: "confírmeme",
+  };
+  const VERBOS_TU: Record<string, string> = {
+    tienes: "tiene",
+    quieres: "quiere",
+    necesitas: "necesita",
+    puedes: "puede",
+    prefieres: "prefiere",
+    deseas: "desea",
+    buscas: "busca",
+  };
   return t
-    .replace(/\b(atender|ayudar|esperar|apoyar|asesorar|guiar|contactar)te\b/gi, "$1le")
+    .replace(/\b(atender|ayudar|esperar|apoyar|asesorar|guiar|contactar|ofrecer|mostrar|recomendar|confirmar|enviar|informar)te\b/gi, "$1le")
     .replace(/\b(podemos|puedo|deseas|quieres|necesitas)\s+ayudarte\b/gi, "$1 ayudarle")
-    .replace(/\bte\s+(ofrezco|ofrecemos|esperamos|ayudo|ayudamos|asesoro|asesoramos|aviso|avisamos|envio|enviamos|paso|pasamos)\b/gi, "le $1")
-    .replace(/\b(en que podemos|en que puedo|como te)\s+ayudarte\b/gi, "$1 ayudarle")
-    .replace(/\b(dime|avisame|escribeme|contactame)\b/gi, (m) => {
-      const lower = m.toLowerCase();
-      if (lower === "dime") return "dígame";
-      if (lower === "avisame") return "avíseme";
-      if (lower === "escribeme") return "escríbame";
-      if (lower === "contactame") return "contácteme";
-      return m;
+    .replace(/\b(aqu[ií]\s+)tienes\b/gi, (_, a) => `${a}tiene`)
+    .replace(/\b(te)\s+(muestro|presento|comparto|indico|informo|recomiendo|confirmo|cuento|comento|ofrezco|ofrecemos|esperamos|ayudo|ayudamos|asesoro|asesoramos|aviso|avisamos|env[ií]o|enviamos|mando|mandamos|paso|pasamos|interesa|sirve|conviene|gustar[ií]a|parece)\b/gi, (_, te, v) => `${conservarMayus(te, "le")} ${v}`)
+    .replace(/\b(en qu[eé] podemos|en qu[eé] puedo|c[oó]mo te)\s+ayudarte\b/gi, "$1 ayudarle")
+    .replace(/\b(dime|av[ií]same|escr[ií]beme|cont[aá]ctame|cu[eé]ntame|ind[ií]came|env[ií]ame|m[aá]ndame|conf[ií]rmame)\b/gi, (m) => {
+      const rep = IMPERATIVOS[m.toLowerCase()];
+      return rep ? conservarMayus(m, rep) : m;
     })
-    .replace(/\btu\s+(pedido|compra|consulta|orden|direccion|zona|solicitud|numero|telefono|nombre)\b/gi, "su $1");
+    .replace(/\b(tienes|quieres|necesitas|puedes|prefieres|deseas|buscas)\b/gi, (m) => {
+      const rep = VERBOS_TU[m.toLowerCase()];
+      return rep ? conservarMayus(m, rep) : m;
+    })
+    .replace(/\bpara\s+ti\b/gi, (m) => conservarMayus(m, "para usted"))
+    .replace(/\bcontigo\b/gi, (m) => conservarMayus(m, "con usted"))
+    .replace(/\b(tu)\s+(pedido|compra|consulta|orden|direcci[oó]n|zona|solicitud|n[uú]mero|tel[eé]fono|nombre|presupuesto|preferencia|comprobante|pago|caso)\b/gi, (_, tu, sust) => `${conservarMayus(tu, "su")} ${sust}`)
+    .replace(/\b(tus)\s+(pedidos|compras|consultas|datos|opciones|preferencias)\b/gi, (_, tus, sust) => `${conservarMayus(tus, "sus")} ${sust}`);
+}
+
+/** Quita un saludo inicial ("¡Hola!", "Hola,") cuando ya hubo turnos previos en la conversación (B7). */
+export function quitarSaludoRepetido(t: string, huboTurnosPrevios: boolean): string {
+  if (!t || !huboTurnosPrevios) return t;
+  const sin = t.replace(/^\s*(?:¡\s*)?(?:hola+|buen(?:os|as)\s+(?:d[ií]as|tardes|noches))\s*[!.,:\-–—]*\s*/i, "");
+  if (!sin.trim() || sin === t) return t;
+  return sin[0].toUpperCase() + sin.slice(1);
 }
 import { datosNoPermitidos, datosPersonalesEn } from "./privacidad";
 
@@ -47,9 +91,9 @@ const RE_FRASE_CREACION =
 /** Total de un pedido en palabras (el total solo existe cuando crear_pedido lo devuelve). */
 const RE_TOTAL_PEDIDO = /pedido[^.\n]{0,80}\btotal\b|\btotal\b[^.\n]{0,40}\bpedido\b/;
 
-/** Afirmaciones de que el pago ya está confirmado/recibido. */
+/** Afirmaciones de que el pago ya está confirmado/recibido o en procesamiento falso (B6). */
 const RE_PAGO_CONFIRMADO =
-  /ya (?:esta|queda|quedo) (?:pagado|confirmado)|pago (?:recibido|confirmado|acreditado|aprobado|registrado como pagado)|hemos recibido su pago|recibimos su pago|gracias por su pago|su pago (?:fue|ha sido|esta) (?:recibido|confirmado|acreditado|aprobado)|(?:he|hemos) (?:confirmado|aprobado) (?:su|el) pago/;
+  /ya (?:esta|queda|quedo) (?:pagado|confirmado)|pago (?:recibido|confirmado|acreditado|aprobado|registrado como pagado)|hemos recibido su pago|recibimos su pago|gracias por su (?:pago|compra)|su pago (?:fue|ha sido|esta) (?:recibido|confirmado|acreditado|aprobado)|(?:he|hemos) (?:confirmado|aprobado) (?:su|el) pago|procesando (?:su|el) pago/;
 
 export const MENSAJE_SEGURO =
   "Disculpe, tuve un inconveniente para responderle bien. ¿Podría repetirme su consulta con otras palabras? Si prefiere, una persona del equipo puede ayudarle.";
@@ -202,11 +246,68 @@ export function cifrasNoPermitidas(texto: string, permitidoTexto: string): strin
   return [...new Set(cifrasDePolitica(texto).filter((c) => !ok.has(c)))];
 }
 
+/** Fragmentos de las notas internas que se le pasan al modelo en cada turno (carrito, instrucciones del turno, ids internos). */
+const RE_TEXTO_INTERNO = /falta elegir|carrito del cliente|no arme el pedido|pregunte cual prefiere|\[id [a-z0-9_-]+\]|llame a crear_pedido|crear_pedido|ver_catalogo|\b(?:el|he|pl|to|bi|ce|pi)-\d{3}\b/;
+
+// ---------- formas de pago inventadas (B1) ----------
+
+const FORMAS_PAGO: Array<{ id: string; etiqueta: string; re: RegExp }> = [
+  { id: "efectivo", etiqueta: "efectivo", re: /\b(efectivo|al contado|cash)\b/g },
+  { id: "deposito", etiqueta: "depósito en cuenta", re: /\b(depositos?(?:\s+(?:en\s+cuenta|bancarios?))?)\b/g },
+  { id: "tarjeta", etiqueta: "tarjeta", re: /\b(tarjetas?(?:\s+de\s+(?:credito|debito))?|visa|mastercard)\b/g },
+  { id: "cuotas", etiqueta: "cuotas", re: /\b(cuotas?|financiamiento|credito directo|a plazos)\b/g },
+  { id: "cripto", etiqueta: "criptomonedas", re: /\b(cripto(?:monedas?)?|bitcoin|btc|usdt|ethereum|binance)\b/g },
+  { id: "contra_entrega", etiqueta: "contra entrega", re: /\b(contra\s*entrega|pagar al (?:recibir|retirar|recoger|entregar)|pago al (?:recibir|retirar|recoger|entregar))\b/g },
+  { id: "billetera", etiqueta: "billetera externa", re: /\b(paypal|zelle|venmo|western union|tigo money|yape|plin)\b/g },
+  { id: "qr", etiqueta: "QR", re: /\b(qr|codigo qr)\b/g },
+  { id: "transferencia", etiqueta: "transferencia", re: /\b(transferencias?(?:\s+bancarias?)?)\b/g },
+];
+
+const RE_NEGACION_PREVIA = /\b(no|tampoco|sin|ningun[oa]?|ni)\b/;
+const RE_CORTE_CLAUSULA = /(?:[.;!?\n]|\b(?:pero|sino|solo|unicamente)\b)/g;
+const RE_NEGACION_POSTERIOR = /^[^.;!?\n]{0,40}\bno\s+(?:aceptamos|recibimos|ofrecemos|tenemos|contamos|manejamos|esta\s+disponible|se\s+acepta|disponible)/;
+
+/**
+ * Formas de pago que Nova menciona de forma AFIRMATIVA y que NO están configuradas en el negocio.
+ * Respeta negaciones locales ("no aceptamos cuotas ni cripto"), pero atrapa mezclas como
+ * "no aceptamos cuotas; solo efectivo o transferencia" (detecta "efectivo").
+ */
+export function formasPagoNoPermitidas(
+  texto: string,
+  metodosConfigurados: Array<{ tipo?: string; nombre: string; detalle?: string }>,
+): string[] {
+  const t = norm(texto);
+  const configTexto = norm(metodosConfigurados.map((m) => `${m.tipo ?? ""} ${m.nombre} ${m.detalle ?? ""}`).join(" "));
+  const configuradas = new Set(
+    FORMAS_PAGO.filter((f) => new RegExp(f.re.source).test(configTexto)).map((f) => f.id),
+  );
+  const inventadas: string[] = [];
+
+  for (const f of FORMAS_PAGO) {
+    if (configuradas.has(f.id)) continue;
+    for (const m of t.matchAll(f.re)) {
+      const idx = m.index ?? 0;
+      const antes = t.slice(Math.max(0, idx - 80), idx);
+      // Cortar en el último límite de cláusula o palabra de contraste/afirmación ("pero", "solo", ";", ".")
+      let inicioClausula = 0;
+      for (const c of antes.matchAll(RE_CORTE_CLAUSULA)) inicioClausula = (c.index ?? 0) + c[0].length;
+      const tramoPrevio = antes.slice(inicioClausula);
+      const tramoPosterior = t.slice(idx + m[0].length, idx + m[0].length + 60);
+      const negada = RE_NEGACION_PREVIA.test(tramoPrevio) || RE_NEGACION_POSTERIOR.test(tramoPosterior);
+      if (!negada) {
+        inventadas.push(f.etiqueta);
+        break;
+      }
+    }
+  }
+  return [...new Set(inventadas)];
+}
+
 // ---------- la decisión (función pura) ----------
 
 export type Decision =
   | { accion: "pasa" }
-  | { accion: "reintento" | "corta"; guardia: "pago" | "pedido" | "montos" | "enlaces" | "politicas" | "datos" | "omision"; motivo: string };
+  | { accion: "reintento" | "corta"; guardia: "pago" | "forma_pago" | "pedido" | "montos" | "enlaces" | "politicas" | "datos" | "omision" | "interno"; motivo: string };
 
 export function decidir(p: {
   text: string;
@@ -225,21 +326,36 @@ export function decidir(p: {
   pagoConfirmadoPorPersona?: boolean;
   /** Teléfonos, correos o números de cuenta del texto que no figuran en los datos del negocio ni los dijo el cliente. */
   datosInventados?: string[];
+  /** Formas de pago nombradas afirmativamente que el negocio no tiene configuradas. */
+  formasPagoInventadas?: string[];
 }): Decision {
   const t = norm(p.text);
   if (p.llamaHerramientas || !t) return { accion: "pasa" };
 
-  const bloquear = (guardia: "pago" | "pedido" | "montos" | "enlaces" | "politicas" | "datos", motivo: string): Decision => ({
+  const bloquear = (guardia: "pago" | "forma_pago" | "pedido" | "montos" | "enlaces" | "politicas" | "datos" | "interno", motivo: string): Decision => ({
     accion: p.retryCount < MAX_REINTENTOS ? "reintento" : "corta",
     guardia,
     motivo,
   });
+
+  // 0) Texto interno del sistema (notas para el modelo) que NUNCA debe llegar al cliente.
+  if (RE_TEXTO_INTERNO.test(t)) {
+    return bloquear("interno", "Tu respuesta repite una nota interna del sistema (p. ej. «FALTA ELEGIR», «CARRITO DEL CLIENTE», ids). El cliente no debe verla. Reescribe con tus palabras, de usted, solo lo que el cliente necesita saber (por ejemplo, pregúntale cuál de las opciones prefiere).");
+  }
 
   // 1) Pago confirmado
   if (RE_PAGO_CONFIRMADO.test(t) && !p.pagoConfirmadoPorPersona) {
     return bloquear(
       "pago",
       "Dijiste que el pago está confirmado o recibido. Nova NUNCA confirma pagos: solo una persona del equipo valida el comprobante. Corrige: explica que el comprobante queda por validar.",
+    );
+  }
+
+  // 1b) Formas de pago que el negocio NO tiene configuradas (B1)
+  if ((p.formasPagoInventadas ?? []).length > 0) {
+    return bloquear(
+      "forma_pago",
+      `Mencionaste formas de pago que este negocio NO tiene configuradas (${(p.formasPagoInventadas ?? []).join(", ")}). Usa ÚNICAMENTE los métodos de pago de tus instrucciones (Pagos). No inventes efectivo, depósito en cuenta, tarjeta, cuotas ni criptomonedas.`,
     );
   }
 
@@ -343,7 +459,7 @@ class GuardiaDeSalida implements Processor {
     let montosInventados: number[] = [];
     const tenantId = requestContext?.get("tenantId");
     if (!llamaHerramientas && montosEnTexto(t).length > 0 && typeof tenantId === "string") {
-      const [catalogo, tarifas] = await Promise.all([leerCatalogo(tenantId), leerTarifas(tenantId)]);
+      const [catalogo, tarifas] = await Promise.all([arm.buscarProductos({ tenantId: tenantId }), arm.obtenerTarifas({ tenantId: tenantId })]);
       const textoCliente = norm(mensajesDelCliente(messages as unknown[]).map(textoDe).join(" "));
       const permitidos = new Set<number>([
         ...catalogo.map((c) => c.precio_bs),
@@ -360,7 +476,7 @@ class GuardiaDeSalida implements Processor {
     // Enlaces: solo vale el del negocio (Ubicación) o uno que el cliente mismo escribió.
     let enlacesInventados: string[] = [];
     if (!llamaHerramientas && typeof tenantId === "string" && enlacesEnTexto(text ?? "").length > 0) {
-      const negocio = await cargarNegocio(tenantId);
+      const negocio = await arm.obtenerNegocio({ tenantId: tenantId });
       const delCliente = mensajesDelCliente(messages as unknown[]).map(textoDe).join(" ");
       enlacesInventados = enlacesNoPermitidos(text ?? "", [negocio.ubicacion?.link ?? "", ...enlacesEnTexto(delCliente)].filter(Boolean));
     }
@@ -372,7 +488,7 @@ class GuardiaDeSalida implements Processor {
     const hayCifras = cifrasDePolitica(text ?? "").length > 0;
     const hayDatos = datosPersonalesEn(text ?? "").length > 0;
     if (!llamaHerramientas && typeof tenantId === "string" && (hayCifras || hayDatos)) {
-      const [negocio, catalogo, tarifas] = await Promise.all([cargarNegocio(tenantId), leerCatalogo(tenantId), leerTarifas(tenantId)]);
+      const [negocio, catalogo, tarifas] = await Promise.all([arm.obtenerNegocio({ tenantId: tenantId }), arm.buscarProductos({ tenantId: tenantId }), arm.obtenerTarifas({ tenantId: tenantId })]);
       const permitido = [
         String(requestContext?.get("politicasPermitidas") ?? ""),
         JSON.stringify({ n: negocio.negocio, h: negocio.horario_atencion, p: negocio.politicas, pagos: negocio.metodos_pago, dest: negocio.destinatarios_validos, e: negocio.entrega, u: negocio.ubicacion }),
@@ -388,11 +504,20 @@ class GuardiaDeSalida implements Processor {
       if (hayDatos) datosInventados = datosNoPermitidos(text ?? "", permitido);
     }
 
+    // Formas de pago: ninguna forma de pago mencionada afirmativamente puede salirse de los métodos configurados del negocio.
+    let formasPagoInventadas: string[] = [];
+    if (!llamaHerramientas && typeof tenantId === "string" && text) {
+      const negocio = await arm.obtenerNegocio({ tenantId: tenantId });
+      if (negocio.metodos_pago.length > 0) {
+        formasPagoInventadas = formasPagoNoPermitidas(text, negocio.metodos_pago);
+      }
+    }
+
     // «Pago confirmado» es cierto solo si una persona ya lo aprobó Y el sistema se lo informó a Nova en este turno
     // (por el contexto del pedido o por la herramienta estado_pedido).
     const pagoConfirmadoPorPersona = requestContext?.get("pedidoPagadoVerificado") === true || hayPedidoPagadoEnHerramientas(steps);
 
-    let d: Decision = decidir({ text: text ?? "", llamaHerramientas, steps: steps as unknown[], messages: messages as unknown[], retryCount, montosInventados, enlacesInventados, cifrasInventadas, datosInventados, pagoConfirmadoPorPersona });
+    let d: Decision = decidir({ text: text ?? "", llamaHerramientas, steps: steps as unknown[], messages: messages as unknown[], retryCount, montosInventados, enlacesInventados, cifrasInventadas, datosInventados, formasPagoInventadas, pagoConfirmadoPorPersona });
     // Voltaje: si el contexto trae un producto que NO es de 220 V (importado de 110 V) y la respuesta lo menciona sin decir su voltaje, se rehace.
     if (d.accion === "pasa" && !llamaHerramientas) {
       const alertas = requestContext?.get("alertasVoltaje");
@@ -400,6 +525,21 @@ class GuardiaDeSalida implements Processor {
         const omitida = (alertas as Array<{ marca: string; voltaje: string }>).find((a) => t.includes(norm(a.marca)) && !t.includes(a.voltaje.replace(/\D/g, "")));
         if (omitida) {
           d = { accion: retryCount < MAX_REINTENTOS ? "reintento" : "corta", guardia: "datos", motivo: `El producto ${omitida.marca} funciona con ${omitida.voltaje}, NO con la red de 220 V de Bolivia, y no lo dijiste. Avísale al cliente con claridad que es de ${omitida.voltaje} y que no sirve en 220 V sin transformador.` };
+        }
+      }
+    }
+    // Stock insuficiente: si el cliente preguntó por más unidades de las que hay en stock, la respuesta DEBE decir la cantidad real disponible.
+    if (d.accion === "pasa" && !llamaHerramientas) {
+      const alertaStock = requestContext?.get("alertaStock") as { nombre: string; pedida: number; disponible: number } | undefined;
+      if (alertaStock) {
+        const diceDisponible = new RegExp(`\\b${alertaStock.disponible}\\b`).test(t) || /\bsolo (?:hay|queda|quedan|tenemos)\b/.test(t);
+        const afirmaSuficiente = /stock suficiente|tiene stock:\s*\d+\s*x/i.test(t);
+        if (!diceDisponible || afirmaSuficiente) {
+          d = {
+            accion: retryCount < MAX_REINTENTOS ? "reintento" : "corta",
+            guardia: "datos",
+            motivo: `El cliente preguntó por ${alertaStock.pedida} unidades de ${alertaStock.nombre}, pero SOLO hay ${alertaStock.disponible} en stock. Corrige tu respuesta: di con claridad que solo tenemos ${alertaStock.disponible} unidades disponibles y que no alcanza para ${alertaStock.pedida}. No muestres códigos internos.`,
+          };
         }
       }
     }

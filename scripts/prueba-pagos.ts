@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { db, pool, schema } from "../src/db";
 import { sembrar } from "../src/db/seed";
 import { guardarImagenPrivada, leerImagenPrivada, ImagenInvalida } from "../src/mastra/almacen";
+import { procesarImagenDePago } from "../src/mastra/comprobantes";
 import { nova } from "../src/mastra/agents/nova";
 import { aprobarComprobante, rechazarComprobante, registrarComprobante } from "../src/mastra/pagos";
 import { crearPedido } from "../src/mastra/tools/crear-pedido";
@@ -50,6 +51,12 @@ async function main() {
   const b1 = await reg("cliente-B", bueno(180, "OP-2002"));
   ok(b1.ok && b1.validaciones.monto_ok === false, "monto incorrecto (180 vs 18) → marcado monto_ok=false");
   ok((await estadoPedido(pB)) === "por_validar", "con monto incorrecto sigue por validar: lo decide una persona");
+
+  // ---- B10: mensaje al cliente refleja discrepancia de monto sin confirmar nada ----
+  const pDisc = await pedirComo("cliente-D", "PL-001"); // 38 Bs
+  const msgDisc = await procesarImagenDePago({ tenantId: T, resourceId: "cliente-D", bytes: PNG, extraer: async () => bueno(25, "OP-DISC-1") });
+  ok(msgDisc.registrado && msgDisc.respuesta.includes("25") && msgDisc.respuesta.includes("38") && msgDisc.respuesta.includes("por validar") && !/pago confirmado|ya est[aá] pagado/i.test(msgDisc.respuesta), `B10: avisa discrepancia de monto (25 vs 38) sin confirmar: «${msgDisc.respuesta}»`);
+  ok((await estadoPedido(pDisc)) === "por_validar", "B10: pedido con discrepancia sigue en por_validar");
 
   // ---- Destinatario ajeno / fecha ----
   const b2 = await reg("cliente-B", bueno(18, "OP-2003", { destinatario: "Juan Pérez" }));

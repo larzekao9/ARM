@@ -1,8 +1,7 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { buscarProductos, categoriasDe } from "../busqueda";
-import { leerCatalogo } from "../datos";
-import { cargarNegocio } from "../negocio";
+import { arm } from "../../arm-cliente";
 import { tenantDe } from "./tenant";
 
 export const verCatalogo = createTool({
@@ -14,7 +13,7 @@ export const verCatalogo = createTool({
   }),
   execute: async ({ texto }, ctx) => {
     const tenantId = tenantDe(ctx);
-    const [catalogo, negocio] = await Promise.all([leerCatalogo(tenantId), cargarNegocio(tenantId)]);
+    const [catalogo, negocio] = await Promise.all([arm.buscarProductos({ tenantId: tenantId }), arm.obtenerNegocio({ tenantId: tenantId })]);
     const resultados = buscarProductos(catalogo, texto, negocio.sinonimos ?? {}).map((p) => (p.controla_stock ? p : { ...p, stock: null }));
 
     if (catalogo.length === 0) {

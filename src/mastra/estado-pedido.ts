@@ -66,6 +66,22 @@ export async function pedidosDeCliente(tenantId: string, resourceId: string, cod
 
 export type ContextoEstado = { contexto: string; hayPagadoVerificado: boolean };
 
+/** Respuesta directa por plantilla del estado del pedido (sin modelo). Útil tras pase a humano (B3) y en "ya pagué" (B6). */
+export async function responderEstadoPedidoDirecto(tenantId: string, resourceId: string, texto: string): Promise<string | null> {
+  if (!pareceConsultaDeEstado(texto)) return null;
+  const codigoDicho = texto.match(RE_CODIGO)?.[0] ?? null;
+  const peds = await pedidosDeCliente(tenantId, resourceId, codigoDicho);
+  if (peds.length === 0) {
+    return codigoDicho
+      ? `No encuentro el pedido ${codigoDicho.toUpperCase()} registrado a su nombre. Una persona del equipo puede ayudarle a verificarlo.`
+      : "No encuentro pedidos registrados a su nombre en esta conversación.";
+  }
+  const lineas = peds.map(
+    (p) => `• Pedido ${p.codigo} (total Bs ${p.total_bs}): ${p.situacion}.`,
+  );
+  return `Estado de su pedido:\n${lineas.join("\n")}`;
+}
+
 /** Contexto del turno si el cliente pregunta por su pedido: datos reales, y qué decir si no tiene ninguno. */
 export async function contextoEstadoPedido(tenantId: string, resourceId: string, texto: string): Promise<ContextoEstado | null> {
   if (!pareceConsultaDeEstado(texto)) return null;

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, lt, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { anularPedidoPendiente, hayControlDeStock, SIN_CONTROL_STOCK } from "./datos";
 
@@ -139,7 +139,7 @@ export type FilaInventario = {
 /** Inventario para el panel: incluye los descontinuados. `apartado` = lo que está en pedidos aún no pagados. */
 export async function leerInventario(tenantId: string): Promise<FilaInventario[]> {
   const [prods, aparta] = await Promise.all([
-    db.select().from(schema.productos).where(eq(schema.productos.tenantId, tenantId)).orderBy(asc(schema.productos.categoria), asc(schema.productos.nombre)),
+    db.select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre }).from(schema.productos).innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId)).where(eq(schema.productos.tenantId, tenantId)).orderBy(asc(schema.categorias.nombre), asc(schema.productos.nombre)),
     db
       .select({ productoId: schema.pedidoItems.productoId, n: sql<number>`sum(${schema.pedidoItems.cantidad})::int` })
       .from(schema.pedidoItems)

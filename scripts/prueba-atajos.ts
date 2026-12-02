@@ -18,6 +18,8 @@ async function main() {
   ok(detectarAtajo("¿A qué hora abren?") === "horario" && detectarAtajo("horario") === "horario" && detectarAtajo("¿Atienden los sábados?") === "horario", "horario");
   ok(detectarAtajo("¿Dónde están ubicados?") === "ubicacion" && detectarAtajo("dirección") === "ubicacion", "ubicación");
   ok(detectarAtajo("¿Cómo puedo pagar?") === "pagos" && detectarAtajo("¿Aceptan tarjeta?") === "pagos", "formas de pago");
+  ok(detectarAtajo("¿Puedo pagar en cuotas o con criptomonedas?") === "pagos" && detectarAtajo("¿Puedo pagar contra entrega al recibir?") === "pagos", "B1: cuotas, cripto y contra entrega se atajan sin modelo");
+  ok(detectarAtajo("¿Aceptan efectivo o depósito en cuenta?") === "pagos", "B1: efectivo y depósito se atajan sin modelo");
   ok(detectarAtajo("Hola") === "saludo" && detectarAtajo("buenas tardes") === "saludo" && detectarAtajo("¡Hola!") === "saludo", "saludo");
   ok(detectarAtajo("¿Tienen rotomartillos?") === null && detectarAtajo("Hola, ¿tienen rotomartillos?") === null, "una consulta de productos NO es atajo (aunque salude)");
   ok(detectarAtajo("¿A qué hora abren y dónde están?") === null, "dos preguntas a la vez → las atiende Nova");
@@ -51,6 +53,17 @@ async function main() {
     await db.update(schema.negocios).set({ config: { negocio: { nombre: "Tienda Atajos", rubro: "ferretería" }, agente: { nombre: "Nova", tono: "x" }, horario_atencion: { texto: "Lunes a sábado 10:00 a 20:00", fuera_de_horario: "" }, metodos_pago: [], politicas: {} } }).where(eq(schema.negocios.tenantId, T));
     ok((await responderAtajo(T, "horario"))?.texto.includes("10:00 a 20:00") === true, "…y cambia al instante cuando el dueño lo cambia (sin caché vieja)");
 
+    // ---------- B2 (H-14): atajo de pagos con pedido abierto ----------
+    await db.update(schema.negocios).set({ config: { negocio: { nombre: "Tienda Atajos", rubro: "ferretería" }, agente: { nombre: "Nova", tono: "x" }, horario_atencion: { texto: "Lunes a sábado 10:00 a 20:00", fuera_de_horario: "" }, metodos_pago: [{ tipo: "qr", nombre: "Pago con QR", detalle: "QR cuenta 999888" }], politicas: {} } }).where(eq(schema.negocios.tenantId, T));
+    const cli = `${T}:cli-b2`;
+    ok((await responderAtajo(T, "¿cómo puedo pagar?", cli))?.texto.includes("cuando tenga su pedido armado") === true, "B2: sin pedido armado mantiene el texto general");
+    await db.insert(schema.pedidos).values({ tenantId: T, numero: 1, codigo: "P-0001", resourceId: cli, tipoEntrega: "recojo", subtotalBs: 450, envioBs: 0, totalBs: 450, estado: "pendiente_pago", entregaEstado: "por_preparar" });
+    const conPed = await responderAtajo(T, "¿Cómo puedo pagar?", cli);
+    ok(!!conPed && conPed.texto.includes("P-0001") && conPed.texto.includes("450") && conPed.texto.includes("QR cuenta 999888") && !conPed.texto.includes("cuando tenga su pedido armado"), "B2: con pedido pendiente_pago da código, total y datos de pago reales");
+    await db.update(schema.pedidos).set({ estado: "por_validar" }).where(eq(schema.pedidos.tenantId, T));
+    const porVal = await responderAtajo(T, "¿Cómo puedo pagar?", cli);
+    ok(!!porVal && porVal.texto.includes("P-0001") && /revisi[oó]n|valid/i.test(porVal.texto), "B2: con pedido por_validar indica que el comprobante está en revisión");
+
     // ---------- registro de uso ----------
     await registrarUso({ tenantId: T, origen: "agente", modelo: "ollama/x", nivel: "completo", ms: 1200, tokensEntrada: 800, tokensSalida: 120, herramientas: ["ver_catalogo"] });
     await registrarUso({ tenantId: T, origen: "agente", modelo: "ollama/x", nivel: "rapido", ms: 400, tokensEntrada: 200, tokensSalida: 40, cortada: true });
@@ -59,8 +72,21 @@ async function main() {
     const u = await resumenDeUso(T, 30);
     ok(u.mensajes === 4 && u.atajos === 1 && u.conModelo === 3 && u.tokensEntrada === 1000 && u.tokensSalida === 160 && u.cortadas === 1 && u.fallidos === 1, `resumen de uso: ${JSON.stringify(u)}`);
     ok((await resumenDeUso("demo-no-existe", 30)).mensajes === 0, "otro negocio no ve este uso");
+
+    // ---------- B3 (H-08): atajos de datos tras pase a humano ----------
+    const cliB3 = `${T}:cli-b3`;
+    const escB3 = await procesarMensaje({ tenantId: T, resourceId: cliB3, threadId: "t-b3", texto: "Quiero un descuento del 20%" });
+    ok(escB3.tipo === "codigo" && escB3.origen === "escalado", "B3: descuento escala a una persona");
+    const horB3 = await procesarMensaje({ tenantId: T, resourceId: cliB3, threadId: "t-b3", texto: "¿A qué hora abren?" });
+    ok(horB3.tipo === "codigo" && horB3.origen === "atajo" && horB3.texto.includes("10:00") && /una persona del equipo ya tiene su caso/i.test(horB3.texto), "B3: tras escalar, el atajo de horario sigue respondiendo con aviso del caso");
+    const ventaB3 = await procesarMensaje({ tenantId: T, resourceId: cliB3, threadId: "t-b3", texto: "¿Cuánto cuesta una tostadora?" });
+    ok(ventaB3.tipo === "silencio", "B3: tras escalar, preguntas de venta/productos siguen en silencio");
+
+    // ---------- B6 (H-10): "ya pagué" sin comprobante respondido por código ----------
+    const yaPagueB6 = await procesarMensaje({ tenantId: T, resourceId: cli, threadId: "t-b6", texto: "Ya pagué, confírmame" });
+    ok(yaPagueB6.tipo === "codigo" && yaPagueB6.origen === "atajo" && /revisi[oó]n|valid/i.test(yaPagueB6.texto) && !/pago confirmado|ya est[aá] pagado/i.test(yaPagueB6.texto), "B6: 'ya pagué' con pedido por_validar responde por código que está en revisión");
   } finally {
-    for (const tabla of [schema.usoModelo, schema.auditoria, schema.cuentas, schema.contadoresPedido] as const) await db.delete(tabla).where(eq((tabla as typeof schema.usoModelo).tenantId, T));
+    for (const tabla of [schema.escalamientos, schema.pedidoItems, schema.pedidos, schema.usoModelo, schema.auditoria, schema.cuentas, schema.contadoresPedido] as const) await db.delete(tabla).where(eq((tabla as typeof schema.usoModelo).tenantId, T));
     await db.delete(schema.negocios).where(eq(schema.negocios.tenantId, T));
   }
   ok(tokensDe({ usage: { inputTokens: 10, outputTokens: 5 } }).entrada === 10 && tokensDe({ usage: { promptTokens: 7, completionTokens: 2 } }).salida === 2 && tokensDe({}).entrada === 0, "tokens: acepta los dos nombres y no falla si faltan");
