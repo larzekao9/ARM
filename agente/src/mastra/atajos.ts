@@ -1,3 +1,4 @@
+import { MARCA_QR } from "@nova/comun/qr";
 import { arm } from "../arm-cliente";
 
 /**
@@ -73,7 +74,7 @@ export async function responderAtajo(tenantId: string, texto: string, resourceId
       const avisoRechazo = abierto.estado === "rechazado" ? `El comprobante anterior fue rechazado (${abierto.situacion}). ` : "";
       return {
         clave,
-        texto: `${avisoRechazo}Para su pedido ${abierto.codigo} (total Bs ${abierto.total_bs}), recibimos pagos solo por:\n${detalles}\n\nUna vez que realice el pago, envíe la captura del comprobante aquí para que una persona del equipo lo valide.`,
+        texto: `${avisoRechazo}Para su pedido ${abierto.codigo} (total Bs ${abierto.total_bs}), recibimos pagos solo por:\n${detalles}${n.qr_pago && n.metodos_pago.some((m) => m.tipo === "qr") ? `\n${MARCA_QR}` : ""}\n\nUna vez que realice el pago, envíe la captura del comprobante aquí para que una persona del equipo lo valide.`,
       };
     }
   }

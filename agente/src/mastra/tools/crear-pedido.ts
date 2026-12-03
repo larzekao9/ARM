@@ -1,3 +1,4 @@
+import { MARCA_QR } from "@nova/comun/qr";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { buscarProductos } from "@nova/comun/busqueda";
@@ -16,7 +17,13 @@ function reservaDe(items: ItemPedido[], catalogo: Producto[], horas: number): nu
   return conControl ? horas : undefined;
 }
 
-function mensajeDelPedido(p: { codigo: string; tipoEntrega: string; zona: string | null; items: ItemPedido[]; subtotal_bs: number; envio_bs: number; total_bs: number; direccion?: string | null; entregaEstado?: string; envioPorCotizar?: boolean }, extra: { direccion: string; horario: string; pagos: Array<{ nombre: string; detalle: string }>; reemplaza?: string[]; reservaHoras?: number }): string {
+/** Formas de pago del negocio y si hay QR vigente para mandar (la imagen la pone el canal con la marca). */
+async function datosDePago(tenantId: string): Promise<{ pagos: Array<{ nombre: string; detalle: string }>; conQr: boolean }> {
+  const n = await arm.obtenerNegocio({ tenantId });
+  return { pagos: n.metodos_pago, conQr: !!n.qr_pago && n.metodos_pago.some((m) => m.tipo === "qr") };
+}
+
+function mensajeDelPedido(p: { codigo: string; tipoEntrega: string; zona: string | null; items: ItemPedido[]; subtotal_bs: number; envio_bs: number; total_bs: number; direccion?: string | null; entregaEstado?: string; envioPorCotizar?: boolean }, extra: { direccion: string; horario: string; pagos: Array<{ nombre: string; detalle: string }>; conQr?: boolean; reemplaza?: string[]; reservaHoras?: number }): string {
   const lineas = p.items.map((i) => `- ${i.cantidad} x ${i.nombre}: Bs ${bs(i.subtotal_bs)}`);
   const esDelivery = p.tipoEntrega === "delivery";
   // Recojo: horario y número de pedido (el cliente se presenta con ese número). Delivery: primero se paga; el envío se cotiza DESPUÉS.
@@ -32,6 +39,7 @@ function mensajeDelPedido(p: { codigo: string; tipoEntrega: string; zona: string
     `${esDelivery ? "Total de productos" : "Total"}: Bs ${bs(p.total_bs)}.`,
     entrega,
     pagar,
+    extra.conQr ? MARCA_QR : "",
     extra.reservaHoras ? `Guardamos sus productos por ${extra.reservaHoras} horas: si el pago no llega en ese plazo, el pedido se anula y el stock se libera.` : "",
     extra.reemplaza?.length ? `Este pedido reemplaza al anterior sin pagar (${extra.reemplaza.join(", ")}), que quedó anulado.` : "",
   ].filter(Boolean).join("\n");
@@ -157,7 +165,7 @@ export const crearPedido = createTool({
         envio_bs: igual.envio_bs,
         total_bs: igual.total_bs,
         moneda: tarifas.moneda,
-        mensaje_para_el_cliente: mensajeDelPedido(igual, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, pagos: (await arm.obtenerNegocio({ tenantId: tenantId })).metodos_pago, reservaHoras: reservaDe(igual.items, catalogo, tarifas.reservaHoras ?? 24) }),
+        mensaje_para_el_cliente: mensajeDelPedido(igual, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, ...(await datosDePago(tenantId)), reservaHoras: reservaDe(igual.items, catalogo, tarifas.reservaHoras ?? 24) }),
         siguiente_paso: "Ese pedido ya estaba armado (no se creó otro). Envía al cliente el texto de mensaje_para_el_cliente.",
       };
     }
@@ -192,8 +200,8 @@ export const crearPedido = createTool({
       moneda: tarifas.moneda,
       recojo: tipoEntrega === "recojo" ? tarifas.recojo : undefined,
       reemplaza: previos.length ? previos.map((p) => p.codigo) : undefined,
-      mensaje_para_el_cliente: mensajeDelPedido(pedido, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, pagos: (await arm.obtenerNegocio({ tenantId: tenantId })).metodos_pago, reemplaza: previos.map((p) => p.codigo), reservaHoras: reservaDe(pedido.items, catalogo, tarifas.reservaHoras ?? 24) }) + (carrito?.noEncontrados?.length ? `\n\nNo pude incluir: ${carrito.noEncontrados.join("; ")}, porque no lo encuentro en nuestro catálogo.` : ""),
-      siguiente_paso: "Envía al cliente el texto de mensaje_para_el_cliente (puedes ajustar el tono, sin cambiar productos, cantidades ni montos).",
+      mensaje_para_el_cliente: mensajeDelPedido(pedido, { direccion: tarifas.recojo.direccion, horario: tarifas.recojo.horario, ...(await datosDePago(tenantId)), reemplaza: previos.map((p) => p.codigo), reservaHoras: reservaDe(pedido.items, catalogo, tarifas.reservaHoras ?? 24) }) + (carrito?.noEncontrados?.length ? `\n\nNo pude incluir: ${carrito.noEncontrados.join("; ")}, porque no lo encuentro en nuestro catálogo.` : ""),
+      siguiente_paso: "Envía al cliente el texto de mensaje_para_el_cliente (puedes ajustar el tono, sin cambiar productos, cantidades ni montos). Si trae la marca [[QR_PAGO]], déjala tal cual en su propia línea: ahí el cliente ve el QR.",
       ...(carrito?.noEncontrados?.length ? { no_disponibles: `NO se incluyó (no figura en el catálogo): ${carrito.noEncontrados.join("; ")}. Avise al cliente con sus palabras que ese producto no lo manejamos o no lo encuentra en el catálogo.` } : {}),
     };
   },

@@ -41,12 +41,23 @@ function nuevoId() {
 }
 
 /** **negrita** → <strong>; el resto, texto plano (los mensajes de WhatsApp no son markdown completo). */
-function Texto({ texto }: { texto: string }) {
+const MARCA_QR = "[[QR_PAGO]]";
+
+function Texto({ texto, qrSrc }: { texto: string; qrSrc?: string }) {
+  const trozos = texto.split(MARCA_QR);
   return (
     <>
-      {texto.split(/(\*\*[^*]+\*\*)/g).map((t, i) =>
-        t.startsWith("**") && t.endsWith("**") ? <strong key={i}>{t.slice(2, -2)}</strong> : <span key={i}>{t}</span>,
-      )}
+      {trozos.map((trozo, k) => (
+        <span key={k}>
+          {trozo.split(/(\*\*[^*]+\*\*)/g).map((t, i) =>
+            t.startsWith("**") && t.endsWith("**") ? <strong key={i}>{t.slice(2, -2)}</strong> : <span key={i}>{t}</span>,
+          )}
+          {k < trozos.length - 1 && qrSrc && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={qrSrc} alt="QR para pagar" className="my-2 block h-52 w-52 rounded-lg bg-white object-contain p-1" onError={(e) => { e.currentTarget.style.display = "none"; }} />
+          )}
+        </span>
+      ))}
     </>
   );
 }
@@ -320,7 +331,7 @@ function Chat({ sessionId, onNueva, endpoint, titulo, subtitulo, ejemplo, verTra
               ))}
               {texto && (
                 <div className={`max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm text-neutral-900 shadow-sm ${mio ? "bg-[#d9fdd3]" : "bg-white"}`}>
-                  <Texto texto={texto} />
+                  <Texto texto={texto} qrSrc={extra?.tenantId ? `${endpoint}/qr?${new URLSearchParams({ tenantId: extra.tenantId })}` : undefined} />
                 </div>
               )}
               {traza && traza.length > 0 && <Traza pasos={traza} />}

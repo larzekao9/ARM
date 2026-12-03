@@ -8,7 +8,7 @@ import { db, schema } from "@/models/db";
 import {
   DIAS, armarUbicacion, horarioATexto, horarioVacio, idDeZona, limpiarTexto, validarHorario, validarMetodosPago, armarPagos, validarZonas, type Horario,
 } from "@/models/configuracion";
-import { guardarArchivoPrivado } from "@/models/almacen";
+import { ImagenInvalida, guardarArchivoPrivado, guardarImagenPrivada } from "@/models/almacen";
 import { actualizarBorrador, agregarABorrador, descartarTodoElBorrador, guardarDocumento, publicarBorrador, type CambioBorrador } from "@/models/catalogo";
 import { MAX_BYTES_ARCHIVO, detectarTipo, importarArchivo } from "@/services/ia/importador";
 import { importarPdf, extraerTextoPdf, MIN_TEXTO } from "@/services/ia/importador-pdf";
@@ -147,10 +147,34 @@ async function aplicarUbicacion(tenantId: string, e: { direccion?: unknown; link
   return { ok: r.ubicacion.lat !== null ? "Ubicación guardada (con coordenadas)." : "Ubicación guardada." };
 }
 
-async function aplicarPagos(tenantId: string, e: { qr?: boolean; titular?: unknown; cuenta?: unknown; efectivo?: boolean }): Promise<Resultado> {
+const MAX_BYTES_QR = 3 * 1024 * 1024;
+/** El QR que sube el dueño debe seguir sirviendo al menos este tiempo; se guarda hasta cuándo vale. */
+const DIAS_VIGENCIA_QR = 365;
+
+async function aplicarPagos(tenantId: string, e: { qr?: boolean; titular?: unknown; cuenta?: unknown; efectivo?: boolean; imagenQr?: Buffer | null; confirmaVigencia?: boolean }): Promise<Resultado> {
   const v = armarPagos(e);
   if (!v.ok) return { error: v.error };
-  await guardar(tenantId, "pagos", { config: (c) => ({ ...c, metodos_pago: v.metodos, destinatarios_validos: v.destinatarios, cuenta_qr: v.cuentaQr }) });
+  let cuentaQr: Record<string, unknown> | null = v.cuentaQr;
+  if (cuentaQr) {
+    const [n] = await db.select({ config: schema.negocios.config }).from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
+    const previa = ((n?.config ?? {}) as { cuenta_qr?: { imagenRef?: string; imagenMime?: string; vigenteHasta?: string } | null }).cuenta_qr;
+    if (e.imagenQr && e.imagenQr.length > 0) {
+      if (!e.confirmaVigencia) return { error: "Confirme que el QR que sube no vence durante al menos 1 año." };
+      if (e.imagenQr.length > MAX_BYTES_QR) return { error: "La imagen del QR supera 3 MB." };
+      try {
+        const g = guardarImagenPrivada(tenantId, e.imagenQr);
+        const hasta = new Date(Date.now() + DIAS_VIGENCIA_QR * 86_400_000).toISOString().slice(0, 10);
+        cuentaQr = { ...cuentaQr, imagenRef: g.ref, imagenMime: g.mime, vigenteHasta: hasta };
+      } catch (err) {
+        return { error: err instanceof ImagenInvalida ? err.message : "No se pudo guardar la imagen del QR." };
+      }
+    } else if (previa?.imagenRef) {
+      cuentaQr = { ...cuentaQr, imagenRef: previa.imagenRef, imagenMime: previa.imagenMime, vigenteHasta: previa.vigenteHasta };
+    } else {
+      return { error: "Suba la imagen de su QR de cobro (PNG, JPG o WEBP): Nova se la envía al cliente para que pague." };
+    }
+  }
+  await guardar(tenantId, "pagos", { config: (c) => ({ ...c, metodos_pago: v.metodos, destinatarios_validos: v.destinatarios, cuenta_qr: cuentaQr }) });
   return { ok: "Formas de pago guardadas." };
 }
 
@@ -228,7 +252,9 @@ export async function guardarUbicacion(_: unknown, f: FormData): Promise<Resulta
 
 export async function guardarPagos(_: unknown, f: FormData): Promise<Resultado> {
   const { negocio } = await negocioDeLaSesion();
-  return aplicarPagos(negocio.tenantId, { qr: f.get("qr") === "on", titular: f.get("qr_titular"), cuenta: f.get("qr_cuenta"), efectivo: f.get("efectivo") === "on" });
+  const archivo = f.get("qr_imagen");
+  const imagenQr = archivo instanceof File && archivo.size > 0 ? Buffer.from(await archivo.arrayBuffer()) : null;
+  return aplicarPagos(negocio.tenantId, { qr: f.get("qr") === "on", titular: f.get("qr_titular"), cuenta: f.get("qr_cuenta"), efectivo: f.get("efectivo") === "on", imagenQr, confirmaVigencia: f.get("qr_vigente") === "on" });
 }
 
 export async function guardarEnvios(_: unknown, f: FormData): Promise<Resultado> {

@@ -314,6 +314,8 @@ async function Contenido() {
             titular={(config.cuenta_qr as { titular?: string } | undefined)?.titular ?? ((config.destinatarios_validos as string[]) ?? [])[0] ?? ""}
             cuenta={(config.cuenta_qr as { numero?: string } | undefined)?.numero ?? ""}
             efectivo={((config.metodos_pago ?? []) as Array<{ tipo: string }>).some((m) => m.tipo === "efectivo")}
+            vigenteHasta={(config.cuenta_qr as { vigenteHasta?: string } | undefined)?.vigenteHasta}
+            tieneImagen={!!(config.cuenta_qr as { imagenRef?: string } | undefined)?.imagenRef}
           />
         </PasoConfig>
 

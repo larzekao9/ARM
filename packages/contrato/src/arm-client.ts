@@ -3,6 +3,7 @@ import type {
   DatosCliente,
   Disponibilidad,
   EntradaAgendaDisponible,
+  QrPago,
   EntradaBuscarProductos,
   EntradaConsultarPoliticas,
   EntradaCotizarCarrito,
@@ -69,6 +70,8 @@ export type ContextoEstado = { contexto: string; hayPagadoVerificado: boolean };
 export interface ArmClient {
   // --- Contrato (sección 7) ---
   obtenerNegocio(ctx: ContextoArm): Promise<Negocio>;
+  /** QR de cobro vigente del negocio, o null si no hay o ya venció. */
+  obtenerQrPago(ctx: ContextoArm): Promise<QrPago | null>;
   buscarProductos(ctx: ContextoArm, entrada?: EntradaBuscarProductos): Promise<Producto[]>;
   cotizarCarrito(ctx: ContextoArm, entrada: EntradaCotizarCarrito): Promise<Cotizacion>;
   crearPedido(ctx: ContextoArm, entrada: EntradaCrearPedido): Promise<Pedido>;

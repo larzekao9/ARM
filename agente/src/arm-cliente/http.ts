@@ -61,6 +61,7 @@ export function crearArmClienteHttp(opciones: OpcionesArmHttp): ArmClient {
 
   return {
     obtenerNegocio: (ctx) => llamar("obtenerNegocio", ctx),
+    obtenerQrPago: (ctx) => llamar("obtenerQrPago", ctx),
     buscarProductos: (ctx, entrada) => llamar("buscarProductos", ctx, entrada ?? {}),
     cotizarCarrito: (ctx, entrada) => llamar("cotizarCarrito", ctx, entrada),
     crearPedido: (ctx, entrada) => llamar("crearPedido", ctx, entrada),

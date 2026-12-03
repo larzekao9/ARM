@@ -47,6 +47,7 @@ const op = <T>(esquema: z.ZodType<T>, ejecutar: (ctx: ContextoArm, datos: T) => 
 const OPERACIONES: Record<string, OperacionDef> = {
   // --- Contrato (sección 7) ---
   obtenerNegocio: op(EntradaVaciaSchema, (ctx) => arm.obtenerNegocio(ctx)),
+  obtenerQrPago: op(EntradaVaciaSchema, (ctx) => arm.obtenerQrPago(ctx)),
   buscarProductos: op(EntradaBuscarProductosSchema, (ctx, d) => arm.buscarProductos(ctx, d)),
   cotizarCarrito: op(EntradaCotizarCarritoSchema, (ctx, d) => arm.cotizarCarrito(ctx, d)),
   crearPedido: op(EntradaCrearPedidoSchema, (ctx, d) => arm.crearPedido(ctx, d)),

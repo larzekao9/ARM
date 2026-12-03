@@ -13,7 +13,7 @@ import { cargarNegocio } from "../models/negocio";
 import { pedidoPorPagarDe } from "../models/pagos";
 import { cancelarPedido, cotizarCarritoDe, crearPedidoDe } from "../models/pedidos";
 import { solicitarDevolucion } from "../models/postventa";
-import { listarNegociosDisponibles } from "../models/negocio";
+import { leerQrPago, listarNegociosDisponibles } from "../models/negocio";
 import { registrarCliente } from "../models/clientes";
 import { elegirPagoEnvio, registrarDatosDelivery } from "../models/cotizaciones";
 
@@ -27,6 +27,7 @@ export function crearArmClienteLocal(): ArmClient {
   return {
     // ---------- Contrato (sección 7) ----------
     obtenerNegocio: (ctx) => cargarNegocio(ctx.tenantId),
+    obtenerQrPago: (ctx) => leerQrPago(ctx.tenantId),
 
     async buscarProductos(ctx, entrada) {
       const catalogo = await leerCatalogo(ctx.tenantId);

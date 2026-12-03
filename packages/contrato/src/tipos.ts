@@ -57,6 +57,8 @@ export const NegocioSchema = z.object({
   /** Plantilla de rubro elegida a mano (opcional); si falta, se deduce del texto del rubro. */
   plantilla: z.string().optional(),
   ubicacion: UbicacionSchema.nullable().optional(),
+  /** ¿Hay un QR de cobro vigente que Nova pueda mandar al cliente? (la imagen se pide con `obtenerQrPago`). */
+  qr_pago: z.object({ vigente_hasta: z.string() }).nullable().optional(),
   estado: z.string().optional(),
 });
 
@@ -419,3 +421,7 @@ export class ArmError extends Error {
     super(mensaje);
   }
 }
+
+/** Imagen del QR de cobro del negocio (la sube el dueño). Nova se la muestra al cliente que paga por QR. */
+export const QrPagoSchema = z.object({ mime: z.string(), base64: z.string() });
+export type QrPago = z.infer<typeof QrPagoSchema>;

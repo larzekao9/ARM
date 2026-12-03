@@ -469,7 +469,10 @@ export function FormUbicacion(p: { direccion: string; link: string; lat: number 
   );
 }
 
-export function FormPagos(p: { qr: boolean; titular: string; cuenta: string; efectivo: boolean }) {
+export function FormPagos(p: { qr: boolean; titular: string; cuenta: string; efectivo: boolean; vigenteHasta?: string; tieneImagen?: boolean }) {
+  const hoy = new Date().toISOString().slice(0, 10);
+  const vencido = !!p.vigenteHasta && p.vigenteHasta < hoy;
+  const porVencer = !!p.vigenteHasta && !vencido && p.vigenteHasta < new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
   return (
     <Formulario accion={guardarPagos}>
       <div className="space-y-3 rounded border border-neutral-200 p-3">
@@ -483,6 +486,21 @@ export function FormPagos(p: { qr: boolean; titular: string; cuenta: string; efe
             <label className={etiqueta}>Número de cuenta</label>
             <input name="qr_cuenta" defaultValue={p.cuenta} inputMode="numeric" placeholder="1234567890" className={campo} />
           </div>
+        </div>
+        <div className="space-y-2 rounded border border-dashed border-neutral-300 p-3">
+          <label className={etiqueta}>Imagen de su QR de cobro</label>
+          {p.tieneImagen && (
+            <div className="flex items-center gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/api/panel/qr" alt="QR de cobro actual" className="h-24 w-24 rounded border border-neutral-200 object-contain" />
+              <p className={`text-xs ${vencido ? "font-medium text-red-700" : porVencer ? "font-medium text-amber-700" : "text-neutral-600"}`}>
+                {vencido ? `Este QR venció el ${p.vigenteHasta}: suba uno nuevo o Nova no podrá enviarlo.` : `QR actual · vigente hasta ${p.vigenteHasta}${porVencer ? " (pronto vence: suba uno nuevo)" : ""}.`}
+              </p>
+            </div>
+          )}
+          <input type="file" name="qr_imagen" accept="image/png,image/jpeg,image/webp" className="block w-full text-sm text-neutral-700 file:mr-3 file:rounded file:border-0 file:bg-neutral-200 file:px-3 file:py-2" />
+          <label className="flex items-start gap-2 text-xs text-neutral-700"><input type="checkbox" name="qr_vigente" className="mt-0.5" /> Confirmo que este QR <b>no vence durante al menos 1 año</b> (use un QR sin vencimiento). Marque esto solo al subir un QR nuevo.</label>
+          <p className="text-xs text-neutral-500">Nova envía esta imagen al cliente cuando va a pagar por QR. {p.tieneImagen ? "Si no sube otra, se mantiene la actual." : "Es obligatoria para cobrar por QR."}</p>
         </div>
         <p className="text-xs text-neutral-500">Se usan para revisar que el comprobante del cliente sea para su cuenta. Nova le muestra estos datos al cliente al pagar.</p>
       </div>

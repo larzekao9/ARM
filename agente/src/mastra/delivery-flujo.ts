@@ -1,3 +1,4 @@
+import { MARCA_QR } from "@nova/comun/qr";
 import { pareceConsultaDeEstado } from "@nova/comun/intenciones";
 import { sinTildes } from "@nova/comun/busqueda";
 import type { EstadoDePedido } from "@nova/contrato";
@@ -86,7 +87,7 @@ export async function gestionarDelivery(p: { tenantId: string; resourceId: strin
         const negocio = await arm.obtenerNegocio(ctx);
         const pagos = negocio.metodos_pago.map((m) => `${m.nombre}${m.detalle ? ` (${m.detalle})` : ""}`).join(" o ");
         return {
-          respuesta: `Perfecto: la tienda se encarga del delivery. Se le cobra el envío aparte: Bs ${bs(r.montoBs)}.${pagos ? ` Para pagar: ${pagos}.` : ""} Envíe aquí la captura del comprobante del envío; una persona lo validará y luego pedirá el delivery de su pedido ${ped.codigo}.`,
+          respuesta: `Perfecto: la tienda se encarga del delivery. Se le cobra el envío aparte: Bs ${bs(r.montoBs)}.${pagos ? ` Para pagar: ${pagos}.` : ""}${negocio.qr_pago && negocio.metodos_pago.some((m) => m.tipo === "qr") ? `\n${MARCA_QR}\n` : " "}Envíe aquí la captura del comprobante del envío; una persona lo validará y luego pedirá el delivery de su pedido ${ped.codigo}.`,
           detalleTraza: `Delivery ${ped.codigo}: paga la tienda; el cliente debe pagar Bs ${monto} y enviar el comprobante del envío.`,
         };
       }

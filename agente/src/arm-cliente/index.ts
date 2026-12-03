@@ -24,7 +24,7 @@ const cliente = () => (actual ??= crearDesdeEntorno());
 
 // Cada método se resuelve en el momento de la llamada: así `usarArm` surte efecto aunque los módulos ya estén cargados.
 const NOMBRES = [
-  "obtenerNegocio", "buscarProductos", "cotizarCarrito", "crearPedido", "estadoPedido", "registrarComprobante", "consultarPoliticas",
+  "obtenerNegocio", "obtenerQrPago", "buscarProductos", "cotizarCarrito", "crearPedido", "estadoPedido", "registrarComprobante", "consultarPoliticas",
   "agendaDisponible", "reservarCita", "guardarDatoCliente", "crearTareaHumana", "solicitarDevolucion", "cancelarPedido", "registrarDatosDelivery", "elegirPagoEnvio", "registrarCliente", "listarNegociosDisponibles", "obtenerTarifas", "pedidosSinPagar", "hayPedidoPorPagar",
   "ultimoPedidoEnRevision", "tareaHumanaAbierta", "contextoPoliticas", "contextoEstadoPedido", "respuestaEstadoPedido", "contextoAgenda",
   "liberarReservasVencidas", "registrarIntentoInyeccion",
