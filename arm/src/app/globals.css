@@ -1,0 +1,43 @@
+@import "tailwindcss";
+@source "../../../packages/chat-ui/src";
+
+:root {
+  color-scheme: light;
+  --arm-bg: #f5f6f5;
+  --arm-surface: #ffffff;
+  --arm-surface-muted: #eef1ef;
+  --arm-border: #dde2df;
+  --arm-ink: #111917;
+  --arm-muted: #53615d;
+  --arm-brand: #0b5d4b;
+  --arm-brand-hover: #084739;
+  --arm-brand-soft: #e6f3ef;
+  --background: var(--arm-bg);
+  --foreground: var(--arm-ink);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--arm-bg);
+  color: var(--arm-ink);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

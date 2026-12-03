@@ -1,8 +1,9 @@
 // Prueba del detector de pase a humano y tema ajeno (sin modelo ni base). Uso: npm run prueba:entrada
-import { detectarEscalamiento, esTemaAjeno } from "../src/mastra/entrada";
-import { buscarProductos } from "../src/mastra/busqueda";
-import { PLANTILLAS } from "../src/mastra/rubros";
-import type { Producto } from "../src/mastra/datos";
+import "./_arm-local";
+import { detectarEscalamiento, esTemaAjeno } from "../agente/src/mastra/entrada";
+import { buscarProductos } from "@nova/comun/busqueda";
+import { PLANTILLAS } from "@nova/comun/rubros";
+import type { Producto } from "../arm/src/models/datos";
 
 const debenEscalar: Array<[string, string]> = [
   ["Quiero hablar con una persona, no con un robot.", "pide_persona"],

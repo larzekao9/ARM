@@ -41,15 +41,27 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 mastra.db*
-data/*/pedidos.json
+pruebas/data/*/pedidos.json
 
 .mastra/
-storage/
+local/
 
 # Restos de SQLite de una sesión anterior (la memoria ya vive en Postgres)
 mastra *.db*
 
 # modelos de voz descargados (pesados) y material real del banco de pruebas (datos de clientes)
-/models/
-/banco/real/
-/banco/electro/
+/local/models/
+/pruebas/banco/real/
+/pruebas/banco/electro/
+
+# arm y agente (dos aplicaciones Next)
+/arm/.next/
+/agente/.next/
+/arm/next-env.d.ts
+/agente/next-env.d.ts
+/arm/.env.local
+/agente/.env.local
+
+# restos de sesiones anteriores (memoria en SQLite que ya no se usa)
+/archivo/
+tunel-url.txt

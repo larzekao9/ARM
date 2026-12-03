@@ -1,9 +1,9 @@
 // Pruebas de la agenda de visitas y recojos. Uso: npm run prueba:agenda (usa la base, sin modelo)
 import { eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { agendarCita, citasDeCliente, citasPorConfirmar, contextoAgenda, decidirCita, diaDeSemana, disponibilidadDelDia, franjasDelDia, franjasLibres, interpretarFecha, interpretarHora, pareceQuererAgendar, proximasDisponibilidades, sumarDias, ahoraLocal } from "../src/mastra/agenda";
-import { horarioVacio } from "../src/mastra/configuracion";
-import { crearNegocioYCuenta } from "../src/panel/cuentas";
+import { db, pool, schema } from "../arm/src/models/db";
+import { agendarCita, citasDeCliente, citasPorConfirmar, contextoAgenda, decidirCita, diaDeSemana, disponibilidadDelDia, franjasDelDia, franjasLibres, interpretarFecha, interpretarHora, pareceQuererAgendar, proximasDisponibilidades, sumarDias, ahoraLocal } from "../arm/src/models/agenda";
+import { horarioVacio } from "../arm/src/models/configuracion";
+import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

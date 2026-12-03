@@ -1,5 +1,6 @@
 // Prueba de la guardia de salida (sin modelo ni base). Uso: npm run prueba:guardia
-import { MENSAJE_SEGURO, decidir, enlacesEnTexto, enlacesNoPermitidos, formasPagoNoPermitidas, limpiarTuteo, montosEnTexto, montosNoPermitidos, quitarSaludoRepetido, textoSeguro } from "../src/mastra/guardia";
+import "./_arm-local";
+import { MENSAJE_SEGURO, decidir, enlacesEnTexto, enlacesNoPermitidos, formasPagoNoPermitidas, limpiarTuteo, montosEnTexto, montosNoPermitidos, quitarSaludoRepetido, textoSeguro } from "../agente/src/mastra/guardia";
 
 type Resultado = { bloqueada: false } | { bloqueada: true; reintento: boolean; guardia?: string };
 
@@ -90,7 +91,7 @@ ok(en.accion === "reintento" && (en as { guardia: string }).guardia === "enlaces
 ok(decidir({ text: "Nuestro mapa: https://maps.example.com/x", llamaHerramientas: false, steps: [], messages: [], retryCount: 2, montosInventados: [], enlacesInventados: ["https://maps.example.com/x"] }).accion === "corta", "agotados los reintentos, corta (el cliente no ve el enlace falso)");
 
 // --- Texto interno del sistema: nunca llega al cliente ---
-for (const t of ["FALTA ELEGIR (no arme el pedido todavía): para «la licuadora» hay varias opciones", "CARRITO DEL CLIENTE: 1 x Tostadora [id EL-001]", "Voy a llamar a crear_pedido ahora"]) {
+for (const t of ["FALTA ELEGIR (no arme el pedido todavía): para «la licuadora» hay varias opciones", "CARRITO DEL CLIENTE: 1 x Tostadora [id EL-001]", "Voy a llamar a crear_pedido ahora", "TODAVÍA NO se creó ningún pedido: falta que el cliente elija."]) {
   ok(probar(t).bloqueada, `bloquea texto interno: «${t.slice(0, 45)}»`);
 }
 ok(!probar("Tenemos varias licuadoras. ¿Cuál prefiere: la Oster o la Philips?").bloqueada, "una pregunta normal de opciones pasa");

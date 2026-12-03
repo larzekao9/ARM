@@ -1,8 +1,10 @@
+import { buscarProductos } from "@nova/comun/busqueda";
 // Prueba (sin base ni modelo) del CARRITO armado por código, con los 142 productos reales de ElectroHogar. Uso: npm run prueba:carrito
-import { FILAS as BASE } from "../data/electro-prueba/catalogo";
-import { FILAS_AMPLIADAS } from "../data/electro-prueba/catalogo-ampliado";
-import { armarCarrito, describirCarrito, resolverProducto } from "../src/mastra/carrito";
-import type { Producto } from "../src/mastra/datos";
+import "./_arm-local";
+import { FILAS as BASE } from "../pruebas/data/electro-prueba/catalogo";
+import { FILAS_AMPLIADAS } from "../pruebas/data/electro-prueba/catalogo-ampliado";
+import { armarCarrito, describirCarrito, resolverProducto } from "../agente/src/mastra/carrito";
+import type { Producto } from "../arm/src/models/datos";
 
 const CAT: Producto[] = [...BASE, ...FILAS_AMPLIADAS].map(([nombre, categoria, marca, descripcion, precio_bs, stock, mayoreo, atributos], i) => ({
   id: `EL-${String(i + 1).padStart(3, "0")}`, nombre, categoria, marca, descripcion, precio_bs, stock, precio_mayoreo_desde_unidades: mayoreo, atributos,
@@ -54,5 +56,29 @@ const txt = describirCarrito(armarCarrito(CAT, ["Quiero 2 microondas Daewoo de 2
 ok(!!txt && /2 x Microondas Daewoo 20L/.test(txt) && /1 x Tostadora 2 ranuras/.test(txt), "describirCarrito: lista cantidades y nombres");
 ok(describirCarrito(armarCarrito(CAT, ["hola"])) === null, "sin pedido → no hay carrito");
 
+// Medida de un solo dígito («bisagras de 3 pulgadas») sí distingue entre variantes.
+{
+  const MIS: Producto[] = [
+    { ...CAT[0], id: "T-1", nombre: 'Bisagra de acero 3" (par)', marca: "X", categoria: "bisagras", atributos: {} },
+    { ...CAT[0], id: "T-2", nombre: 'Bisagra de acero 4" reforzada (par)', marca: "X", categoria: "bisagras", atributos: {} },
+  ];
+  const c = armarCarrito(MIS, ["mejor quiero 2 bisagras de acero 3 pulgadas"]);
+  ok(c.ambiguos.length === 0 && c.lineas.length === 1 && c.lineas[0].productoId === "T-1" && c.lineas[0].cantidad === 2, "«2 bisagras de acero 3 pulgadas» elige la de 3\"", JSON.stringify(c));
+}
+
+// «Martillo» no es «Rotomartillo»: la búsqueda no encuentra una palabra dentro de otra (compuestos).
+{
+  const MIS: Producto[] = [{ ...CAT[0], id: "R-1", nombre: "Rotomartillo SDS Plus 800W", marca: "X", categoria: "herramientas electricas", atributos: {} }];
+  ok(buscarProductos(MIS, "martillo").length === 0, "«martillo» no devuelve el rotomartillo");
+  ok(buscarProductos(MIS, "rotomartillo").length === 1, "«rotomartillo» sí lo devuelve");
+}
+
 console.log(fallos ? `\n${fallos} fallo(s)` : "\nTodo OK");
 process.exitCode = fallos ? 1 : 0;
+
+// Palabras de envase («bolsas», «cajas») no identifican un producto: lo inexistente no arrastra opciones sin relación.
+{
+  const c = armarCarrito(CAT, ["Quiero 3 bolsas de cemento"]);
+  ok(c.lineas.length === 0 && c.ambiguos.length === 0, "«3 bolsas de cemento» (no existe) no arma carrito ni ambigüedad", JSON.stringify(c));
+  ok((c.noEncontrados ?? []).length === 1, "…y queda registrado como no encontrado para avisar al cliente", JSON.stringify(c));
+}

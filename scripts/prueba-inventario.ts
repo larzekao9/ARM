@@ -1,12 +1,13 @@
 // Prueba (sin modelo) del INVENTARIO: libro de movimientos, entradas/salidas/conteo, vencimiento de reservas y productos descontinuados.
 // Uso: npm run prueba:inventario
+import "./_arm-local";
 import { RequestContext } from "@mastra/core/request-context";
 import { and, eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { sembrar } from "../src/db/seed";
-import { leerCatalogo } from "../src/mastra/datos";
-import { ajustarStock, fijarActivo, leerInventario, leerMovimientos, liberarReservasVencidas } from "../src/mastra/inventario";
-import { crearPedido } from "../src/mastra/tools/crear-pedido";
+import { db, pool, schema } from "../arm/src/models/db";
+import { sembrar } from "../arm/src/models/db/seed";
+import { leerCatalogo } from "../arm/src/models/datos";
+import { ajustarStock, fijarActivo, leerInventario, leerMovimientos, liberarReservasVencidas } from "../arm/src/models/inventario";
+import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
 
 const TENANT = "demo-inventario";
 const ctx = (resourceId: string) => {

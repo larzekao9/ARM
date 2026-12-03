@@ -1,10 +1,10 @@
 // Pruebas de borrador y publicación del catálogo (con base de datos). Uso: npm run prueba:catalogo
 import { eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { SIN_CONTROL_STOCK } from "../src/mastra/datos";
-import { actualizarBorrador, agregarABorrador, contarBorrador, descartarTodoElBorrador, listarBorrador, publicarBorrador } from "../src/mastra/catalogo";
-import { importarArchivo } from "../src/mastra/importador";
-import { crearNegocioYCuenta } from "../src/panel/cuentas";
+import { db, pool, schema } from "../arm/src/models/db";
+import { SIN_CONTROL_STOCK } from "../arm/src/models/datos";
+import { actualizarBorrador, agregarABorrador, contarBorrador, descartarTodoElBorrador, listarBorrador, publicarBorrador } from "../arm/src/models/catalogo";
+import { importarArchivo } from "../arm/src/services/ia/importador";
+import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

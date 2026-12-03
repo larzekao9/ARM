@@ -1,10 +1,11 @@
 // Prueba unitaria específica para los 5 fallos reportados en las capturas de pantalla
+import "./_arm-local";
 import assert from "node:assert/strict";
-import { buscarZona } from "../src/mastra/tools/calcular-envio";
-import { buscarProductos } from "../src/mastra/busqueda";
-import { detectarAtajo } from "../src/mastra/atajos";
-import { decidir, limpiarTuteo } from "../src/mastra/guardia";
-import type { Zona, Producto } from "../src/mastra/datos";
+import { buscarZona } from "../agente/src/mastra/tools/calcular-envio";
+import { buscarProductos } from "@nova/comun/busqueda";
+import { detectarAtajo } from "../agente/src/mastra/atajos";
+import { decidir, limpiarTuteo } from "../agente/src/mastra/guardia";
+import type { Zona, Producto } from "../arm/src/models/datos";
 
 const ZONAS_PRUEBA: Zona[] = [
   { id: "centro", nombre: "Centro", costo_bs: 15, descripcion: "Zona centro" },

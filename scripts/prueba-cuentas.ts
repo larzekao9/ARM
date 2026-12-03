@@ -1,8 +1,8 @@
 // Pruebas de cuentas y sesión por negocio. Uso: npm run prueba:cuentas
 import { eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { claveCorrecta, crearNegocioYCuenta, crearTenantId, hashClave, verificarCuenta } from "../src/panel/cuentas";
-import { crearToken, leerToken } from "../src/panel/sesion";
+import { db, pool, schema } from "../arm/src/models/db";
+import { claveCorrecta, crearNegocioYCuenta, crearTenantId, hashClave, verificarCuenta } from "../arm/src/models/cuentas";
+import { crearToken, leerToken } from "../arm/src/controllers/sesion";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

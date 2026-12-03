@@ -1,0 +1,341 @@
+"use server";
+
+import { eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { decidirCita } from "@/models/agenda";
+import { preguntarAlAsistente } from "@/services/ia/consultas";
+import { cotizarEnvioDePedido, marcarDeliveryPedido } from "@/models/cotizaciones";
+import { cerrarEscalamiento } from "@/models/datos";
+import { db, schema } from "@/models/db";
+import { avanzarEntrega } from "@/models/entregas";
+import { crearEnvio, marcarEnvioEntregado, registrarIncidenciaEnvio } from "@/models/envios";
+import { crearProducto, editarProducto } from "@/models/gestion";
+import { ajustarStock, fijarActivo, fijarStockMinimo } from "@/models/inventario";
+import { aprobarComprobante, rechazarComprobante } from "@/models/pagos";
+import { verificarCuenta } from "@/models/cuentas";
+import { esRol, puede, type Accion } from "@/controllers/permisos";
+import { COOKIE, TENANT_DEL_PANEL, crearToken, credencialesValidas, opcionesCookie, sesionActual, type Sesion } from "@/controllers/sesion";
+import { cancelarPedido } from "@/models/pedidos";
+import { aprobarDevolucion, rechazarDevolucion, recibirDevolucion, registrarReembolso } from "@/models/postventa";
+
+/** Freno simple a la fuerza bruta: 5 intentos fallidos por minuto (en memoria; en producción, por IP en el borde). */
+const intentos: number[] = [];
+
+export async function entrar(_: unknown, datos: FormData) {
+  const ahora = Date.now();
+  while (intentos.length && ahora - intentos[0] > 60_000) intentos.shift();
+  if (intentos.length >= 5) return { error: "Demasiados intentos. Espere un minuto." };
+
+  const usuario = String(datos.get("usuario") ?? "").trim();
+  const clave = String(datos.get("clave") ?? "");
+
+  let sesion: Sesion | null = null;
+  if (credencialesValidas(usuario, clave)) {
+    sesion = { usuario, tenantId: TENANT_DEL_PANEL, rol: "admin" };
+  } else if (usuario.includes("@")) {
+    const c = await verificarCuenta(usuario, clave);
+    if (c && esRol(c.rol)) sesion = { usuario: c.email, tenantId: c.tenantId, rol: c.rol };
+  }
+  if (!sesion) {
+    intentos.push(ahora);
+    return { error: "Usuario o clave incorrectos." };
+  }
+  (await cookies()).set(COOKIE, crearToken(sesion), opcionesCookie);
+
+  if (sesion.rol === "admin") redirect("/panel");
+  const [neg] = await db
+    .select({ estado: schema.negocios.estado })
+    .from(schema.negocios)
+    .where(eq(schema.negocios.tenantId, sesion.tenantId));
+  redirect(neg?.estado === "publicado" ? "/panel" : "/mi-negocio");
+}
+
+export async function salir() {
+  (await cookies()).delete(COOKIE);
+  redirect("/panel/login");
+}
+
+/** Toda acción que mueve dinero, stock o estados exige sesión: sin ella no hace nada. */
+async function personaConSesion(accion: Accion = "ver_panel"): Promise<Sesion> {
+  const s = await sesionActual();
+  if (!s) redirect("/panel/login");
+  if (!puede(s.rol, accion)) redirect("/panel");
+  return s;
+}
+
+function rutaInternaSegura(ruta: string | undefined | null, porDefecto: string): string {
+  const r = (ruta ?? "").trim();
+  if (!r.startsWith("/panel")) return porDefecto;
+  return r.split("#")[0].split("&aviso=")[0].split("?aviso=")[0].split("&ok=")[0].split("?ok=")[0];
+}
+
+function redirigirConParam(base: string, clave: "aviso" | "ok" | "error", valor: string): never {
+  const sep = base.includes("?") ? "&" : "?";
+  redirect(`${base}${sep}${clave}=${encodeURIComponent(valor)}`);
+}
+
+// ---------- Pagos y casos ----------
+
+export async function aprobar(id: number, datos?: FormData) {
+  const s = await personaConSesion("pagos");
+  const r = await aprobarComprobante(s.tenantId, id, s.usuario);
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  const volver = rutaInternaSegura(datos ? String(datos.get("volver") ?? "") : "", "/panel");
+  if (!r.ok) redirigirConParam(volver, "aviso", r.motivo === "operacion_duplicada" ? "Ese número de operación ya fue usado en otro pago aprobado." : "No se pudo aprobar el comprobante.");
+  if (volver !== "/panel") revalidatePath(volver);
+}
+
+export async function rechazar(id: number, datos: FormData) {
+  const s = await personaConSesion("pagos");
+  const motivo = String(datos.get("motivo") ?? "").trim();
+  if (!motivo) return;
+  await rechazarComprobante(s.tenantId, id, s.usuario, motivo);
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel");
+  if (volver !== "/panel") revalidatePath(volver);
+}
+
+export async function atender(id: number) {
+  const s = await personaConSesion("casos");
+  await cerrarEscalamiento(s.tenantId, id, s.usuario);
+  revalidatePath("/panel");
+}
+
+// ---------- Agenda ----------
+
+export async function confirmarCita(id: number) {
+  const s = await personaConSesion("citas");
+  await decidirCita(s.tenantId, id, "confirmada", s.usuario);
+  revalidatePath("/panel");
+}
+
+export async function cancelarCita(id: number) {
+  const s = await personaConSesion("citas");
+  await decidirCita(s.tenantId, id, "cancelada", s.usuario);
+  revalidatePath("/panel");
+}
+
+// ---------- Inventario (solo dueño/admin) ----------
+
+export async function moverStock(productoId: string, datos: FormData) {
+  const s = await personaConSesion("inventario");
+  const tipo = String(datos.get("tipo") ?? "");
+  if (tipo !== "entrada" && tipo !== "salida" && tipo !== "ajuste") return;
+  const cantidad = Number(String(datos.get("cantidad") ?? "").trim());
+  const r = await ajustarStock(s.tenantId, productoId, tipo, cantidad, s.usuario, String(datos.get("motivo") ?? ""));
+  revalidatePath("/panel/inventario");
+  revalidatePath("/panel/catalogo");
+  if (!r.ok) redirect(`/panel/inventario?error=${encodeURIComponent(r.mensaje)}`);
+}
+
+export async function guardarStockMinimoPanel(productoId: string, datos: FormData) {
+  const s = await personaConSesion("inventario");
+  const min = Number(String(datos.get("stock_minimo") ?? "0").trim());
+  if (!Number.isInteger(min) || min < 0) redirect(`/panel/inventario?error=${encodeURIComponent("El stock mínimo debe ser un número entero desde 0.")}`);
+  await fijarStockMinimo(s.tenantId, productoId, min, s.usuario);
+  revalidatePath("/panel/inventario");
+}
+
+export async function descontinuar(productoId: string) {
+  const s = await personaConSesion("inventario");
+  await fijarActivo(s.tenantId, productoId, false, s.usuario);
+  revalidatePath("/panel/inventario");
+  revalidatePath("/panel/catalogo");
+}
+
+export async function reactivar(productoId: string) {
+  const s = await personaConSesion("inventario");
+  await fijarActivo(s.tenantId, productoId, true, s.usuario);
+  revalidatePath("/panel/inventario");
+  revalidatePath("/panel/catalogo");
+}
+
+// ---------- Entregas, envíos y cotizaciones de delivery ----------
+
+export async function avanzarEntregaPanel(codigo: string, esperado: string, datos?: FormData) {
+  const s = await personaConSesion("entregas");
+  const r = await avanzarEntrega(s.tenantId, codigo, s.usuario, esperado);
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  const volver = rutaInternaSegura(datos ? String(datos.get("volver") ?? "") : "", "/panel");
+  if (!r.ok) redirigirConParam(volver, "aviso", `${codigo}: ${r.mensaje}`);
+}
+
+export async function cotizarDeliveryPanel(codigo: string, datos: FormData) {
+  const s = await personaConSesion("entregas");
+  const transportista = String(datos.get("transportista") ?? "").trim();
+  const costoClienteBs = Number(String(datos.get("costo_cliente") ?? "").trim().replace(",", "."));
+  const costoRealStr = String(datos.get("costo_real") ?? "").trim().replace(",", ".");
+  const costoRealBs = costoRealStr === "" ? null : Number(costoRealStr);
+  const r = await cotizarEnvioDePedido(s.tenantId, codigo, { costoClienteBs, transportista, costoRealBs, usuario: s.usuario });
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel");
+  if (!r.ok) redirigirConParam(volver, "aviso", `${codigo}: ${r.mensaje}`);
+}
+
+/** La persona ya pidió el delivery a la empresa: recién entonces el pedido puede pasar a «en camino». */
+export async function pedirDeliveryPanel(codigo: string, datos: FormData) {
+  const s = await personaConSesion("entregas");
+  const r = await marcarDeliveryPedido(s.tenantId, codigo, s.usuario);
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel");
+  if (!r.ok) redirigirConParam(volver, "aviso", `${codigo}: ${r.mensaje}`);
+}
+
+export async function despacharEnvioPanel(codigo: string, datos: FormData) {
+  const s = await personaConSesion("entregas");
+  const transportista = String(datos.get("transportista") ?? "").trim();
+  const nroGuia = String(datos.get("nro_guia") ?? "").trim() || null;
+  const r = await crearEnvio(s.tenantId, { pedidoCodigo: codigo, transportista, nroGuia, usuario: s.usuario });
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), `/panel/pedidos/${codigo}`);
+  if (!r.ok) redirigirConParam(volver, "aviso", r.mensaje);
+  redirigirConParam(volver, "ok", `Envío #${r.envioId} despachado${r.parcial ? " (parcial)" : ""}.`);
+}
+
+export async function entregarEnvioPanel(envioId: number, codigo: string) {
+  const s = await personaConSesion("entregas");
+  const r = await marcarEnvioEntregado(s.tenantId, envioId, s.usuario);
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  if (!r.ok) redirigirConParam(`/panel/pedidos/${codigo}`, "aviso", r.mensaje);
+}
+
+export async function incidenciaEnvioPanel(envioId: number, codigo: string, datos: FormData) {
+  const s = await personaConSesion("entregas");
+  const incidencia = String(datos.get("incidencia") ?? "").trim();
+  const r = await registrarIncidenciaEnvio(s.tenantId, envioId, { incidencia, usuario: s.usuario });
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  if (!r.ok) redirigirConParam(`/panel/pedidos/${codigo}`, "aviso", r.mensaje);
+}
+
+// ---------- Pedidos y Postventa (cancelación del dueño, devoluciones y reembolsos) ----------
+
+export async function cancelarPedidoPanel(codigo: string, datos: FormData) {
+  const s = await personaConSesion("pedidos");
+  const motivo = String(datos.get("motivo") ?? "").trim() || "Cancelado desde el panel";
+  const r = await cancelarPedido(s.tenantId, { codigo, motivo, usuario: s.usuario });
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  if (!r.ok) redirigirConParam(`/panel/pedidos/${codigo}`, "aviso", r.mensaje);
+  redirigirConParam(`/panel/pedidos/${codigo}`, "ok", `Pedido ${codigo} cancelado.`);
+}
+
+export async function aprobarDevolucionPanel(devolucionId: number, datos?: FormData) {
+  const s = await personaConSesion("casos");
+  const r = await aprobarDevolucion(s.tenantId, devolucionId, s.usuario);
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  const volver = rutaInternaSegura(datos ? String(datos.get("volver") ?? "") : "", "/panel");
+  if (volver !== "/panel") revalidatePath(volver);
+  if (!r.ok) redirigirConParam(volver, "aviso", r.mensaje);
+}
+
+export async function rechazarDevolucionPanel(devolucionId: number, datos: FormData) {
+  const s = await personaConSesion("casos");
+  const motivo = String(datos.get("motivo") ?? "").trim();
+  if (!motivo) return;
+  const r = await rechazarDevolucion(s.tenantId, devolucionId, s.usuario, motivo);
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel");
+  if (volver !== "/panel") revalidatePath(volver);
+  if (!r.ok) redirigirConParam(volver, "aviso", r.mensaje);
+}
+
+export async function recibirDevolucionPanel(devolucionId: number, datos: FormData) {
+  const s = await personaConSesion("inventario");
+  const reintegrar = datos.get("reintegrar_stock") === "si";
+  const r = await recibirDevolucion(s.tenantId, devolucionId, s.usuario, reintegrar);
+  revalidatePath("/panel");
+  revalidatePath("/panel/inventario");
+  revalidatePath("/panel/pedidos");
+  const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel");
+  if (volver !== "/panel") revalidatePath(volver);
+  if (!r.ok) redirigirConParam(volver, "aviso", r.mensaje);
+}
+
+export async function reembolsarPedidoPanel(codigo: string, datos: FormData) {
+  const s = await personaConSesion("pagos");
+  const montoBs = Number(String(datos.get("monto") ?? "").trim().replace(",", "."));
+  const metodo = String(datos.get("metodo") ?? "transferencia").trim();
+  const referencia = String(datos.get("referencia") ?? "").trim() || null;
+  const devStr = String(datos.get("devolucion_id") ?? "").trim();
+  const devolucionId = devStr ? Number(devStr) : null;
+  const r = await registrarReembolso(s.tenantId, { pedidoCodigo: codigo, devolucionId, montoBs, metodo, referencia, usuario: s.usuario });
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), `/panel/pedidos/${codigo}`);
+  if (!r.ok) redirigirConParam(volver, "aviso", r.mensaje);
+  redirigirConParam(volver, "ok", `Reembolso de Bs ${r.montoBs} registrado.`);
+}
+
+// ---------- Catálogo (edición y alta suelta) ----------
+
+export async function crearProductoPanel(datos: FormData) {
+  const s = await personaConSesion("catalogo");
+  const num = (k: string, def = 0) => {
+    const t = String(datos.get(k) ?? "").trim().replace(",", ".");
+    return t === "" ? def : Number(t);
+  };
+  const r = await crearProducto(
+    s.tenantId,
+    {
+      id: String(datos.get("id") ?? ""),
+      nombre: String(datos.get("nombre") ?? ""),
+      categoria: String(datos.get("categoria") ?? ""),
+      marca: String(datos.get("marca") ?? ""),
+      descripcion: String(datos.get("descripcion") ?? ""),
+      precioBs: num("precio", 0),
+      stock: Math.floor(num("stock", 0)),
+      stockMinimo: Math.floor(num("stock_minimo", 0)),
+      mayoreoDesdeUnidades: Math.floor(num("mayoreo", 10)),
+    },
+    s.usuario,
+  );
+  revalidatePath("/panel/catalogo");
+  revalidatePath("/panel/inventario");
+  if (!r.ok) redirect(`/panel/catalogo?error=${encodeURIComponent(r.error)}`);
+  redirect(`/panel/catalogo?ok=${encodeURIComponent(r.id)}`);
+}
+
+export async function guardarProducto(productoId: string, datos: FormData) {
+  const s = await personaConSesion("catalogo");
+  const texto = (k: string) => (datos.has(k) ? String(datos.get(k) ?? "") : undefined);
+  const num = (k: string) => {
+    const t = String(datos.get(k) ?? "").trim().replace(",", ".");
+    return t === "" ? undefined : Number(t);
+  };
+  const r = await editarProducto(
+    s.tenantId,
+    productoId,
+    { nombre: texto("nombre"), marca: texto("marca"), categoria: texto("categoria"), descripcion: texto("descripcion"), precioBs: num("precio"), mayoreoDesdeUnidades: num("mayoreo") },
+    s.usuario,
+  );
+  revalidatePath("/panel/catalogo");
+  const vuelta = String(datos.get("volver") ?? "/panel/catalogo");
+  const base = vuelta.startsWith("/panel/catalogo") ? vuelta.split("#")[0].split("&aviso=")[0].split("?aviso=")[0] : "/panel/catalogo";
+  const sep = base.includes("?") ? "&" : "?";
+  redirect(`${base}${sep}${r.ok ? `ok=${encodeURIComponent(productoId)}` : `error=${encodeURIComponent(r.error)}`}`);
+}
+
+// ---------- Asistente de consulta (solo lectura) ----------
+
+export async function preguntar(texto: string): Promise<{ texto: string; origen: string }> {
+  const s = await personaConSesion("ver_panel");
+  return preguntarAlAsistente(s.tenantId, String(texto ?? ""));
+}

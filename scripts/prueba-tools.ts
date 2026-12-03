@@ -1,14 +1,15 @@
 // Prueba directa (sin modelo) de las herramientas contra Postgres. Uso: npm run prueba:tools
 // Usa su propio tenant ("demo-tools", copia de la demo): no toca tus datos de prueba manual.
+import "./_arm-local";
 import { RequestContext } from "@mastra/core/request-context";
 import { eq, and } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { sembrar } from "../src/db/seed";
-import { calcularEnvio } from "../src/mastra/tools/calcular-envio";
-import { crearPedido } from "../src/mastra/tools/crear-pedido";
-import { verCatalogo } from "../src/mastra/tools/ver-catalogo";
-import { pasarAPersona } from "../src/mastra/tools/pasar-a-persona";
-import { escalamientoAbierto, cerrarEscalamiento, leerEscalamientos, novaDebeResponder } from "../src/mastra/datos";
+import { db, pool, schema } from "../arm/src/models/db";
+import { sembrar } from "../arm/src/models/db/seed";
+import { calcularEnvio } from "../agente/src/mastra/tools/calcular-envio";
+import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
+import { verCatalogo } from "../agente/src/mastra/tools/ver-catalogo";
+import { pasarAPersona } from "../agente/src/mastra/tools/pasar-a-persona";
+import { escalamientoAbierto, cerrarEscalamiento, leerEscalamientos, novaDebeResponder } from "../arm/src/models/datos";
 
 const TENANT = "demo-tools";
 const ctx = (resourceId = "cliente-1") => {
@@ -32,20 +33,18 @@ async function main() {
   const r1 = await run(verCatalogo, { texto: "¿Tienen rotomartillos?" });
   ok(r1.productos.map((p: any) => p.id).join() === "HE-001,HE-002", "ver_catalogo: rotomartillos → HE-001 y HE-002");
   ok((await run(verCatalogo, { texto: "generador eléctrico" })).encontrados === 0, "ver_catalogo: producto inexistente → 0");
-  ok((await run(calcularEnvio, { zona: "zona norte" })).costo_bs === 20, "calcular_envio: Zona Norte = 20");
-  ok((await run(calcularEnvio, { zona: "Luna" })).existe === false, "calcular_envio: zona inexistente");
+  const env = await run(calcularEnvio, { zona: "zona norte" });
+  ok(env.envio_por_cotizar === true && env.costo_bs === undefined, "calcular_envio: no da precio por zona; el envío se cotiza después del pago");
 
   const sinStock = await run(crearPedido, { items: [{ productoId: "HE-002", cantidad: 1 }], tipoEntrega: "recojo" });
   ok(sinStock.ok === false, "crear_pedido: stock 0 → rechazado");
   const mayoreo = await run(crearPedido, { items: [{ productoId: "TO-001", cantidad: 200 }], tipoEntrega: "recojo" });
   ok(mayoreo.motivo === "mayoreo", "crear_pedido: 200 cajas → lo decide una persona");
-  const sinZona = await run(crearPedido, { items: [{ productoId: "HE-003", cantidad: 1 }], tipoEntrega: "delivery" });
-  ok(sinZona.ok === false, "crear_pedido: delivery sin zona → rechazado");
   ok((await db.select().from(schema.pedidos).where(eq(schema.pedidos.tenantId, TENANT))).length === 0, "los rechazos no crearon pedidos");
 
-  // Pedido de 2 productos con delivery: 1450 + 2×38 + 20 = 1546
-  const a = await run(crearPedido, { items: [{ productoId: "HE-001", cantidad: 1 }, { productoId: "PL-001", cantidad: 2 }], tipoEntrega: "delivery", zona: "Norte" });
-  ok(a.ok && a.codigo === "P-0001" && a.total_bs === 1546 && a.estado === "pendiente_pago", `pedido ${a.codigo}: total ${a.total_bs} (esperado 1546), ${a.estado}`);
+  // Pedido de 2 productos con delivery: 1450 + 2×38 = 1526 (el envío se cotiza después del pago, no suma)
+  const a = await run(crearPedido, { items: [{ productoId: "HE-001", cantidad: 1 }, { productoId: "PL-001", cantidad: 2 }], tipoEntrega: "delivery" });
+  ok(a.ok && a.codigo === "P-0001" && a.total_bs === 1526 && a.estado === "pendiente_pago", `pedido ${a.codigo}: total ${a.total_bs} (esperado 1526), ${a.estado}`);
   ok((await stockDe("HE-001")) === 5 && (await stockDe("PL-001")) === 58, "el stock se descontó (HE-001: 6→5, PL-001: 60→58)");
 
   // Concurrencia: queda 1 unidad de HE-001 y 6 clientes la piden a la vez.

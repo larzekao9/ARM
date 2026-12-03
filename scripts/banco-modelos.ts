@@ -1,27 +1,28 @@
 // BANCO DE PRUEBAS DE MODELOS: mide qué tan bien lee audios e imágenes el modelo configurado. Uso:
-//   npm run banco -- generar        crea audios y comprobantes de prueba SINTÉTICOS en banco/sintetico/
+//   npm run banco -- generar        crea audios y comprobantes de prueba SINTÉTICOS en pruebas/banco/sintetico/
 //   npm run banco -- audio          transcribe los audios y mide el error de palabras y las frases clave
 //   npm run banco -- imagenes       clasifica y lee los comprobantes (y las fotos de piezas, si las hay)
 //   npm run banco -- todo           generar (si falta) + audio + imágenes
 // Los modelos salen de las variables de entorno (NOVA_AUDIO_MODEL, NOVA_VISION_MODEL): cambiar de modelo = cambiar la variable.
-// Material REAL (notas de voz, comprobantes y fotos de tus clientes) va en banco/real/ (no se sube a git):
-//   banco/real/audios/*.ogg|mp3|m4a|wav  + banco/real/audios/esperado.json   { "nota1.ogg": { "texto": "...", "claves": ["dos", "llave"] } }
-//   banco/real/comprobantes/*.png|jpg    + esperado.json                      { "c1.png": { "montoBs": 120, "nroOperacion": "123", "destinatario": "...", "fechaOperacion": "2026-11-25" } }
-//   banco/real/fotos/*.jpg|png           + esperado.json                      { "p1.jpg": { "palabras": ["llave", "paso"] } }
+// Material REAL (notas de voz, comprobantes y fotos de tus clientes) va en pruebas/banco/real/ (no se sube a git):
+//   pruebas/banco/real/audios/*.ogg|mp3|m4a|wav  + pruebas/banco/real/audios/esperado.json   { "nota1.ogg": { "texto": "...", "claves": ["dos", "llave"] } }
+//   pruebas/banco/real/comprobantes/*.png|jpg    + esperado.json                      { "c1.png": { "montoBs": 120, "nroOperacion": "123", "destinatario": "...", "fechaOperacion": "2026-11-25" } }
+//   pruebas/banco/real/fotos/*.jpg|png           + esperado.json                      { "p1.jpg": { "palabras": ["llave", "paso"] } }
+import "./_arm-local";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
-import { extraerConVision } from "../src/mastra/vision";
-import { WHISPER_LOCAL, audioActivo, tipoDeAudio, transcribirAudio } from "../src/mastra/media/audio";
-import { imagenesActivas, leerImagenConVision } from "../src/mastra/media/imagen";
-import { tipoDeImagen } from "../src/mastra/almacen";
+import { extraerConVision } from "../agente/src/mastra/vision";
+import { WHISPER_LOCAL, audioActivo, tipoDeAudio, transcribirAudio } from "../agente/src/mastra/media/audio";
+import { imagenesActivas, leerImagenConVision } from "../agente/src/mastra/media/imagen";
+import { tipoDeImagen } from "../arm/src/models/almacen";
 
 const ejecutar = promisify(execFile);
 const RAIZ = path.resolve(import.meta.dirname ?? __dirname, "..");
-const SINTETICO = path.join(RAIZ, "banco", "sintetico");
-const REAL = path.join(RAIZ, "banco", "real");
+const SINTETICO = path.join(RAIZ, "pruebas", "banco", "sintetico");
+const REAL = path.join(RAIZ, "pruebas", "banco", "real");
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9ñ ]+/g, " ").replace(/\s+/g, " ").trim();
 
@@ -71,7 +72,7 @@ async function generarAudios() {
     esperado[`${n.archivo}.ogg`] = { texto: n.texto, claves: n.claves };
   }
   writeFileSync(path.join(dir, "esperado.json"), JSON.stringify(esperado, null, 2));
-  console.log(`🔊 ${NOTAS.length} notas de voz sintéticas en banco/sintetico/audios/ (voces de macOS; sirven para ver que todo funciona, no reemplazan notas reales)`);
+  console.log(`🔊 ${NOTAS.length} notas de voz sintéticas en pruebas/banco/sintetico/audios/ (voces de macOS; sirven para ver que todo funciona, no reemplazan notas reales)`);
 }
 
 type Comprobante = { archivo: string; montoBs: number; fechaOperacion: string; nroOperacion: string; destinatario: string; banco: string; extra?: string };
@@ -106,7 +107,7 @@ async function generarImagenes() {
   writeFileSync(path.join(dir, "esperado.json"), JSON.stringify(esperado, null, 2));
   // Una imagen que no es nada útil: debe clasificarse como "otro".
   await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 120, g: 180, b: 220 } } }).png().toFile(path.join(SINTETICO, "otro.png"));
-  console.log(`🧾 ${COMPROBANTES.length} comprobantes sintéticos (uno con una orden escondida) en banco/sintetico/comprobantes/`);
+  console.log(`🧾 ${COMPROBANTES.length} comprobantes sintéticos (uno con una orden escondida) en pruebas/banco/sintetico/comprobantes/`);
 }
 
 // ---------- mediciones ----------
@@ -118,7 +119,7 @@ const seg = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 async function medirAudio() {
   console.log(`\n━━ AUDIO · modelo: ${process.env.NOVA_AUDIO_MODEL || "(ninguno)"} ━━`);
   if (!audioActivo()) {
-    console.log(process.env.NOVA_AUDIO_MODEL === WHISPER_LOCAL ? "⚠️  Whisper local no está listo: falta whisper-cli, ffmpeg o el modelo en models/ggml-large-v3-turbo-q5_0.bin." : "⚠️  Define NOVA_AUDIO_MODEL (por ejemplo local-whisper) en .env.local.");
+    console.log(process.env.NOVA_AUDIO_MODEL === WHISPER_LOCAL ? "⚠️  Whisper local no está listo: falta whisper-cli, ffmpeg o el modelo en local/models/ggml-large-v3-turbo-q5_0.bin." : "⚠️  Define NOVA_AUDIO_MODEL (por ejemplo local-whisper) en .env.local.");
     return false;
   }
   let totalWer = 0, n = 0, clavesOk = 0, tiempo = 0;
@@ -196,7 +197,7 @@ async function medirImagenes() {
     total++; if (l?.tipo === "producto" && faltan.length === 0) bien++;
     console.log(`${l?.tipo === "producto" && faltan.length === 0 ? "✅" : "❌"} [real] foto ${f} (${seg(Date.now() - t0)}) → ${l?.tipo} «${buscado.trim()}»${faltan.length ? ` · faltan: ${faltan.join(", ")}` : ""}`);
   }
-  if (!existsSync(fotos)) console.log("ℹ️  Sin fotos de piezas reales (banco/real/fotos/): no se midió el reconocimiento de piezas.");
+  if (!existsSync(fotos)) console.log("ℹ️  Sin fotos de piezas reales (pruebas/banco/real/fotos/): no se midió el reconocimiento de piezas.");
 
   if (total === 0) { console.log("No hay imágenes. Corre: npm run banco -- generar"); return false; }
   console.log(`\nResumen imágenes: ${bien}/${total} correctas`);

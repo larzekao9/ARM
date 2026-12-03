@@ -1,6 +1,6 @@
 // Pruebas del Configurador por chat. Uso: npm run prueba:configurador        (lógica, sin modelo)
 //                                       npm run prueba:configurador -- --ia  (además, mide el modelo real)
-import { interpretar, proponerConIA, type PropuestaIA } from "../src/mastra/configurador";
+import { interpretar, proponerConIA, type PropuestaIA } from "../arm/src/services/ia/configurador";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };
@@ -24,7 +24,7 @@ async function main() {
   const r4b = interpretar({ ...vacia, ubicacion: { direccion: null, enlace: "https://sitio-malo.com/x" } }, "mire https://sitio-malo.com/x");
   ok(r4b.cambios.length === 0, "un enlace que no es de mapas → rechazado");
 
-  const r5 = interpretar({ ...vacia, pagos: [{ tipo: "qr", nombre: "QR Banco Unión", detalle: "QR a nombre de Juan Pérez" }, { tipo: "transferencia", nombre: "Transferencia", detalle: "Cuenta 1234567 de Juan Pérez" }], destinatarios: ["Juan Pérez"] }, "Aceptamos QR a nombre de Juan Pérez y transferencia a la cuenta 1234567 de Juan Pérez");
+  const r5 = interpretar({ ...vacia, pagos: [{ tipo: "qr", nombre: "QR Banco Unión", detalle: "QR a nombre de Juan Pérez" }, { tipo: "efectivo", nombre: "Transferencia", detalle: "Cuenta 1234567 de Juan Pérez" }], destinatarios: ["Juan Pérez"] }, "Aceptamos QR a nombre de Juan Pérez y transferencia a la cuenta 1234567 de Juan Pérez");
   ok(r5.cambios.length === 1 && r5.cambios[0].tipo === "pagos" && (r5.cambios[0] as { datos: { metodos: unknown[] } }).datos.metodos.length === 2, "pagos: 2 métodos y destinatario");
 
   const r6 = interpretar({ ...vacia, entrega: { haceDelivery: true, zonas: [{ nombre: "Centro", costoBs: 10 }, { nombre: "Norte", costoBs: 20 }, { nombre: "Sur", costoBs: 25 }] } }, "hacemos delivery: zona centro 10 bs, norte 20 bs y sur 25 bs");
@@ -33,17 +33,17 @@ async function main() {
   // (la sección de entrega solo se acepta si el dueño habló de entregas)
   ok(interpretar({ ...vacia, entrega: { haceDelivery: false, zonas: [] } }, "Abrimos de lunes a viernes").cambios.length === 0, "la IA inventó «solo recojo» pero el dueño no habló de entregas → no se propone");
   ok(interpretar({ ...vacia, negocio: { nombre: "Otro Nombre Inventado", rubro: null, ciudad: "Madrid", nombreAgente: null, tono: null } }, "hola, quiero configurar mi negocio").cambios.length === 0, "nombre y ciudad que la IA inventó (no están en el mensaje) → se descartan");
-  ok(interpretar({ ...vacia, pagos: [{ tipo: "transferencia", nombre: "Transferencia", detalle: "Cuenta 999888 Banco Fantasma" }] }, "aceptamos QR").cambios.length === 0, "un método de pago que el dueño no mencionó → se descarta");
+  ok(interpretar({ ...vacia, pagos: [{ tipo: "efectivo", nombre: "Transferencia", detalle: "Cuenta 999888 Banco Fantasma" }] }, "aceptamos QR").cambios.length === 0, "un método de pago que el dueño no mencionó → se descarta");
   ok(r7.cambios.length === 1 && !/Norte/.test(r7.cambios[0].resumen) && r7.problemas.some((p) => /Norte/.test(p)), "un costo que la IA inventó (Norte 35, el dueño no lo dijo) → NO se propone y se le pide al dueño");
   const r8 = interpretar({ ...vacia, entrega: { haceDelivery: false, zonas: [] } }, "no hacemos delivery");
   ok(r8.cambios.length === 1 && /sin delivery/.test(r8.cambios[0].resumen), "«no hacemos delivery» → solo recojo");
 
   const r9 = interpretar({ ...vacia, negocio: { nombre: "Barbería Don Pepe", rubro: "barbería", ciudad: "Santa Cruz", nombreAgente: null, tono: null } }, "Somos Barbería Don Pepe en Santa Cruz");
   ok(r9.cambios.length === 1 && /Barbería Don Pepe/.test(r9.cambios[0].resumen), "datos del negocio");
-  const pg = interpretar({ ...vacia, pagos: [{ tipo: "qr", nombre: "Pago con QR", detalle: "QR de la tienda" }, { tipo: "transferencia", nombre: "Transferencia", detalle: "Cuenta 5551234 a nombre de Marta Rojas" }] }, "Aceptamos QR y transferencia a la cuenta 5551234 de Marta Rojas");
+  const pg = interpretar({ ...vacia, pagos: [{ tipo: "qr", nombre: "Pago con QR", detalle: "QR de la tienda" }, { tipo: "efectivo", nombre: "Transferencia", detalle: "Cuenta 5551234 a nombre de Marta Rojas" }] }, "Aceptamos QR y transferencia a la cuenta 5551234 de Marta Rojas");
   ok(pg.cambios.length === 1 && (pg.cambios[0] as { datos: { metodos: unknown[] } }).datos.metodos.length === 2, "pagos: «QR» se conserva aunque sea de 2 letras");
   ok((pg.cambios[0] as { datos: { destinatarios: string[] } }).datos.destinatarios.join() === "Marta Rojas", "toma «Marta Rojas» del mensaje como destinataria de los pagos");
-  const cu = interpretar({ ...vacia, pagos: [{ tipo: "transferencia", nombre: "Transferencia", detalle: "Cuenta 9998887776 Banco Unión" }] }, "Aceptamos transferencia al Banco Unión");
+  const cu = interpretar({ ...vacia, pagos: [{ tipo: "efectivo", nombre: "Transferencia", detalle: "Cuenta 9998887776 Banco Unión" }] }, "Aceptamos transferencia al Banco Unión");
   ok(cu.cambios.length === 0 && /9998887776/.test(cu.problemas[0] ?? ""), "un número de cuenta que la IA inventó (no está en el mensaje) → se descarta y se avisa");
   const h1 = interpretar({ ...vacia, horario: [...semana(["lunes", "martes"], [{ desde: "09:00", hasta: "19:00" }])] }, "Abrimos de lunes a martes de 9 de la mañana a 8 de la noche");
   ok(h1.cambios.length === 0 && /19:00/.test(h1.problemas[0] ?? ""), "la IA convirtió «8 de la noche» en 19:00 (mal): no se propone y se pide escribir las horas con números");

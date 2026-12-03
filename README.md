@@ -1,3 +1,52 @@
+# Nova · dónde está cada cosa
+
+Este repositorio tiene **dos productos separados** que se hablan por HTTP:
+
+| Qué es | Dónde está | Puerto |
+|---|---|---|
+| **ARM**: el sistema del negocio (catálogo, inventario, pedidos, pagos, entregas, panel del dueño) y su base de datos | `arm` (código en `arm/src`) | 3000 |
+| **Agente**: Nova, la IA que atiende y vende por WhatsApp (por ahora, chat web de prueba) y su base de datos | `agente` (código en `agente/src/mastra`) | 3200 |
+| Lo que comparten las dos apps: el contrato entre ellas, utilidades puras y el componente del chat | `packages/contrato`, `packages/comun`, `packages/chat-ui` | — |
+| Documentos: plan de arquitectura, requerimientos, casos de uso | `docs/` (lo viejo, en `docs/historico/`) | — |
+| Pruebas | `scripts/` y `pruebas/evals/` | — |
+| Datos de ejemplo de los negocios | `pruebas/data/` | — |
+
+Para correr todo: `npm run dev`. Para entender el rumbo: `docs/plan-arquitectura-arm-nova.md`. Reglas del proyecto y estado: `CLAUDE.md`.
+
+Lo demás de esta carpeta es generado o de apoyo: `node_modules`, `storage` (comprobantes de prueba), `models` (modelo de voz), `banco` (material para probar modelos), `archivo` (restos de sesiones anteriores, ya sin uso) y los archivos de configuración.
+
+## Objetivos y cómo se conectan
+
+**Objetivo.** Que un negocio atienda y venda por WhatsApp con un agente de IA (**Nova**) sin perder el control: la IA atiende, cotiza, arma el pedido y lee comprobantes; **una persona valida** pagos, descuentos, mayoreo y reclamos. El código ya lleva `tenantId` en todo para ser multi-negocio (hoy: piloto con una ferretería).
+
+**Dos productos, una frontera.** El **ARM** es el sistema del negocio y guarda los datos; **Nova** es solo el agente y no tiene acceso a la base del ARM. Se hablan únicamente por el contrato.
+
+```
+ Cliente ──chat/WhatsApp──▶  NOVA (agente, :3200)  ──HTTP + contrato──▶  ARM (negocio, :3000)  ◀── Dueño (panel)
+                             base propia: uso del                        base propia: catálogo, pedidos,
+                             modelo y memoria                            pagos, inventario, clientes, tareas
+```
+
+**El contrato** (`packages/contrato`, tipos `zod` + interfaz `ArmClient`):
+- Nova pide al ARM lo que necesita con operaciones fijas: buscar productos, cotizar carrito, crear pedido, estado del pedido, registrar comprobante, registrar datos y elegir pago del delivery, solicitar devolución, cancelar pedido, crear tarea humana, etc. (`/api/arm/v1/<operación>`).
+- Autenticación con clave de servicio (`ARM_SERVICE_KEY`); el `tenantId` lo pone el servidor en `X-Tenant-Id`, **nunca el modelo**.
+- Los montos (precios, totales) los **calcula el ARM**, no el modelo. El contrato **no tiene** `confirmar_pago`, `editar_precio`, `ajustar_stock` ni `aplicar_descuento`: Nova no puede hacerlo.
+
+**Estructura de Nova** (`agente/src/mastra`). Un solo pipeline para todo canal (`procesarMensaje`): audio/imagen → texto · pase a humano y atajos por código · contexto real (catálogo, políticas, estado del pedido) · modelo (se elige por `NOVA_MODEL`) · **guardia de salida** que bloquea pagos confirmados, montos o enlaces inventados y datos privados. El carrito, el delivery y las devoluciones los conduce el **código**, no el modelo. Chat web en `/chat`; API en `/api/nova/v1/chat`.
+
+**Estructura del ARM** (`arm/src`, MVC): `models/` (reglas del negocio y su base, migraciones en `arm/drizzle`) · `controllers/` (adaptador del contrato, sesión, permisos, acciones del panel) · `views/` (componentes) · `app/` (rutas: panel del dueño, API del contrato) · `services/ia/` (asistentes con modelo: consultas, configurador, importadores). El panel se actualiza en vivo (Postgres avisa cada cambio).
+
+**Flujo de una venta.**
+1. El cliente escribe a Nova; Nova consulta catálogo y políticas al ARM y arma el carrito por código.
+2. Nova crea el pedido en el ARM (el ARM calcula el total y reserva el stock) y da los datos de pago (QR con titular y cuenta, o efectivo).
+3. El cliente envía el comprobante; Nova solo lo **registra** → el pedido queda *Por validar*. El dueño lo aprueba o rechaza en el panel (el ARM audita todo).
+4. Recojo: Nova da horario y número de pedido. Delivery: se cotiza **después del pago** (la empresa de delivery es externa); el cliente envía ubicación y teléfono, el dueño cotiza y el cliente elige pagar directo o a la tienda; el dueño pide el delivery y avanza la entrega.
+5. Mayoreo, descuentos, reclamos y devoluciones: Nova escala con un resumen a una persona y deja de contestar esa conversación.
+
+Más detalle: `docs/plan-arquitectura-arm-nova.md` y `docs/flujo-nova-negocio.md`.
+
+---
+
 # Nova — agente de ventas por WhatsApp para negocios
 
 Nova es un agente de IA que atiende y vende para negocios (hoy: una ferretería de ejemplo y cualquier
@@ -92,7 +141,7 @@ La sesión es una cookie firmada que lleva el negocio: cada dueño solo ve y mod
 
 ## Cobro verificado
 
-1. El cliente adjunta la captura en el chat. El **código** la guarda en `storage/` (privado) y registra el comprobante como `por_validar`.
+1. El cliente adjunta la captura en el chat. El **código** la guarda en `local/storage/` (privado) y registra el comprobante como `por_validar`.
 2. Validaciones en código: monto igual al pedido, destinatario válido, operación no usada y fecha reciente. Son ayudas para quien revisa: **no deciden**.
 3. Una persona aprueba o rechaza en `/panel`. Queda auditado quién lo hizo (`auditoria`).
 4. La base impide aprobar dos veces la misma operación (índice único).
@@ -111,7 +160,11 @@ El dueño llena seis tarjetas (por formulario o con el chat Configurador). La IA
 
 Lo leído de un archivo entra como **borrador** y nada llega a Nova hasta pulsar **Publicar**. Un precio ilegible queda vacío y marcado, nunca inventado. El plan limita la cantidad de productos.
 
-## Base de datos (`src/db/schema.ts`)
+## Estructura
+
+Dos aplicaciones Next y tres paquetes: `arm` (el negocio, puerto 3000), `agente` (el agente, puerto 3200), `packages/contrato`, `packages/comun` y `packages/chat-ui`. `npm run dev` levanta las dos. Detalle en `CLAUDE.md` (sección «Estructura del repositorio») y en `docs/plan-arquitectura-arm-nova.md`.
+
+## Base de datos (`arm/src/db/schema.ts`)
 
 Todas las tablas llevan `tenant_id`. Migraciones en `drizzle/`.
 
@@ -134,7 +187,7 @@ Requisitos: Node 22+, Postgres local con una base llamada `nova`, y [Ollama](htt
 npm install
 cp .env.example .env.local     # y completar los valores
 npm run db:migrate             # crea las tablas
-npm run db:seed                # carga la ferretería de ejemplo (data/demo/)
+npm run db:seed                # carga la ferretería de ejemplo (pruebas/data/demo/)
 npm run dev                    # http://localhost:3000
 ```
 
@@ -198,9 +251,9 @@ src/
     guardia.ts            guardia de salida con reintentos
     pagos.ts, almacen.ts, comprobantes.ts, vision.ts   cobro verificado
     importador*.ts, catalogo.ts, configurador.ts       carga de información
-data/demo/, data/electro/ datos de arranque de dos rubros
+pruebas/data/demo, electro/ datos de arranque de dos rubros
 drizzle/                  migraciones SQL
-evals/                    casos de evaluación del agente
+pruebas/evals/                  casos de evaluación del agente
 scripts/                  pruebas y utilidades
 ```
 

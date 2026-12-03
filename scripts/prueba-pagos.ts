@@ -1,14 +1,15 @@
 // Pruebas del cobro verificado (sin modelo). Uso: npm run prueba:pagos
 // Tenant propio "demo-pagos" (copia de la demo): no toca tus datos.
+import "./_arm-local";
 import { RequestContext } from "@mastra/core/request-context";
 import { and, eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { sembrar } from "../src/db/seed";
-import { guardarImagenPrivada, leerImagenPrivada, ImagenInvalida } from "../src/mastra/almacen";
-import { procesarImagenDePago } from "../src/mastra/comprobantes";
-import { nova } from "../src/mastra/agents/nova";
-import { aprobarComprobante, rechazarComprobante, registrarComprobante } from "../src/mastra/pagos";
-import { crearPedido } from "../src/mastra/tools/crear-pedido";
+import { db, pool, schema } from "../arm/src/models/db";
+import { sembrar } from "../arm/src/models/db/seed";
+import { guardarImagenPrivada, leerImagenPrivada, ImagenInvalida } from "../arm/src/models/almacen";
+import { procesarImagenDePago } from "../arm/src/models/comprobantes";
+import { nova } from "../agente/src/mastra/agents/nova";
+import { aprobarComprobante, rechazarComprobante, registrarComprobante } from "../arm/src/models/pagos";
+import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
 
 const T = "demo-pagos";
 const hoy = new Date().toISOString().slice(0, 10);

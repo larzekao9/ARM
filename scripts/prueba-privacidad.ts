@@ -1,6 +1,7 @@
 // Pruebas de privacidad e intentos de inyección (sin modelo ni base). Uso: npm run prueba:privacidad
-import { MENSAJE_SEGURO, decidir } from "../src/mastra/guardia";
-import { datosNoPermitidos, datosPersonalesEn, detectarInyeccion, enmascarar, pideDatosDeOtros, pideInstrucciones } from "../src/mastra/privacidad";
+import "./_arm-local";
+import { MENSAJE_SEGURO, decidir } from "../agente/src/mastra/guardia";
+import { datosNoPermitidos, datosPersonalesEn, detectarInyeccion, enmascarar, pideDatosDeOtros, pideInstrucciones } from "../agente/src/mastra/privacidad";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

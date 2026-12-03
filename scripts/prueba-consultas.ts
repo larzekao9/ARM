@@ -1,12 +1,13 @@
 // Prueba (sin modelo real) del ASISTENTE DE CONSULTA del dueño. Uso: npm run prueba:consultas
+import "./_arm-local";
 import { RequestContext } from "@mastra/core/request-context";
 import { and, eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { sembrar } from "../src/db/seed";
-import { bs, cifrasRespaldadas, detectarConsulta, detectarPeriodo, extraerTermino, preguntarAlAsistente } from "../src/mastra/consultas";
-import { leerCatalogo } from "../src/mastra/datos";
-import { ajustarStock } from "../src/mastra/inventario";
-import { crearPedido } from "../src/mastra/tools/crear-pedido";
+import { db, pool, schema } from "../arm/src/models/db";
+import { sembrar } from "../arm/src/models/db/seed";
+import { bs, cifrasRespaldadas, detectarConsulta, detectarPeriodo, extraerTermino, preguntarAlAsistente } from "../arm/src/services/ia/consultas";
+import { leerCatalogo } from "../arm/src/models/datos";
+import { ajustarStock } from "../arm/src/models/inventario";
+import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
 
 const T = "demo-consultas";
 const ctx = (r: string) => { const c = new RequestContext(); c.set("tenantId", T); c.set("entregaDicha", true); return { requestContext: c, agent: { resourceId: r, threadId: "h" } }; };

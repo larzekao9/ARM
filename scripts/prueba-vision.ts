@@ -1,8 +1,9 @@
 // Comprueba que la lectura por visión NUNCA rompe el flujo, haya o no modelo. Uso: npm run prueba:vision
-import { extraerConVision } from "../src/mastra/vision";
-import { procesarImagenDePago } from "../src/mastra/comprobantes";
-import { sembrar } from "../src/db/seed";
-import { pool } from "../src/db";
+import "./_arm-local";
+import { extraerConVision } from "../agente/src/mastra/vision";
+import { procesarImagenDePago } from "../arm/src/models/comprobantes";
+import { sembrar } from "../arm/src/models/db/seed";
+import { pool } from "../arm/src/models/db";
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
 async function main() {
   await sembrar("demo-vision", "demo");

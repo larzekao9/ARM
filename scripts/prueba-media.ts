@@ -1,16 +1,17 @@
 // Pruebas de imágenes y audios (sin modelo ni red: los "ojos y oídos" se reemplazan por lectores de mentira). Uso: npm run prueba:media
+import "./_arm-local";
 import { rmSync } from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { buscarProductos } from "../src/mastra/busqueda";
-import { decodificarAudio } from "../src/mastra/comprobantes";
-import { MAX_BYTES_AUDIO, WHISPER_LOCAL, audioActivo, limpiarTranscripcion, rutaModeloWhisper, tipoDeAudio, whisperLocalListo } from "../src/mastra/media/audio";
-import { contextoDeFoto, destinoDeImagen, lecturaTieneInyeccion, sanearLectura, type LecturaImagen } from "../src/mastra/media/imagen";
-import { procesarMensaje, type Lectores } from "../src/mastra/pipeline";
-import { raizProyecto } from "../src/mastra/raiz";
-import { leerCatalogo } from "../src/mastra/datos";
-import { crearNegocioYCuenta } from "../src/panel/cuentas";
+import { db, pool, schema } from "../arm/src/models/db";
+import { buscarProductos } from "@nova/comun/busqueda";
+import { decodificarAudio } from "../arm/src/models/comprobantes";
+import { MAX_BYTES_AUDIO, WHISPER_LOCAL, audioActivo, limpiarTranscripcion, rutaModeloWhisper, tipoDeAudio, whisperLocalListo } from "../agente/src/mastra/media/audio";
+import { contextoDeFoto, destinoDeImagen, lecturaTieneInyeccion, sanearLectura, type LecturaImagen } from "../agente/src/mastra/media/imagen";
+import { procesarMensaje, type Lectores } from "../agente/src/mastra/pipeline";
+import { raizProyecto } from "@nova/comun/raiz";
+import { leerCatalogo } from "../arm/src/models/datos";
+import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };
@@ -130,7 +131,7 @@ async function main() {
       await db.delete(tabla).where(eq((tabla as typeof schema.auditoria).tenantId, T));
     }
     await db.delete(schema.negocios).where(eq(schema.negocios.tenantId, T));
-    rmSync(path.join(raizProyecto(), "storage", "comprobantes", T), { recursive: true, force: true });
+    rmSync(path.join(raizProyecto(), "local", "storage", "comprobantes", T), { recursive: true, force: true });
   }
 }
 

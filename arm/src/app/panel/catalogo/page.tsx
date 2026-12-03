@@ -1,0 +1,268 @@
+import { and, asc, eq, getTableColumns } from "drizzle-orm";
+import Link from "next/link";
+import { Suspense } from "react";
+import { db, schema } from "@/models/db";
+import { hayControlDeStock } from "@/models/datos";
+import { crearProductoPanel, guardarProducto } from "../../../controllers/panel";
+import { BotonSubmit } from "../../../views/panel/controles";
+import { AvisoBanner, MarcoPanel, bs, sesionConPermiso } from "../../../views/panel/ui";
+
+export const metadata = { title: "Catálogo y precios · ARM" };
+type Props = { searchParams: Promise<{ q?: string; cat?: string; ok?: string; error?: string; pag?: string }> };
+
+export default function Catalogo(props: Props) {
+  return (
+    <Suspense fallback={<p className="p-6 text-sm text-[var(--arm-muted)]">Cargando catálogo…</p>}>
+      <Contenido {...props} />
+    </Suspense>
+  );
+}
+
+const norm = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const POR_PAGINA = 30;
+const campo =
+  "mt-1 w-full rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] focus:border-[#0b5d4b] focus:outline-none";
+
+async function Contenido({ searchParams }: Props) {
+  const s = await sesionConPermiso("catalogo");
+  const { q = "", cat = "", ok, error, pag } = await searchParams;
+  const todos = await db
+    .select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre })
+    .from(schema.productos)
+    .innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId))
+    .where(and(eq(schema.productos.tenantId, s.tenantId), eq(schema.productos.activo, true)))
+    .orderBy(asc(schema.categorias.nombre), asc(schema.productos.nombre));
+
+  const categorias = [...new Set(todos.map((p) => p.categoria))].sort((a, b) => a.localeCompare(b, "es"));
+  const palabras = norm(q).split(/\s+/).filter(Boolean);
+  const filtrados = todos.filter(
+    (p) =>
+      (!cat || p.categoria === cat) &&
+      palabras.every((w) => norm(`${p.id} ${p.nombre} ${p.marca} ${p.categoria}`).includes(w)),
+  );
+  const pagina = Math.max(1, Math.floor(Number(pag)) || 1);
+  const filas = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const volver = `/panel/catalogo?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&pag=${pagina}`;
+
+  return (
+    <MarcoPanel
+      activa="catalogo"
+      sesion={s}
+      titulo="Catálogo y precios"
+      subtitulo={
+        <>
+          Agregue productos nuevos o ajuste precios, nombres y descripciones. Un cambio de precio aplica a pedidos nuevos; los anteriores conservan su monto. Para existencias vaya a{" "}
+          <Link className="font-medium text-[#0b5d4b] underline" href="/panel/inventario">
+            Inventario
+          </Link>{" "}
+          y para cargas masivas por archivo a{" "}
+          <Link className="font-medium text-[#0b5d4b] underline" href="/mi-negocio">
+            Configurar negocio
+          </Link>
+          .
+        </>
+      }
+    >
+      {error && <AvisoBanner tipo="error" texto={error} />}
+      {ok && <AvisoBanner tipo="ok" texto={`Cambios guardados en el producto ${ok}.`} />}
+
+      {/* Alta rápida de un producto suelto (F3) */}
+      <details open={Boolean(error && !todos.some((p) => p.id === ok))} className="rounded-xl border border-[var(--arm-border)] bg-white">
+        <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-[#111917] select-none">
+          <span>+ Agregar producto nuevo al catálogo</span>
+          <span className="text-xs font-normal text-[var(--arm-muted)]">Sin subir Excel · disponible al instante para Nova</span>
+        </summary>
+        <form action={crearProductoPanel} className="grid gap-3 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="text-xs font-medium text-[#2c3834]">
+            Código único (SKU)
+            <input
+              name="id"
+              required
+              pattern="[A-Za-z0-9_-]{2,40}"
+              placeholder="Ej. TAL-001"
+              className={campo}
+            />
+          </label>
+          <label className="text-xs font-medium text-[#2c3834] sm:col-span-2">
+            Nombre comercial
+            <input name="nombre" required placeholder="Ej. Taladro percutor 750W" className={campo} />
+          </label>
+          <label className="text-xs font-medium text-[#2c3834]">
+            Categoría
+            <input name="categoria" required list="lista-categorias" placeholder="Ej. Herramientas" className={campo} />
+            <datalist id="lista-categorias">
+              {categorias.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </label>
+          <label className="text-xs font-medium text-[#2c3834]">
+            Marca
+            <input name="marca" placeholder="Ej. Bosch (opcional)" className={campo} />
+          </label>
+          <label className="text-xs font-medium text-[#2c3834]">
+            Precio de venta (Bs)
+            <input name="precio" type="number" step="0.01" min="0.01" required placeholder="0.00" className={campo} />
+          </label>
+          <label className="text-xs font-medium text-[#2c3834]">
+            Stock inicial
+            <input name="stock" type="number" step="1" min="0" defaultValue={0} required className={campo} />
+          </label>
+          <label className="text-xs font-medium text-[#2c3834]">
+            Alerta de stock mínimo
+            <input name="stock_minimo" type="number" step="1" min="0" defaultValue={3} className={campo} />
+          </label>
+          <label className="text-xs font-medium text-[#2c3834]">
+            Mayoreo desde (unid.)
+            <input name="mayoreo" type="number" step="1" min="1" defaultValue={10} className={campo} />
+          </label>
+          <label className="text-xs font-medium text-[#2c3834] sm:col-span-2 lg:col-span-3">
+            Descripción / especificaciones para el cliente
+            <input name="descripcion" maxLength={500} placeholder="Detalles clave que Nova puede citar al responder consultas" className={campo} />
+          </label>
+          <div className="flex items-end sm:col-span-2 lg:col-span-4">
+            <BotonSubmit cargandoTexto="Creando producto…">Publicar producto</BotonSubmit>
+          </div>
+        </form>
+      </details>
+
+      {/* Buscador y filtro por categoría */}
+      <form method="get" className="flex flex-wrap items-center gap-2">
+        <input
+          name="q"
+          defaultValue={q}
+          aria-label="Buscar en catálogo"
+          placeholder="Buscar por nombre, código, marca o categoría…"
+          className="min-h-10 w-full rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] sm:w-80"
+        />
+        {categorias.length > 1 && (
+          <select
+            name="cat"
+            defaultValue={cat}
+            aria-label="Filtrar por categoría"
+            className="min-h-10 rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917]"
+          >
+            <option value="">Todas las categorías ({todos.length})</option>
+            {categorias.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        )}
+        <button type="submit" className="min-h-10 cursor-pointer rounded-lg bg-[#0b5d4b] px-4 py-2 text-sm font-medium text-white hover:bg-[#084739]">
+          Filtrar
+        </button>
+        {(q || cat) && (
+          <Link href="/panel/catalogo" className="min-h-10 inline-flex items-center rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[var(--arm-muted)] hover:text-[#111917]">
+            Limpiar
+          </Link>
+        )}
+        <span className="tabular-nums ml-auto text-xs font-medium text-[var(--arm-muted)]">
+          {filtrados.length} {filtrados.length === 1 ? "producto activo" : "productos activos"}
+        </span>
+      </form>
+
+      {/* Lista editable */}
+      <div className="space-y-2">
+        {filas.map((p) => (
+          <details key={p.id} className="group rounded-xl border border-[var(--arm-border)] bg-white transition-colors open:border-[#0b5d4b]">
+            <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[#111917]">{p.nombre}</span>
+                  <span className="rounded bg-[#f0f3f1] px-1.5 py-0.5 font-mono text-xs text-[#2c3834]">{p.id}</span>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--arm-muted)]">
+                  {p.categoria} · {p.marca || "Sin marca"}
+                  {p.descripcion ? ` · ${p.descripcion.slice(0, 70)}${p.descripcion.length > 70 ? "…" : ""}` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="text-right">
+                  <p className="tabular-nums font-semibold text-[#111917]">{bs(p.precioBs)}</p>
+                  <p className="tabular-nums text-xs text-[var(--arm-muted)]">
+                    {hayControlDeStock(p.stock) ? (p.stock === 0 ? "Agotado (0)" : `Stock: ${p.stock}`) : "Sin control de stock"}
+                  </p>
+                </div>
+                <span className="rounded-lg border border-[var(--arm-border)] px-2.5 py-1 text-xs font-medium text-[#2c3834] group-open:bg-[#e6f3ef] group-open:text-[#0b5d4b]">
+                  Editar
+                </span>
+              </div>
+            </summary>
+
+            <form action={guardarProducto.bind(null, p.id)} className="grid gap-3 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4 sm:grid-cols-2">
+              <input type="hidden" name="volver" value={volver} />
+              <label className="text-xs font-medium text-[#2c3834] sm:col-span-2">
+                Nombre comercial
+                <input name="nombre" defaultValue={p.nombre} required className={campo} />
+              </label>
+              <label className="text-xs font-medium text-[#2c3834]">
+                Marca
+                <input name="marca" defaultValue={p.marca} className={campo} />
+              </label>
+              <label className="text-xs font-medium text-[#2c3834]">
+                Categoría
+                <input name="categoria" defaultValue={p.categoria} required className={campo} />
+              </label>
+              <label className="text-xs font-medium text-[#2c3834]">
+                Precio de venta (Bs)
+                <input name="precio" type="number" step="0.01" min="0.01" defaultValue={p.precioBs} required className={campo} />
+              </label>
+              <label className="text-xs font-medium text-[#2c3834]">
+                Mayoreo a partir de (unidades)
+                <input name="mayoreo" type="number" min="1" step="1" defaultValue={p.mayoreoDesdeUnidades} required className={campo} />
+              </label>
+              <label className="text-xs font-medium text-[#2c3834] sm:col-span-2">
+                Descripción
+                <textarea name="descripcion" defaultValue={p.descripcion} rows={2} maxLength={600} className={campo} />
+              </label>
+              <div className="flex items-center justify-between gap-2 sm:col-span-2">
+                <Link href={`/panel/inventario?q=${encodeURIComponent(p.id)}`} className="text-xs font-medium text-[#0b5d4b] underline">
+                  Ajustar stock o descontinuar en Inventario →
+                </Link>
+                <BotonSubmit cargandoTexto="Guardando…">Guardar cambios</BotonSubmit>
+              </div>
+            </form>
+          </details>
+        ))}
+
+        {filas.length === 0 && (
+          <div className="rounded-xl border border-[var(--arm-border)] bg-white p-8 text-center">
+            <p className="text-sm font-medium text-[#111917]">No se encontraron productos con ese criterio.</p>
+            <p className="mt-1 text-xs text-[var(--arm-muted)]">Pruebe con otra palabra o agregue un producto nuevo arriba.</p>
+          </div>
+        )}
+      </div>
+
+      {/* Paginación */}
+      {(pagina > 1 || pagina * POR_PAGINA < filtrados.length) && (
+        <div className="flex items-center justify-between text-sm">
+          <div>
+            {pagina > 1 && (
+              <Link
+                className="inline-flex min-h-9 items-center rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-1.5 font-medium hover:bg-[#f2f5f3]"
+                href={`/panel/catalogo?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&pag=${pagina - 1}`}
+              >
+                ← Página anterior
+              </Link>
+            )}
+          </div>
+          <span className="tabular-nums text-xs text-[var(--arm-muted)]">
+            Página {pagina} de {Math.max(1, Math.ceil(filtrados.length / POR_PAGINA))}
+          </span>
+          <div>
+            {pagina * POR_PAGINA < filtrados.length && (
+              <Link
+                className="inline-flex min-h-9 items-center rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-1.5 font-medium hover:bg-[#f2f5f3]"
+                href={`/panel/catalogo?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&pag=${pagina + 1}`}
+              >
+                Siguiente página →
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+    </MarcoPanel>
+  );
+}

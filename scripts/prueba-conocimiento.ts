@@ -1,11 +1,12 @@
 // Pruebas de políticas/conocimiento (RF-02) y de la guardia de cifras. Uso: npm run prueba:conocimiento (usa la base, sin modelo)
+import "./_arm-local";
 import { eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { buscarConocimiento, buscarEnFragmentos, contextoPoliticas, crearFuente, eliminarFuente, listarFuentes, partirEnFragmentos, pareceConsultaDePolitica, publicarFuente, tieneProblemaDeclarado } from "../src/mastra/conocimiento";
-import { cifrasDePolitica, cifrasNoPermitidas, decidir } from "../src/mastra/guardia";
-import { interceptarMensaje } from "../src/mastra/entrada";
-import { similitudCoseno } from "../src/mastra/embeddings";
-import { crearNegocioYCuenta } from "../src/panel/cuentas";
+import { db, pool, schema } from "../arm/src/models/db";
+import { buscarConocimiento, buscarEnFragmentos, contextoPoliticas, crearFuente, eliminarFuente, listarFuentes, partirEnFragmentos, pareceConsultaDePolitica, publicarFuente, tieneProblemaDeclarado } from "../arm/src/models/conocimiento";
+import { cifrasDePolitica, cifrasNoPermitidas, decidir } from "../agente/src/mastra/guardia";
+import { interceptarMensaje } from "../agente/src/mastra/entrada";
+import { similitudCoseno } from "../arm/src/services/ia/embeddings";
+import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

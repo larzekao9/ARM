@@ -1,7 +1,7 @@
 // Pruebas del lector de PDF (sin modelo: el modelo se simula). Uso: npm run prueba:pdf
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { detectarTipo } from "../src/mastra/importador";
-import { importarPdf, nombreFiguraEn, numerosDelTexto, parsearPorLineas, partirEnTrozos, verificarPropuesta } from "../src/mastra/importador-pdf";
+import { detectarTipo } from "../arm/src/services/ia/importador";
+import { importarPdf, nombreFiguraEn, numerosDelTexto, parsearPorLineas, partirEnTrozos, verificarPropuesta } from "../arm/src/services/ia/importador-pdf";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

@@ -1,6 +1,6 @@
 // Mide el lector de PDF con el MODELO REAL en un catálogo en prosa (no es una lista simple). Uso: npm run prueba:pdf-ia
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { importarPdf } from "../src/mastra/importador-pdf";
+import { importarPdf } from "../arm/src/services/ia/importador-pdf";
 
 async function crearPdf(lineas: string[]): Promise<Buffer> {
   const doc = await PDFDocument.create();

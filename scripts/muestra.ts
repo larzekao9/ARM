@@ -1,8 +1,9 @@
+import "./_arm-local";
 import { RequestContext } from "@mastra/core/request-context";
-import { mastra } from "../src/mastra";
-import { sembrar } from "../src/db/seed";
-import { pool } from "../src/db";
-import { prepararContexto } from "../src/mastra/recuperacion";
+import { mastra } from "../agente/src/mastra";
+import { sembrar } from "../arm/src/models/db/seed";
+import { pool } from "../arm/src/models/db";
+import { prepararContexto } from "../agente/src/mastra/recuperacion";
 const preguntas = process.argv.slice(2);
 async function main() {
   const T = process.env.TENANT ?? "demo-evals";

@@ -1,9 +1,10 @@
 // Prueba de las plantillas por rubro (sin modelo). Uso: npm run prueba:rubros  (necesita la base: usa el negocio demo)
-import { buscarProductos } from "../src/mastra/busqueda";
-import { construirInstrucciones } from "../src/mastra/agents/nova";
-import { cargarNegocio } from "../src/mastra/negocio";
-import { PLANTILLAS, bloqueRubro, plantillaDe } from "../src/mastra/rubros";
-import type { Producto } from "../src/mastra/datos";
+import "./_arm-local";
+import { buscarProductos } from "@nova/comun/busqueda";
+import { construirInstrucciones } from "../agente/src/mastra/agents/nova";
+import { cargarNegocio } from "../arm/src/models/negocio";
+import { PLANTILLAS, bloqueRubro, plantillaDe } from "@nova/comun/rubros";
+import type { Producto } from "../arm/src/models/datos";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

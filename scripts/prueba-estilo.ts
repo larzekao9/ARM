@@ -1,7 +1,8 @@
 // Prueba unitaria del nuevo apartado de estilo y personalidad del agente
+import "./_arm-local";
 import assert from "node:assert/strict";
-import { construirInstrucciones } from "../src/mastra/agents/nova";
-import type { Negocio } from "../src/mastra/negocio";
+import { construirInstrucciones } from "../agente/src/mastra/agents/nova";
+import type { Negocio } from "../arm/src/models/negocio";
 
 // Mock de negocio para probar la generación del prompt de estilo
 function simularNegocio(estilo?: Negocio["agente"]["estilo"], tono = "Tono base"): Negocio {

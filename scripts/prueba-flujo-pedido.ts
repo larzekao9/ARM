@@ -1,16 +1,21 @@
 // Prueba (sin modelo) del FLUJO DE PEDIDO y de la búsqueda tras los fallos vistos en el chat real. Uso: npm run prueba:flujo
 // Cubre: entrega explícita antes de crear el pedido, un solo pedido sin pagar por cliente (repetir = mismo pedido; cambiar = reemplazo con stock devuelto),
 // ids inventados con sugerencias reales, negocio sin control de stock, búsqueda de varios productos, errores de tipeo y presupuesto.
+import "./_arm-local";
 import { RequestContext } from "@mastra/core/request-context";
 import { and, eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { sembrar } from "../src/db/seed";
-import { buscarProductos, buscarProductosVarios, extraerPresupuesto } from "../src/mastra/busqueda";
-import type { Producto } from "../src/mastra/datos";
-import { detectarEscalamiento } from "../src/mastra/entrada";
-import { entregaDicha, pideArmarPedido } from "../src/mastra/intencion";
-import { crearPedido } from "../src/mastra/tools/crear-pedido";
-import { procesarMensaje, lectoresReales } from "../src/mastra/pipeline";
+import { db, pool, schema } from "../arm/src/models/db";
+import { sembrar } from "../arm/src/models/db/seed";
+import { buscarProductos, buscarProductosVarios, extraerPresupuesto } from "@nova/comun/busqueda";
+import type { Producto } from "../arm/src/models/datos";
+import { detectarEscalamiento } from "../agente/src/mastra/entrada";
+import { entregaDicha, pideArmarPedido } from "../agente/src/mastra/intencion";
+import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
+import { procesarMensaje, lectoresReales } from "../agente/src/mastra/pipeline";
+import { aprobarComprobante, registrarComprobante } from "../arm/src/models/pagos";
+import { listarDevoluciones } from "../arm/src/models/postventa";
+import { escalamientoAbierto, leerTareasHumanas } from "../arm/src/models/datos";
+import { cotizarPorCodigo } from "../agente/src/mastra/cotizacion";
 
 const TENANT = "demo-flujo";
 const ctx = (resourceId: string, entrega: boolean | undefined) => {
@@ -28,6 +33,7 @@ const pedir = (cliente: string, entrega: boolean | undefined, items: Array<{ pro
   (crearPedido as any).execute({ items, tipoEntrega, zona }, ctx(cliente, entrega));
 const stockDe = async (id: string) => (await db.select().from(schema.productos).where(and(eq(schema.productos.tenantId, TENANT), eq(schema.productos.id, id))))[0].stock;
 const pedidosDe = (cliente: string) => db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.resourceId, cliente)));
+const escalamientoAbiertoDe = (cliente: string) => escalamientoAbierto(TENANT, cliente);
 
 let fallos = 0;
 const ok = (cond: boolean, msg: string) => { console.log(`${cond ? "✅" : "❌"} ${msg}`); if (!cond) fallos++; };
@@ -166,7 +172,117 @@ async function main() {
   );
   ok(transitorio.tipo === "agente" && intentos === 2 && transitorio.texto.includes("bisagras"), "B11 error transitorio: reintenta 1 vez automáticamente y responde");
 
+  // ---------- Punto 1: devolución estructurada en Nova (pregunta faltantes, llama a solicitarDevolucion y avisa revisión humana) ----------
+  const cliDev = `${TENANT}:cli-dev-nova`;
+  const pedParaDev = await pedir(cliDev, true, [{ productoId: "HE-003", cantidad: 1 }, { productoId: "BI-001", cantidad: 2 }]);
+  const compParaDev = await registrarComprobante(TENANT, {
+    resourceId: cliDev,
+    imagenRef: "comprobantes/test/flujo-dev.png",
+    imagenMime: "image/png",
+    extraido: { montoBs: pedParaDev.total_bs, nroOperacion: "OP-FLUJO-DEV-1", destinatario: "Ferretería El Maestro", fechaOperacion: new Date().toISOString().slice(0, 10) },
+  });
+  if (compParaDev.ok) await aprobarComprobante(TENANT, compParaDev.comprobanteId, "dueno@tienda.test");
+
+  // Turno 1: pide devolver sin decir qué producto ni motivo → Nova pregunta
+  const dT1 = await procesarMensaje({ tenantId: TENANT, resourceId: cliDev, threadId: "t-dev-1", texto: `Quiero devolver algo de mi pedido ${pedParaDev.codigo}` });
+  ok(dT1.tipo === "codigo" && /producto|cantidad/i.test(dT1.texto) && (await listarDevoluciones(TENANT, pedParaDev.codigo)).length === 0, "devolución T1: pregunta producto/cantidad antes de registrar");
+
+  // Turno 2: dice producto con cantidad > 1 sin decir cuántas ni motivo → Nova pregunta cantidad
+  const dT2 = await procesarMensaje({ tenantId: TENANT, resourceId: cliDev, threadId: "t-dev-1", texto: "Las bisagras" });
+  ok(dT2.tipo === "codigo" && /cu[aá]ntas unidades/i.test(dT2.texto), "devolución T2: pregunta cuántas unidades desea devolver");
+
+  // Turno 3: dice cantidad sin motivo → Nova pregunta motivo
+  const dT3 = await procesarMensaje({ tenantId: TENANT, resourceId: cliDev, threadId: "t-dev-1", texto: "1 unidad" });
+  ok(dT3.tipo === "codigo" && /motivo/i.test(dT3.texto), "devolución T3: pregunta el motivo de la devolución");
+
+  // Turno 4: da el motivo (incluso con palabras como 'llegó rota' que antes se iban a reclamo genérico) → crea solicitud en el ARM
+  const dT4 = await procesarMensaje({ tenantId: TENANT, resourceId: cliDev, threadId: "t-dev-1", texto: "Llegó doblada en la bolsa" });
+  const devsCreadas = await listarDevoluciones(TENANT, pedParaDev.codigo);
+  const tareasDev = (await leerTareasHumanas(TENANT, true)).filter((t) => t.pedidoCodigo === pedParaDev.codigo && t.motivo === "devolucion");
+  ok(
+    dT4.tipo === "codigo" &&
+      /revisar[aá] su solicitud/i.test(dT4.texto) &&
+      !/aprobad|reembolsado/i.test(dT4.texto) &&
+      devsCreadas.length === 1 &&
+      tareasDev.length === 1 &&
+      tareasDev[0].silenciaAgente === false,
+    "devolución T4: crea solicitud estructurada y tarea 'devolucion', avisa revisión humana y nunca promete aprobación ni reembolso",
+  );
+
+  // Intento sobre pedido ajeno desde Nova → rechazado sin filtrar datos
+  const dAjeno = await procesarMensaje({ tenantId: TENANT, resourceId: `${TENANT}:cli-ajeno`, threadId: "t-dev-ajeno", texto: `Quiero devolver todo el pedido ${pedParaDev.codigo} porque me equivoqué` });
+  ok(
+    dAjeno.tipo === "codigo" && /no encuentro el pedido/i.test(dAjeno.texto) && !/bisagra|taladro/i.test(dAjeno.texto),
+    "devolución ajena en Nova: rechaza sin filtrar productos ni datos del pedido",
+  );
+
+  // Reclamo sin pedido sigue escalando a persona como antes
+  const cliReclamo = `${TENANT}:cli-reclamo-puro`;
+  const dReclamo = await procesarMensaje({ tenantId: TENANT, resourceId: cliReclamo, threadId: "t-rec", texto: "Compré una amoladora el mes pasado y dejó de funcionar, quiero que me la cambien" });
+  ok(dReclamo.tipo === "codigo" && dReclamo.origen === "escalado", "reclamo sin pedido sigue escalando a humano");
+
+  // ---------- Punto 2: cancelar un pedido desde Nova (confirma antes y comunica el resultado real del ARM) ----------
+  const cliCan = `${TENANT}:cli-cancel-nova`;
+  const stockCan0 = await stockDe("PL-003");
+  const pedCan = await pedir(cliCan, true, [{ productoId: "PL-003", cantidad: 2 }]);
+  const cT1 = await procesarMensaje({ tenantId: TENANT, resourceId: cliCan, threadId: "t-can", texto: "ya no lo quiero, cancela mi pedido" });
+  const sigueAbierto = (await pedidosDe(cliCan)).find((x) => x.codigo === pedCan.codigo)?.estado === "pendiente_pago";
+  ok(cT1.tipo === "codigo" && /confirma/i.test(cT1.texto) && new RegExp(pedCan.codigo).test(cT1.texto) && sigueAbierto, "cancelar T1: pide CONFIRMAR antes de cancelar (el pedido sigue abierto)");
+  const cT2 = await procesarMensaje({ tenantId: TENANT, resourceId: cliCan, threadId: "t-can", texto: "no" });
+  ok(cT2.tipo === "codigo" && /no cancel/i.test(cT2.texto) && (await pedidosDe(cliCan)).find((x) => x.codigo === pedCan.codigo)?.estado === "pendiente_pago", "cancelar T2: «no» → no se cancela nada");
+  await procesarMensaje({ tenantId: TENANT, resourceId: cliCan, threadId: "t-can", texto: `Cancela mi pedido ${pedCan.codigo}` });
+  const cT4 = await procesarMensaje({ tenantId: TENANT, resourceId: cliCan, threadId: "t-can", texto: "sí" });
+  ok(
+    cT4.tipo === "codigo" && /cancelado/i.test(cT4.texto) && (await pedidosDe(cliCan)).find((x) => x.codigo === pedCan.codigo)?.estado === "cancelado" && (await stockDe("PL-003")) === stockCan0,
+    "cancelar T4: tras el «sí» el ARM cancela y Nova lo comunica; el stock vuelve",
+  );
+
+  // Pedido PAGADO: Nova no cancela; el ARM lo rechaza y se deriva a una persona (tarea humana)
+  const cliCanPag = `${TENANT}:cli-cancel-pagado`;
+  const pedCanPag = await pedir(cliCanPag, true, [{ productoId: "PL-003", cantidad: 1 }]);
+  const compCanPag = await registrarComprobante(TENANT, { resourceId: cliCanPag, imagenRef: "comprobantes/test/flujo-can.png", imagenMime: "image/png", extraido: { montoBs: pedCanPag.total_bs, nroOperacion: "OP-FLUJO-CAN-1", destinatario: "Ferretería El Maestro", fechaOperacion: new Date().toISOString().slice(0, 10) } });
+  if (compCanPag.ok) await aprobarComprobante(TENANT, compCanPag.comprobanteId, "dueno@tienda.test");
+  const cPag = await procesarMensaje({ tenantId: TENANT, resourceId: cliCanPag, threadId: "t-can-pag", texto: `Quiero cancelar mi pedido ${pedCanPag.codigo}` });
+  ok(
+    cPag.tipo === "codigo" && /ya est[aá] pagado/i.test(cPag.texto) && /persona/i.test(cPag.texto) &&
+      (await pedidosDe(cliCanPag)).find((x) => x.codigo === pedCanPag.codigo)?.estado === "pagado" &&
+      !!(await escalamientoAbiertoDe(cliCanPag)),
+    "cancelar pagado: Nova NO cancela, avisa que una persona lo revisará y queda una tarea humana",
+  );
+
+  // Pedido ajeno: sin datos
+  const cAjeno = await procesarMensaje({ tenantId: TENANT, resourceId: `${TENANT}:cli-cancel-intruso`, threadId: "t-can-ajeno", texto: `Cancela mi pedido ${pedCan.codigo}` });
+  ok(cAjeno.tipo === "codigo" && /no encuentro el pedido/i.test(cAjeno.texto) && !/PL-003|Total|Bs/.test(cAjeno.texto), "cancelar pedido ajeno: «no lo encuentro a su nombre», sin datos");
+
+  // «Cancela la sandwichera» (quitar algo del carrito) NO es cancelar un pedido
+  const cCarrito = await procesarMensaje({ tenantId: TENANT, resourceId: `${TENANT}:cli-cancel-carrito`, threadId: "t-can-carrito", texto: "mejor cancela la tostadora, solo la licuadora" }, { ...lectoresReales(), llamarModelo: async () => ({ text: "ok", steps: [] }) as any });
+  ok(cCarrito.tipo === "agente", "«cancela la tostadora» (carrito) NO se toma como cancelar un pedido");
+
+  // ---------- Punto 3: cotizaciones por código con arm.cotizarCarrito (sin modelo) ----------
+  const cotA = await cotizarPorCodigo({ tenantId: TENANT, texto: "¿Cuánto me saldría el rotomartillo SDS Plus con delivery a zona norte?" });
+  ok(!!cotA && /1450/.test(cotA.texto) && /persona/i.test(cotA.texto) && !/Total: Bs/.test(cotA.texto) && cotA.montos.join() === "1450", `cotización con delivery: da solo el subtotal 1450 y avisa que el envío lo cotiza una persona («${cotA?.texto.slice(0, 90)}»)`);
+  const cotR = await cotizarPorCodigo({ tenantId: TENANT, texto: "¿Cuánto saldría el rotomartillo SDS Plus si lo recojo en tienda?" });
+  ok(!!cotR && /Total: Bs 1450/.test(cotR.texto), "cotización con recojo: total = subtotal");
+  const cotSinZona = await cotizarPorCodigo({ tenantId: TENANT, texto: "¿Cuánto me saldría el rotomartillo SDS Plus con delivery?" });
+  ok(!!cotSinZona && cotSinZona.montos.join() === "1450", "delivery sin zona: se responde igual (subtotal; el envío se cotiza después del pago)");
+  const cotNoEsPregunta = await cotizarPorCodigo({ tenantId: TENANT, texto: "Quiero el rotomartillo SDS Plus con delivery a zona norte, armen el pedido" });
+  ok(cotNoEsPregunta === null, "una orden de armar pedido NO es una cotización");
+  // Envío por cotizar: nunca se inventa el costo ni el total
+  await db.delete(schema.zonasEnvio).where(eq(schema.zonasEnvio.tenantId, TENANT));
+  const cotExt = await cotizarPorCodigo({ tenantId: TENANT, texto: "¿Cuánto me saldría el rotomartillo SDS Plus con delivery a mi casa?" });
+  ok(!!cotExt && /persona/i.test(cotExt.texto) && /1450/.test(cotExt.texto) && !/Total: Bs/.test(cotExt.texto) && cotExt.montos.join() === "1450", "envío por cotizar: da el subtotal, avisa que una persona cotizará y NO inventa envío ni total");
+  const resExt = await procesarMensaje({ tenantId: TENANT, resourceId: `${TENANT}:cli-cot-ext`, threadId: "t-cot-ext", texto: "¿Cuánto me saldría el rotomartillo SDS Plus con delivery a mi casa?" });
+  ok(resExt.tipo === "codigo" && /persona/i.test(resExt.texto), "pipeline: la cotización con envío por cotizar la responde el código (sin modelo)");
+
   console.log(fallos ? `\n${fallos} fallo(s)` : "\nTodo OK");
   process.exitCode = fallos ? 1 : 0;
 }
-main().catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => pool.end());
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await pool.end();
+    process.exit(process.exitCode ?? 0);
+  });

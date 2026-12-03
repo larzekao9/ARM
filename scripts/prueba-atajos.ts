@@ -1,12 +1,13 @@
 // Pruebas de atajos (caché), router de modelos y registro de uso. Uso: npm run prueba:atajos (usa la base, sin modelo)
+import "./_arm-local";
 import { eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { detectarAtajo, responderAtajo } from "../src/mastra/atajos";
-import { nombreDeModelo, resolveModel } from "../src/mastra/model";
-import { procesarMensaje } from "../src/mastra/pipeline";
-import { elegirNivel } from "../src/mastra/router";
-import { herramientasDe, registrarUso, resumenDeUso, tokensDe } from "../src/mastra/uso";
-import { crearNegocioYCuenta } from "../src/panel/cuentas";
+import { db, pool, schema } from "../arm/src/models/db";
+import { detectarAtajo, responderAtajo } from "../agente/src/mastra/atajos";
+import { nombreDeModelo, resolveModel } from "@nova/comun/model";
+import { procesarMensaje } from "../agente/src/mastra/pipeline";
+import { elegirNivel } from "../agente/src/mastra/router";
+import { herramientasDe, registrarUso, resumenDeUso, tokensDe } from "../agente/src/mastra/uso";
+import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

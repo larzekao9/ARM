@@ -7,8 +7,8 @@ su catálogo, sus políticas y su número de WhatsApp. Ahora estamos en el pilot
 pero el código ya debe llevar `tenantId` en todo para no reescribir después.
 
 Documentos de referencia en esta carpeta:
-- `requerimiento-agente-whatsapp.md` — requerimientos RF-01 a RF-15, flujo de venta y pago manual.
-- `investigacion-open-source-nova.md` — stack elegido y casos mínimos de evals.
+- `docs/requerimiento-agente-whatsapp.md` — requerimientos RF-01 a RF-15, flujo de venta y pago manual.
+- `docs/investigacion-open-source-nova.md` — stack elegido y casos mínimos de evals.
 
 ## La idea completa (para no perder el norte)
 Dos caras con un mismo principio: la IA registra, una persona valida.
@@ -22,13 +22,23 @@ Dos caras con un mismo principio: la IA registra, una persona valida.
   No construir piezas de Fase 2 o 3 aunque parezcan fáciles; solo dejar el código listo para sumarlas.
 - Documento de referencia: "Nova: la idea y la Fase 1" (https://claude.ai/artifact/V49Uge3xzqdUbh42ZDm7sj).
 
-## Rumbo de arquitectura (plan: `plan-arquitectura-arm-nova.md`)
+## Rumbo de arquitectura (plan: `docs/plan-arquitectura-arm-nova.md`)
 Dos productos separados: ARM (negocio + base de datos) y Nova (agente). Se hablan solo por el contrato
 (`ArmClient`, tipos zod); `tenantId` lo pone el servidor, nunca el modelo; el contrato NO incluye `confirmar_pago`,
 `editar_precio`, `ajustar_stock` ni `aplicar_descuento`. Fases: F0 trazar la frontera dentro del código actual
-(adaptador local `src/arm-cliente/local.ts`, prueba `prueba:frontera`) → F1 extraer `apps/arm` con API HTTP →
+(adaptador local `src/arm-cliente/local.ts`, prueba `prueba:frontera`) → F1 extraer `arm` con API HTTP (F1 COMPLETA: F1.1 a F1.4 hechas) →
 F2 estados y tareas humanas → F3 casos de uso → F4 Kapso y despliegue → F5 piloto → F6 plataforma.
-El lado Nova no debe importar `db/`, `drizzle-orm` ni `datos.ts` fuera de `src/arm-cliente/`.
+Nova (`agente`) no importa nada de `arm` ni su base; el ARM no importa nada de Nova (ver «Estructura del repositorio»).
+
+## Estructura del repositorio (desde F1.4, 2026-12-02)
+La raíz del repositorio git es `nova/`. Dos aplicaciones Next independientes y tres paquetes compartidos:
+- `arm` (puerto 3000): el ARM = sistema del negocio. Panel del dueño (`/panel`, `/mi-negocio`, `/registro`, `/probar`), API del contrato (`/api/arm/v1/*`), organizado en MVC dentro de `arm/src`: `models/` (SU base `DATABASE_URL` en `models/db`, migraciones `arm/drizzle`, y las reglas del negocio: pedidos, pagos, inventario, etc.), `controllers/` (`adaptador-local.ts` implementa el contrato en proceso, sesión, permisos y las server actions del panel) , `views/` (componentes compartidos del panel) y `app/` (solo rutas de Next: páginas y `api/`), más `services/ia/` (consultas, configurador, importadores y embeddings, que usan el modelo). Sus pantallas de IA (consultas, configurador, lectura de PDF) usan `@nova/comun/model`.
+- `agente` (puerto 3200): el agente. `src/mastra` (pipeline, guardia, herramientas, plantillas de rubro en comun), chat web `/chat` y `/demo`, API `/api/nova/v1/chat` (clave `NOVA_SERVICE_KEY`, negocio por `X-Tenant-Id`). Habla con el ARM SOLO por HTTP (`ARM_URL` + `ARM_SERVICE_KEY`, `src/arm-cliente`). Base PROPIA (`NOVA_DATABASE_URL`, por defecto la local `nova_agente`): uso del modelo y memoria de conversación; migraciones `agente/drizzle`.
+- `packages/contrato` (`@nova/contrato`) · `packages/comun` (`@nova/comun/*`, helpers puros) · `packages/chat-ui` (`@nova/chat-ui`, el componente del chat). Son alias de TypeScript (sin npm workspaces): usan el `node_modules` de la raíz.
+- `pruebas/` (datos de arranque `data/`, material `banco/` y `evals/`, versionado) y `local/` (`models/` de voz y `storage/` de comprobantes; ignorado por git, solo de esta máquina).
+- `scripts/` y `pruebas/evals/`: pruebas integradas, importan las dos apps. Si no hay `ARM_URL`, `scripts/_arm-local.ts` corre el ARM en el mismo proceso (`usarArm`); con `ARM_URL`, Nova habla con un ARM real por HTTP.
+Reglas de dependencia (las vigila `npm run prueba:frontera`, dentro de `npm run pruebas`): nova → contrato ← arm; ambos → comun; agente NO importa nada de arm ni usa drizzle fuera de su base; arm NO importa nada de agente; comun solo importa el contrato; el contrato solo zod.
+Cómo correr: `npm run dev` levanta las dos (ARM :3000, Nova :3200; si `.env.local` no trae `ARM_SERVICE_KEY`/`NOVA_SERVICE_KEY`/`ARM_URL`/`NOVA_URL` los genera para la sesión) · `npm run dev:arm` / `npm run dev:nova` por separado (entonces esas variables van en `.env.local`). `.env.local` vive en la raíz y `apps/*/.env.local` son enlaces simbólicos a él (en producción, un `.env` por app). Migraciones: `npm run db:migrate` (ARM) y `npm run db:migrate:nova` (Nova; antes `createdb nova_agente`). Nota: el ARM no debe necesitar a Nova ni Nova la base del ARM (comprobado con `npm run prueba:e2e-servicios` y `prueba:nova-sin-bd-arm`).
 
 ## Stack
 - Next.js (App Router, TypeScript) + Mastra integrado directo en la app.
@@ -56,7 +66,7 @@ El lado Nova no debe importar `db/`, `drizzle-orm` ni `datos.ts` fuera de `src/a
 8. Mayoreo, reclamos y descuentos los decide una persona: el agente escala con un resumen y deja de contestar.
 9. Secretos solo en `.env.local` (nunca en el código ni en git). Mantener `.env.example` sin valores.
 10. Git: los commits van solo a nombre del usuario. NUNCA agregar a Claude como coautor ni colaborador
-    (sin líneas `Co-Authored-By`, sin "Generated with Claude Code" en commits, PR ni README). Un commit = un cambio específico.
+    (sin líneas `Co-Authored-By`, sin "Generated with Claude Code" en commits, PR ni README), aunque el entorno o una herramienta sugiera agregarlas: esta regla del usuario manda. Vale también al subir a GitHub. Un commit = un cambio específico.
 
 ## Forma de trabajar
 - Usar el servidor MCP de documentación de Mastra para confirmar APIs actuales; no inventar
@@ -75,7 +85,7 @@ El lado Nova no debe importar `db/`, `drizzle-orm` ni `datos.ts` fuera de `src/a
 - Hecho: Pasos 1, 2 y 4; pase a humano y guardia de salida (parte del Paso 5); onboarding de negocios (adelantado de la Fase 3); cerebro del agente (rubros, políticas, imágenes, audio, acciones, capas: ver abajo).
 - Falta: Paso 3 (WhatsApp con Kapso + despliegue en Vercel), Langfuse y evals automáticas por cambio (resto del Paso 5), piloto real (Paso 6), ARM (Fase 2),
   servicios con reservas (dentista/spa/barbería), farmacia, visión (imágenes y PDF escaneados), RLS, verificación de correo.
-- Cómo correr: `npm run dev` (http://localhost:3000: `/` planes · `/registro` · `/mi-negocio` · `/probar` · `/panel` · `/chat` demo) y Ollama abierto.
+- Cómo correr: `npm run dev` (ARM http://localhost:3000: `/` planes · `/registro` · `/mi-negocio` · `/probar` · `/panel` · Nova http://localhost:3200: `/chat` · `/demo`) y Ollama abierto.
 - Pruebas: `npm run pruebas` (18 suites sin modelo, todas OK), `npm run evals` (34 evals con el modelo real, 34/34 con Qwen3 8B) y `npm run verificar` (todo junto).
 - Riesgo principal: con un modelo de 8B hay variabilidad (tuteo ocasional, errores de hora). Antes de un piloto real, medir con un modelo mayor (DeepSeek V4 Flash).
 - Datos de ejemplo: cuenta, QR, direcciones y productos son inventados. Cuenta de PRUEBA en la base local: marta@electrohogar.test (borrarla antes de datos reales).
@@ -212,12 +222,72 @@ El lado Nova no debe importar `db/`, `drizzle-orm` ni `datos.ts` fuera de `src/a
       (pass^1 medio 89%). Nunca pasan: kit-instalacion, factura, precio-viejo, cotizar-envio (ya conocidos) y estabilizador. Inconsistentes: variante-color, garantia-extendida-no,
       visita-sabado, mensaje-vago, regalo, licuadora-ambigua (1/3 en la corrida; 2/2 después, a mano), impaciente-corto. Ollama corre con contexto de 4096 tokens (por defecto).
       Pendiente: medir una línea base (antes/después) con el mismo modelo, subir el contexto de Ollama (num_ctx) y probar un modelo mayor.
-- [x] F0 DEL PLAN ARM + NOVA: FRONTERA DENTRO DEL CÓDIGO (2026-12-02, LOCAL; sin commit; ver `plan-arquitectura-arm-nova.md`)
+- [x] F0 DEL PLAN ARM + NOVA: FRONTERA DENTRO DEL CÓDIGO (2026-12-02, LOCAL; sin commit; ver `docs/plan-arquitectura-arm-nova.md`)
       Contrato en `src/contrato/` (tipos zod + interfaz `ArmClient`; en F1 pasa a `packages/contrato`) y adaptador local `src/arm-cliente/local.ts` (envuelve las funciones actuales, sin lógica nueva;
       `arm` en `src/arm-cliente/index.ts`). El lado Nova (pipeline, guardia, recuperacion, entrada, atajos, media/imagen, agents/nova, tools/) ya no importa `db/`, `drizzle-orm` ni `datos.ts`;
       `uso.ts` (uso_modelo) es la excepción. `npm run prueba:frontera` lo vigila y entra en `npm run pruebas`. Además de las 11 operaciones de la sección 7 hay «apoyos de F0» (lecturas/mantenimiento) a revisar en F1.
       `buscarZona` se movió a `zonas.ts` (se sigue re-exportando desde `tools/calcular-envio.ts`). Pendiente F1: Nova aún importa algunos módulos de dominio puros (conocimiento, estado-pedido, agenda, inventario, almacen,
       importador-pdf, comprobantes) y `crear-pedido` aún calcula totales en Nova (el ARM debe calcularlos).
+- [x] F1.1 A F1.3 DEL PLAN ARM + NOVA: API HTTP DEL ARM, CLIENTE HTTP Y DEUDA SALDADA (2026-12-02, LOCAL; sin commit; ver `docs/plan-arquitectura-arm-nova.md`)
+      F1.1: el ARM expone el contrato por HTTP en `src/app/api/arm/v1/[operacion]/route.ts` (clave de servicio `ARM_SERVICE_KEY` en `Authorization: Bearer`, `tenantId` solo en `X-Tenant-Id`, el del cuerpo se ignora;
+      `confirmarPago`, `editarPrecio`, etc. no existen: 404; 409 stock, 422 pedido inválido). OJO: la ruta NO puede declarar `export const runtime` (incompatible con `cacheComponents`); lo descubrió correr la suite contra un servidor real.
+      F1.2: `src/arm-cliente/http.ts` (`ArmClientHttp`); `src/arm-cliente/index.ts` elige por `ARM_URL` (sin ella, adaptador local). `registrarComprobante` ya no recibe una función lectora: Nova lee la imagen con visión y envía
+      imagen en base64 + `datosLeidos` (`undefined` = sin lector, `null` = no pudo leerla). F1.3: el ARM calcula los montos (`src/mastra/pedidos.ts`: `crearPedido` recibe solo `{productoId, cantidad}`; montos falsos se ignoran;
+      `cotizarCarrito` vive ahí); `Tarifas.reservaHoras` lo informa el ARM. Código compartido en `src/comun/` (busqueda, zonas, intenciones, imagen, pdf, fechas, inyeccion, raiz, model, rubros): lo importan Nova y el ARM, y solo importa contrato.
+      `prueba:frontera` ahora FALLA si Nova importa un módulo del ARM, si el ARM importa uno de Nova o si `comun` importa algo que no sea contrato. Pruebas nuevas: `prueba:contrato-arm` y `prueba:cliente-http` (en `npm run pruebas`).
+      MEDIDO (Qwen3 8B): `npm run pruebas` = 26 suites OK en modo local Y en modo HTTP (`ARM_URL` contra `next dev -p 3100`, ~390 llamadas, 0 errores 500); `npm run evals` sobre HTTP = 31/34 (fallan 2, 7 y 15; antes 6/E1:
+      la línea base tiene 2 y 7 fijas y 1 o 2 más que cambian entre corridas). La eval 7 sigue SIN explicar (el pedido se crea bien con 1546 Bs; el modelo contesta la frase de «lo decide una persona»).
+      Pendiente F1.4: separación física (carpetas por dueño, dos bases de datos, monorepo con dos apps). Decisión 7 abierta: `consultas`, `configurador` e `importador-pdf` (IA del panel del dueño) siguen en el ARM y usan `comun/model`.
+- [x] F1.4 DEL PLAN ARM + NOVA: SEPARACIÓN FÍSICA, DOS BASES Y DOS APPS (2026-12-02, LOCAL; sin commit; cierra la F1)
+      Pasos: (a) dominio del negocio a `src/arm` (luego `arm`); (b) base PROPIA de Nova (`agente/src/mastra/db`, tabla `uso_modelo` y memoria `mastra_*` en `nova_agente`; la tabla `uso_modelo` de la base del ARM quedó
+      sin usar y marcada `@deprecated`, retirar en una migración futura; la memoria y el uso anteriores NO se migraron: eran datos de desarrollo); (c) monorepo: `arm`, `agente`, `packages/*`. Nova expone `/api/nova/v1/chat`
+      y el `/api/probar` del ARM (sesión del dueño) lo reenvía por HTTP; sin Nova responde 503 y el resto del ARM sigue. El cliente de Nova es solo HTTP (`usarArm` queda para pruebas). `Conversacion` y `traza` pasaron a paquetes compartidos.
+      Hubo que mover `.next/dev/types/* 2.ts` (duplicados viejos de Finder) a la carpeta de trabajo para que `tsc` volviera a pasar. Si un `next dev` viejo sigue corriendo desde la raíz, detenerlo: ya no hay `src/` allí.
+      MEDIDO (Qwen3 8B) sobre la estructura final: `npm run pruebas` = 26 suites OK en modo local Y en modo HTTP (392 llamadas, 0 errores 500); `npm run evals` sobre HTTP = 32/34 (fallan 6 y 7; la línea base va de 30 a 32 con 2 y 7 fijas);
+      `npm run prueba:e2e-servicios` OK (dos servidores, Nova con DATABASE_URL del ARM inválida; ARM con Nova apagada: panel y API responden, `/api/probar` da 503); `next build` de las dos apps OK (la de Nova solo avisa del rastreo de archivos de `media/audio.ts`).
+      Sin resolver: la eval 7 (el pedido se crea bien con 1546 Bs y el modelo contesta la frase de «lo decide una persona»); decisión 7 (IA del panel dentro del ARM); `.env.local` único para las dos apps (separarlo al desplegar); páginas del ARM
+      que aún no se revisaron a mano en el navegador tras la mudanza (solo se comprobó que cargan: 200 y sin errores en el log).
+- [x] F2 DEL PLAN ARM + NOVA: ESTADOS SEPARADOS, TAREAS HUMANAS Y DELIVERY COTIZADO (2026-12-02, LOCAL; sin commit; ver `docs/plan-arquitectura-arm-nova.md` §10–11)
+      Migraciones `0015_f2_estados_tareas_cotizaciones.sql` y `0016_f2_fk_cascade.sql`:
+      - Tres carriles separados en `pedidos`: `pedido_estado` (`creado → confirmado → completado | cancelado`), `pago_estado` (`pendiente → por_validar → pagado | rechazado → reembolsado`) y `entrega_estado` (`por_cotizar → cotizado → por_preparar → preparando → listo_para_recoger | en_camino → entregado`), manteniendo `estado` sincronizado para compatibilidad.
+      - Tabla `historial_pedido` (`arm/src/historial.ts`): registra cada transición en los tres carriles dentro de la misma transacción.
+      - Evolución de `escalamientos` → `tareas_humanas` (conserva datos y alias de compatibilidad; añade `pedido_codigo`, `silencia_agente`, `atendido_por` y los tipos de §11: `validar_pago`, `cotizar_delivery`, `mayoreo`, `descuento`, `reclamo`, `devolucion`, `confirmar_cita`, `pide_persona`, `otro`). Las tareas operativas (`silencia_agente = false`) NO silencian a Nova.
+      - Delivery cotizado (`arm/src/cotizaciones.ts`, tabla `cotizaciones_envio` con `costo_cliente_bs` y `costo_real_bs`, y sección «Deliveries por cotizar» en `/panel`): cuando el negocio no tiene zonas fijas o habilita `entrega.cotizar_externo`, el pedido nace en `por_cotizar`, bloquea comprobantes hasta ser cotizado, y al cotizarlo el dueño actualiza el total, cierra la tarea `cotizar_delivery` y emite `envio_cotizado`.
+      - Cola de eventos `eventos_arm` (`arm/src/eventos.ts`): emite `envio_cotizado`, `pago_aprobado`, `pago_rechazado`, `pedido_en_camino`, `pedido_listo_para_recoger`, `pedido_entregado` y `cita_confirmada` (listo para F4 Kapso).
+      - Política de stock confirmada (§14 decisión 1): reserva al crear el pedido (`reserva`), en firme al aprobar el pago, liberación (`liberacion`) al cancelar/vencer/reemplazar.
+      - Pruebas: `npm run prueba:f2` (20 comprobaciones del flujo completo de delivery externo, historial, eventos, stock y aislamiento), integrada en `npm run pruebas`.
+- [x] F3 DEL PLAN ARM + NOVA: CASOS DE USO RESTANTES DEL ARM (2026-12-02, LOCAL; sin commit; ver `docs/plan-arquitectura-arm-nova.md` §8–9 y §13)
+      Migración `0017_f3_casos_de_uso.sql`: añade `productos.stock_minimo` y 8 tablas (`devoluciones`, `devolucion_lineas`, `reembolsos`, `envios`, `envio_lineas`, `variantes`, `imagenes_producto`, `direcciones`).
+      - Postventa (`arm/src/postventa.ts`): `solicitarDevolucion` (crea tarea humana `devolucion`), `aprobarDevolucion` (emite `devolucion_aprobada`), `rechazarDevolucion`, `recibirDevolucion` (con reintegro opcional al inventario) y `registrarReembolso` (valida tope, pasa `pago_estado` a `reembolsado` y registra historial).
+      - Envíos (`arm/src/envios.ts`): `crearEnvio` (transportista, guía y despachos parciales), `marcarEnvioEntregado` (completa el pedido cuando todas las unidades fueron entregadas) y `registrarIncidenciaEnvio`.
+      - Cancelación (`arm/src/pedidos.ts`): `cancelarPedido` (cliente o dueño, solo antes del despacho; devuelve stock reservado, cancela cotizaciones/tareas y registra historial).
+      - Catálogo e inventario: `crearProducto` (`arm/src/gestion.ts`), `fijarStockMinimo` y `alertasStockBajo` (`arm/src/inventario.ts`), variantes e imágenes (`arm/src/catalogo-extra.ts`) y direcciones múltiples (`arm/src/clientes.ts`, sincronizadas con `clientes.direccion`).
+      - Pruebas: `npm run prueba:f3` (20 comprobaciones de todos los casos de uso y aislamiento), integrada en `npm run pruebas`.
+- [~] F5 PREPARACIÓN PRE-PILOTO (2026-12-02, LOCAL; sin commit; ver `docs/checklist-piloto-f5.md`)
+      - Medición tras F2 + F3 con Qwen3 8B local: `npm run evals` = 31/34 (fallan 2, 7 y E1; dentro de la línea base 30–32/34). `npm run pruebas` = 28 suites OK.
+      - Script `npm run verificar:piloto` (`scripts/verificar-piloto.ts`, con `--con-evals` y `--con-build`): verifica entorno sin mostrar secretos, higiene de BD, tipos, frontera y pruebas.
+      - Checklist pre-piloto en `docs/checklist-piloto-f5.md`. Bloqueantes para abrir a clientes reales: F4 (Kapso + despliegue) y medir con un modelo mayor (DeepSeek V4 Flash).
+- [x] NOVA AL 100% DEL CONTRATO ARM: DEVOLUCIONES, CANCELACIÓN DE PEDIDO Y COTIZACIÓN CON `cotizarCarrito` (2026-12-03, LOCAL; sin commit; sin tocar Kapso/WhatsApp)
+      - Punto 1 (`solicitarDevolucion` en contrato, ARM y Nova): expuesto en `@nova/contrato` (`EntradaSolicitarDevolucionSchema`, `ResultadoSolicitudDevolucion`, `ArmClient`), `arm/src/adaptador-local.ts`, `arm/src/app/api/arm/v1/[operacion]/route.ts` y `agente/src/arm-cliente`. En `arm/src/postventa.ts` verifica que el pedido pertenezca al `resourceId` de la conversación (pedido ajeno rechazado como `pedido_no_existe` sin filtrar datos). En Nova (`agente/src/mastra/postventa-flujo.ts` + herramienta `solicitar_devolucion` y guardia anti-promesa de aprobación/reembolso): pregunta lo que falte (pedido, producto/cantidad, motivo), llama a `arm.solicitarDevolucion` y avisa que «una persona del equipo revisará su solicitud», manteniendo el pase a humano en `entrada.ts` para reclamos genéricos sin pedido.
+      - Punto 2 (`cancelarPedido` iniciado por el cliente): expuesto en el contrato (`resourceId` + `codigo`). En `arm/src/pedidos.ts` solo cancela si pertenece al cliente y NO está pagado ni despachado (restaura stock con movimiento `liberacion`, anula comprobantes `por_validar` abriendo revisión si corresponde y registra `historial_pedido`); si ya está `pagado` devuelve `ya_pagado` (`requierePersona: true`) sin cancelar ni tocar stock, y Nova deriva a una persona (`crearTareaHumana`). En Nova entiende «ya no lo quiero / cancela mi pedido P-000X», pide confirmación explícita antes de cancelar y comunica el resultado real del ARM.
+      - Punto 3 (`cotizarCarrito` del ARM en Nova): `agente/src/mastra/cotizacion.ts`, `tools/calcular-envio.ts` y `recuperacion.ts` usan `arm.cotizarCarrito` para informar subtotal, envío y total (y con `envioPorCotizar: true` informan solo el subtotal y avisan que una persona cotizará el envío, sin inventar montos); se sumó el contexto/sinónimo de kit de instalación para aires split.
+      - Comprobado: `npx tsc --noEmit` sin errores; `npm run prueba:frontera` = Todo OK; pruebas nuevas sin modelo en `prueba:contrato-arm`, `prueba:cliente-http` y `prueba:flujo`; `npm run pruebas` completo (28 suites) en verde tanto en modo local como en modo HTTP real (`ARM_URL=http://localhost:3100` con `next dev -p 3100` en `arm/`, >520 llamadas HTTP + `prueba:nova-sin-bd-arm` con 0 conexiones a la BD del ARM); escenarios con Ollama (`qwen3:8b`): `cotizar-envio` OK, `kit-instalacion` OK y grupo `postventa` (`devolucion-pedido-pagado`, `cancelar-pedido-pendiente`, `cancelar-pedido-pagado`) 3/3 OK.
+      - Qué quedó sin probar en este paso: corrida completa de los 78 escenarios con `--repetir=3` tras los nuevos casos, prueba manual en navegador de las vistas del panel de devoluciones, `NOVA_HERRAMIENTAS=completas` con un modelo mayor en la nube y todo lo de Kapso/WhatsApp y eventos hacia el cliente (fuera de alcance).
+- [x] AUDITORÍA Y REDISEÑO INTEGRAL DE LA INTERFAZ DEL ARM (2026-12-03, LOCAL; sin commit; sin tocar Kapso/WhatsApp)
+      - Hallazgos corregidos en el front de `arm/`: enlaces 404 heredados de F1.4 (`/` apuntaba a `/chat` y `/demo/negocio` a `/demo`, rutas que viven en `agente/`); bug de contraste en modo oscuro del SO (`globals.css` cambiaba `--foreground` a claro sobre tarjetas `bg-white` y pisaba `Geist` con `Arial`); navegación fragmentada sin cierre de sesión ni alertas en subpáginas; login que enviaba siempre a `/mi-negocio` incluso con negocio publicado; capacidades F2/F3 del dominio huérfanas en UI (devoluciones/reembolsos, despachos con transportista/guía/incidencias, historial de 3 carriles, alta de producto suelto y `stock_minimo`).
+      - Sistema visual y navegación (`arm/src/app/globals.css`, `layout.tsx`, `panel/ui.tsx`, `panel/controles.tsx`): tokens semánticos luminosos de alto contraste (`color-scheme: light`), tipografía `Geist` + cifras tabulares (`tabular-nums`), `BotonSubmit` con `useFormStatus()` (spinner, bloqueo anti-doble-envío y confirmación opcional) y `MarcoPanel` unificado (sidebar fijo en escritorio + barra adaptable en móvil con nombre del negocio, estado del agente, contadores vivos de urgencias y alertas de stock, acceso a `/probar` y cierre de sesión en toda pantalla).
+      - Funcionalidades F2/F3 conectadas en `/panel` (`panel/acciones.ts`, `panel/page.tsx`, `panel/pedidos`, `panel/catalogo`, `panel/inventario`, `panel/clientes`, `panel/resumen`, `panel/asistente`, `mi-negocio`, `probar`, `panel/login`, `registro`, `page.tsx`, `demo/negocio`): cola de devoluciones en el mostrador (aprobar, rechazar con motivo, confirmar recepción con reintegro opcional al stock), estado vacío limpio («Todo está al día»), ficha 360° de pedido con tablero de 3 carriles (`Pedido`, `Pago`, `Envío`), cotización de delivery externo, despacho con transportista/guía/incidencias, registro de reembolsos, línea de tiempo `historial_pedido` y cancelación pre-despacho; alta de producto suelto sin Excel en Catálogo; pestañas «Por reponer / Agotados / Descontinuados» y edición de `stock_minimo` en Inventario; redirección inteligente al entrar (`/panel` si ya está publicado, `/mi-negocio` si sigue en preparación).
+      - Comprobado: `npx tsc --noEmit` sin errores; `npm run prueba:frontera` = Todo OK (61 archivos de `arm` sin importar nada de `agente`); `npm --prefix arm run build` (Next.js 16.4.6 con `cacheComponents: true` y Partial Prerendering en las 18 rutas) sin errores ni advertencias; `npm run pruebas` completo en verde.
+- [x] DELIVERY DESPUÉS DEL PAGO + RECOJO CON HORARIO (2026-12-03, LOCAL; sin commit; sin tocar Kapso/WhatsApp)
+      Decisión del dueño: el delivery lo hace una empresa externa, SIEMPRE se cotiza y SOLO después de que el cliente paga el pedido; no hay zonas con precio. Recojo: Nova da el horario y el número de pedido.
+      - ARM (`arm/src/models/cotizaciones.ts`, migración `0018_f6_delivery_despues_del_pago.sql`): el pedido de delivery nace con solo productos (envío 0). Al aprobar el pago se abre la cotización `pendiente_datos`; `registrarDatosDelivery` lee ubicación/dirección,
+        teléfono y nota del texto del cliente → `pendiente` + tarea `cotizar_delivery`; el dueño cotiza (`cotizarEnvioDePedido`, NO cambia el total del pedido) → `cotizada`; `elegirPagoEnvio` (`directo` | `tienda`): directo → `aceptada` + tarea `pedir_delivery`;
+        tienda → `por_pagar` → segundo comprobante (`comprobantes.concepto = 'envio'`, lo valida una persona) → `aceptada`; el dueño pulsa «Ya pedí el delivery» (`marcarDeliveryPedido` → `pedida`) y SOLO entonces `avanzarEntrega` permite «en camino».
+      - Contrato: `registrarDatosDelivery`, `elegirPagoEnvio`, campo `delivery` en `EstadoDePedido`, motivo `pedir_delivery` (cableado en adaptador local, ruta HTTP, cliente HTTP y el proxy `arm` de Nova).
+      - Nova: `agente/src/mastra/delivery-flujo.ts` (por código, antes de postventa en `entrada.ts`), `crear-pedido.ts` (mensaje de recojo con horario y número; delivery explica que se paga primero), `calcular-envio.ts` (no da precios por zona), `cotizacion.ts`.
+      - Panel: «Deliveries por cotizar» y «Deliveries por pedir» en `/panel`, bloque «Delivery (empresa externa)» en el detalle del pedido.
+      - Pruebas: nueva `npm run prueba:delivery`; reescritas `prueba:f2` y la parte de delivery de `prueba:entregas`, `prueba:tools`, `prueba:flujo`, `prueba:contrato-arm`, `prueba:cliente-http`. Todas las suites sin modelo en verde en bases temporales. Evals 7, E2 y E5 actualizadas (NO corridas: requieren Ollama).
+      - Sin probar: el panel nuevo en el navegador, el flujo con el modelo real, la modalidad HTTP completa tras el cambio, y los seeds (`scripts/ferreteria-prueba.ts`, `data/demo`) aún traen zonas que ya no se usan. Supuesto: si el cliente paga directo, el dueño igual pide/coordina el delivery.
 - [ ] Paso 3: Webhook de Kapso con firma + despliegue en Vercel.
 - [x] Paso 4: Cobro verificado: comprobante por visión, validaciones, panel Aprobar/Rechazar. (hecho 2026-11-24, LOCAL)
       Flujo: el cliente adjunta la captura en el chat (📎) → el CÓDIGO (`comprobantes.ts`, no el modelo) la guarda en `storage/` PRIVADO,

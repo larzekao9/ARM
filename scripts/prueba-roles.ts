@@ -1,9 +1,9 @@
 // Pruebas de roles (solo DUEÑO y ADMINISTRADOR; no hay vendedores). Uso: npm run prueba:roles (usa la base, sin modelo)
 import { eq } from "drizzle-orm";
-import { db, pool, schema } from "../src/db";
-import { crearNegocioYCuenta, verificarCuenta } from "../src/panel/cuentas";
-import { esRol, puede, ROLES, type Accion } from "../src/panel/permisos";
-import { crearToken, leerToken } from "../src/panel/sesion";
+import { db, pool, schema } from "../arm/src/models/db";
+import { crearNegocioYCuenta, verificarCuenta } from "../arm/src/models/cuentas";
+import { esRol, puede, ROLES, type Accion } from "../arm/src/controllers/permisos";
+import { crearToken, leerToken } from "../arm/src/controllers/sesion";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

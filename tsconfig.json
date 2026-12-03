@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2017",
-    "lib": ["dom", "dom.iterable", "esnext"],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,
@@ -19,16 +23,41 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@nova/contrato": [
+        "./packages/contrato/src/index.ts"
+      ],
+      "@nova/contrato/*": [
+        "./packages/contrato/src/*"
+      ],
+      "@nova/comun/*": [
+        "./packages/comun/src/*"
+      ],
+      "@nova/chat-ui": [
+        "./packages/chat-ui/src/conversacion.tsx"
+      ],
+      "@/*": [
+        "./arm/src/*",
+        "./agente/src/*"
+      ]
     }
   },
   "include": [
-    "next-env.d.ts",
-    "**/*.ts",
-    "**/*.tsx",
-    ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts",
-    "**/*.mts"
+    "scripts/**/*.ts",
+    "pruebas/evals/**/*.ts",
+    "arm/src/**/*.ts",
+    "arm/src/**/*.tsx",
+    "agente/src/**/*.ts",
+    "agente/src/**/*.tsx",
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.tsx",
+    "arm/next-env.d.ts",
+    "agente/next-env.d.ts",
+    "arm/.next/types/**/*.ts",
+    "arm/.next/dev/types/**/*.ts",
+    "agente/.next/types/**/*.ts",
+    "agente/.next/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules"
+  ]
 }

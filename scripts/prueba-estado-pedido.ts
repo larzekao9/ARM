@@ -1,11 +1,12 @@
 // Pruebas de «¿cómo va mi pedido?» y de la guardia de pago confirmado. Uso: npm run prueba:estado (usa la base, sin modelo)
+import "./_arm-local";
 import { eq } from "drizzle-orm";
-import { asegurarCategoria } from "../src/mastra/categorias";
-import { db, pool, schema } from "../src/db";
-import { construirInstrucciones, herramientasCompletas, nova } from "../src/mastra/agents/nova";
-import { contextoEstadoPedido, pareceConsultaDeEstado, pedidosDeCliente } from "../src/mastra/estado-pedido";
-import { decidir } from "../src/mastra/guardia";
-import { crearNegocioYCuenta } from "../src/panel/cuentas";
+import { asegurarCategoria } from "../arm/src/models/categorias";
+import { db, pool, schema } from "../arm/src/models/db";
+import { construirInstrucciones, herramientasCompletas, nova } from "../agente/src/mastra/agents/nova";
+import { contextoEstadoPedido, pareceConsultaDeEstado, pedidosDeCliente } from "../arm/src/models/estado-pedido";
+import { decidir } from "../agente/src/mastra/guardia";
+import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };

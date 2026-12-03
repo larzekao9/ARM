@@ -1,5 +1,5 @@
 // Pruebas de validación de lo que configura el dueño (sin base de datos). Uso: npm run prueba:configuracion
-import { armarUbicacion, coordenadasDeEnlace, enlaceDeMapaValido, horarioATexto, horarioVacio, idDeZona, limpiarTexto, validarHorario, validarMetodosPago, validarZonas, type Horario } from "../src/mastra/configuracion";
+import { armarUbicacion, coordenadasDeEnlace, enlaceDeMapaValido, horarioATexto, horarioVacio, idDeZona, limpiarTexto, validarHorario, validarMetodosPago, armarPagos, validarZonas, type Horario } from "../arm/src/models/configuracion";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };
@@ -54,6 +54,19 @@ ok(idDeZona("Zona Norte (Av. Banzer)") === "zona-norte-av-banzer", "id de zona e
 // --- limpieza de texto ---
 ok(limpiarTexto("Hola\n\n  mundo\u0000\u0007", 50) === "Hola mundo", "limpia saltos y caracteres de control");
 ok(limpiarTexto("x".repeat(500), 100).length === 100, "acota el largo");
+
+// --- formas de pago: solo QR (titular + cuenta) o efectivo ---
+{
+  const a = armarPagos({ qr: true, titular: "Mi Negocio S.R.L.", cuenta: "123-456-7890", efectivo: true });
+  ok(a.ok && a.metodos.length === 2 && a.destinatarios[0] === "Mi Negocio S.R.L." && a.cuentaQr?.numero === "123-456-7890", "QR con titular y cuenta + efectivo");
+  ok(a.ok && /Cuenta N\.º 123-456-7890/.test(a.metodos[0].detalle), "el detalle para el cliente incluye la cuenta");
+  const b = armarPagos({ efectivo: true });
+  ok(b.ok && b.metodos.length === 1 && b.destinatarios.length === 0, "solo efectivo no necesita cuenta");
+  ok(!armarPagos({ qr: true, titular: "", cuenta: "1234567" }).ok, "QR sin titular se rechaza");
+  ok(!armarPagos({ qr: true, titular: "Juan Pérez", cuenta: "abc" }).ok, "QR sin número de cuenta válido se rechaza");
+  ok(!armarPagos({}).ok, "sin ninguna forma de pago se rechaza");
+  ok(!validarMetodosPago([{ tipo: "tarjeta", nombre: "Tarjeta", detalle: "Visa" }]).ok, "tarjeta ya no es una forma de pago válida");
+}
 
 console.log(fallos === 0 ? "\nTodo OK" : `\n${fallos} fallo(s)`);
 process.exit(fallos === 0 ? 0 : 1);

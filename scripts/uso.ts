@@ -1,6 +1,6 @@
 // Resumen de uso del modelo por negocio (RF-09). Uso: npm run uso -- <tenantId> [dias]
-import { pool } from "../src/db";
-import { resumenDeUso } from "../src/mastra/uso";
+import { pool } from "../arm/src/models/db";
+import { resumenDeUso } from "../agente/src/mastra/uso";
 
 async function main() {
   const tenant = process.argv[2];

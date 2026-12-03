@@ -1,6 +1,6 @@
 // Pruebas del lector de catálogos Excel/CSV (sin base de datos ni modelo). Uso: npm run prueba:importador
 import ExcelJS from "exceljs";
-import { MAX_FILAS, detectarTipo, filasABorrador, importarArchivo, leerNumero, mapearColumnas } from "../src/mastra/importador";
+import { MAX_FILAS, detectarTipo, filasABorrador, importarArchivo, leerNumero, mapearColumnas } from "../arm/src/services/ia/importador";
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };
