@@ -29,7 +29,7 @@ function mensajeDelPedido(p: { codigo: string; tipoEntrega: string; zona: string
   // Recojo: horario y número de pedido (el cliente se presenta con ese número). Delivery: primero se paga; el envío se cotiza DESPUÉS.
   const entrega = esDelivery
     ? "Delivery: lo hace una empresa externa y se cotiza aparte. Primero pague su pedido; cuando una persona del equipo confirme el pago, le pediré su ubicación y su teléfono para cotizar el envío y le diré el precio."
-    : `Recojo en tienda${extra.direccion ? `: ${extra.direccion}` : ""}.${extra.horario ? ` Horario para pasar: ${extra.horario}.` : ""} Cuando venga, diga su número de pedido ${p.codigo} para que lo reconozcan.`;
+    : `Recojo en tienda${extra.direccion ? `: ${extra.direccion}` : ""}.${extra.horario ? ` Horario para pasar: ${extra.horario}.` : ""} No necesita una hora: primero pague su pedido y, cuando el pago esté confirmado, pase en ese horario y diga su número de pedido ${p.codigo} para que lo reconozcan.`;
   const pagar = extra.pagos.length
     ? `Para pagar: ${extra.pagos.map((m) => `${m.nombre}${m.detalle ? ` (${m.detalle})` : ""}`).join(" o ")}. Envíe aquí la captura del comprobante: una persona del equipo lo revisará y le avisará cuando el pago esté confirmado.`
     : "Una persona del equipo le indicará cómo pagar.";

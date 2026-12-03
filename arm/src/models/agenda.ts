@@ -75,9 +75,10 @@ export function nombreDeFecha(fecha: string): string {
 
 // ---------- entender «mañana a las 10» (función pura) ----------
 
-const RE_AGENDAR = /\b(agend\w*|cita|visita\w*|reserv\w*|apart\w*|pasar(?:e|ia|ia)?\s+(?:a\s+)?(?:recoger|retirar|por la tienda|por el local)|ir a la tienda|acercar\w*|recoger\w*|retirar\w*|recojo|horario para|a que hora puedo|cuando puedo (?:ir|pasar|recoger))\b/;
+// El RECOJO de un pedido NO se agenda: el cliente paga, recoge en el horario del negocio y dice su número de pedido. Solo las VISITAS se agendan.
+const RE_AGENDAR = /\b(agend\w*|cita|visita\w*|reserv\w*)\b/;
 
-/** ¿El cliente quiere agendar una visita o un recojo? (si solo dice «recojo en tienda» al armar el pedido, no cuenta) */
+/** ¿El cliente quiere agendar una visita? («recojo en tienda» o «a qué hora puedo recoger» NO es agendar: el recojo no tiene hora). */
 export function pareceQuererAgendar(texto: string): boolean {
   const t = sinTildes(texto);
   if (/\b(delivery|envio|enviar|domicilio)\b/.test(t) && !/\b(agend|cita|visita|reserv)/.test(t)) return false;

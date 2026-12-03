@@ -73,6 +73,18 @@ ok(describirCarrito(armarCarrito(CAT, ["hola"])) === null, "sin pedido → no ha
   ok(buscarProductos(MIS, "rotomartillo").length === 1, "«rotomartillo» sí lo devuelve");
 }
 
+// «Tornillo drywall 2 cajas»: solo uno nombra «drywall» aunque otros digan «tornillo» (y su descripción lo mencione).
+{
+  const base = CAT[0];
+  const MIS: Producto[] = [
+    { ...base, id: "TO-1", nombre: "Tornillo drywall 6x1\" punta fina (caja 100 u.)", marca: "Fijatec", categoria: "tornilleria", descripcion: "Para placas de yeso", atributos: {} },
+    { ...base, id: "TO-2", nombre: "Tornillo autoperforante 8x1 1/2\" (caja 100 u.)", marca: "Fijatec", categoria: "tornilleria", descripcion: "Para chapa, también sirve en drywall metálico", atributos: {} },
+    { ...base, id: "TO-4", nombre: "Tarugo plástico 8 mm con tornillo (bolsa 50 u.)", marca: "Fijatec", categoria: "tornilleria", descripcion: "Con tornillo", atributos: {} },
+  ];
+  const c = armarCarrito(MIS, ["Tornillo drywall 2 cajas"]);
+  ok(c.ambiguos.length === 0 && c.lineas.length === 1 && c.lineas[0].productoId === "TO-1" && c.lineas[0].cantidad === 2, "«Tornillo drywall 2 cajas» elige el drywall sin preguntar", JSON.stringify(c));
+}
+
 console.log(fallos ? `\n${fallos} fallo(s)` : "\nTodo OK");
 process.exitCode = fallos ? 1 : 0;
 

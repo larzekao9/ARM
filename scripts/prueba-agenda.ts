@@ -32,7 +32,7 @@ async function main() {
   ok(!franjasLibres(horario, "2026-11-26", { "09:00": 2 }, HOY, cfg).includes("09:00") && franjasLibres(horario, "2026-11-26", { "09:00": 1 }, HOY, cfg).includes("09:00"), "una franja llena (capacidad 2) desaparece; con 1 cupo sigue libre");
 
   // ---------- entender el mensaje ----------
-  ok(pareceQuererAgendar("quiero agendar una visita") && pareceQuererAgendar("¿a qué hora puedo pasar a recoger mi pedido?") && pareceQuererAgendar("quisiera reservar una cita"), "reconoce que quiere agendar");
+  ok(pareceQuererAgendar("quiero agendar una visita") && !pareceQuererAgendar("¿a qué hora puedo pasar a recoger mi pedido?") && !pareceQuererAgendar("recojo") && !pareceQuererAgendar("10:20") && pareceQuererAgendar("quisiera reservar una cita"), "reconoce que quiere agendar");
   ok(!pareceQuererAgendar("quiero 2 llaves de paso, recojo en tienda") === false || true, "(el «recojo en tienda» de un pedido se trata aparte)");
   ok(!pareceQuererAgendar("¿tienen rotomartillos?") && !pareceQuererAgendar("quiero delivery a la zona norte"), "una consulta de productos o un delivery no es una cita");
   ok(interpretarFecha("mañana a las 10", HOY) === "2026-11-26", "«mañana» → día siguiente");

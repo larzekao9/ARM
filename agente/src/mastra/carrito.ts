@@ -87,13 +87,15 @@ export function resolverProducto(catalogo: Producto[], texto: string, sinonimos:
           textualesAcertadas++;
         }
       }
-      return { p, puntos: textualesAcertadas > 0 ? puntos : 0 };
+      return { p, puntos: textualesAcertadas > 0 ? puntos : 0, acertadas: textualesAcertadas };
     })
     .filter((r) => r.puntos > 0)
     .sort((a, b) => b.puntos - a.puntos || Number(b.p.stock > 0) - Number(a.p.stock > 0));
   if (puntuados.length === 0) return { elegido: null, opciones: [] };
   const [mejor, segundo] = puntuados;
   if (!segundo || mejor.puntos - segundo.puntos >= 3) return { elegido: mejor.p, opciones: [mejor.p] };
+  // «Tornillo drywall»: si SOLO uno nombra todas las palabras del cliente (los otros solo «tornillo»), ese es.
+  if (mejor.acertadas >= textuales.length && puntuados.filter((r) => r.acertadas >= textuales.length).length === 1) return { elegido: mejor.p, opciones: [mejor.p] };
   const empatados = puntuados.filter((r) => mejor.puntos - r.puntos < 3);
   // Mismo modelo en otro color («Licuadora Oster 600W» vs «…negra»): si lo único que cambia es el color, manda el modelo base.
   const base = empatados.find((a) => {
@@ -143,7 +145,9 @@ export function armarCarrito(catalogo: Producto[], mensajesDelCliente: string[],
     }
     let yaReemplazo = false;
     const esPregunta = RE_PREGUNTA.test(original) || (original.includes("?") && !/\b(quiero|me llevo|armen|compro)\b/.test(original));
-    const quiere = RE_INTENCION.test(original) && !(esPregunta && !/\b(quiero|me llevo|armen|compro|agreg\w+)\b/.test(original));
+    // «Tornillo drywall 2 cajas»: sin verbo, pero con cantidad y sin ser pregunta, es un pedido.
+    const conCantidad = !esPregunta && cantidadDe(original).cantidad !== null;
+    const quiere = (RE_INTENCION.test(original) && !(esPregunta && !/\b(quiero|me llevo|armen|compro|agreg\w+)\b/.test(original))) || conCantidad;
     if (!quiere) {
       contexto = t; // «licuadoras»: no agrega nada, pero ayuda a entender el mensaje que sigue
       continue;
