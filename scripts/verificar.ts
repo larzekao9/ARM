@@ -11,7 +11,6 @@ type Paso = { nombre: string; cmd: string; args: string[]; env?: Record<string, 
 const pasos: Paso[] = [
   { nombre: "Tipos (TypeScript)", cmd: "npx", args: ["tsc", "--noEmit"] },
   { nombre: "Pruebas sin modelo", cmd: "npm", args: ["run", "-s", "pruebas"] },
-  ...(rapido ? [] : [{ nombre: `Evals con el modelo real (${intentos} intento${intentos > 1 ? "s" : ""} por caso)`, cmd: "npm", args: ["run", "-s", "evals"], env: { EVAL_INTENTOS: String(intentos) } }]),
 ];
 
 const resultados: Array<{ nombre: string; ok: boolean; seg: number }> = [];

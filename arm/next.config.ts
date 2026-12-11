@@ -2,7 +2,7 @@ import path from "node:path";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@mastra/*", "exceljs"],
+  serverExternalPackages: ["exceljs"],
   // Para mostrar la demo por un túnel de Cloudflare en desarrollo (si no, Next bloquea /_next/hmr y la página sale en negro).
   allowedDevOrigins: ["*.trycloudflare.com"],
   // Los catálogos (Excel/PDF) pesan más que el límite por defecto de 1 MB.

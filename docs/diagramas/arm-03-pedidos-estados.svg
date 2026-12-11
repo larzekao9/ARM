@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 680 540" role="img"><style data-estilo="1">text{font-family:-apple-system,Helvetica,Arial,sans-serif}.t{font-size:14px;fill:#222}.th{font-size:14px;font-weight:500;fill:#222}.ts{font-size:12px;fill:#555}.arr{stroke:#666;stroke-width:1.5;fill:none}.c-gray rect{fill:#F1EFE8;stroke:#5F5E5A}.c-gray .th,.c-gray .t{fill:#444441}.c-gray .ts{fill:#5F5E5A}.c-teal rect{fill:#E1F5EE;stroke:#0F6E56}.c-teal .th,.c-teal .t{fill:#085041}.c-teal .ts{fill:#0F6E56}.c-coral rect{fill:#FAECE7;stroke:#993C1D}.c-coral .th,.c-coral .t{fill:#712B13}.c-coral .ts{fill:#993C1D}.c-purple rect{fill:#EEEDFE;stroke:#534AB7}.c-purple .th,.c-purple .t{fill:#3C3489}.c-purple .ts{fill:#534AB7}.c-amber rect{fill:#FAEEDA;stroke:#854F0B}.c-amber .th,.c-amber .t{fill:#633806}.c-amber .ts{fill:#854F0B}.c-green rect{fill:#EAF3DE;stroke:#3B6D11}.c-green .th,.c-green .t{fill:#27500A}.c-green .ts{fill:#3B6D11}.c-red rect{fill:#FCEBEB;stroke:#A32D2D}.c-red .th,.c-red .t{fill:#791F1F}.c-red .ts{fill:#A32D2D}</style><title>Estados del pedido en tres carriles</title><desc>Carril de pedido, de pago y de entrega, con las transiciones válidas que controla transicionarPedido.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#666" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<text class="th" x="40" y="28">Pedido</text>
+<g class="c-gray"><rect x="40" y="40" width="110" height="36" rx="8" stroke-width="0.5"/><text class="t" x="95" y="58" text-anchor="middle" dominant-baseline="central">creado</text></g>
+<g class="c-teal"><rect x="210" y="40" width="110" height="36" rx="8" stroke-width="0.5"/><text class="t" x="265" y="58" text-anchor="middle" dominant-baseline="central">confirmado</text></g>
+<g class="c-green"><rect x="380" y="40" width="110" height="36" rx="8" stroke-width="0.5"/><text class="t" x="435" y="58" text-anchor="middle" dominant-baseline="central">completado</text></g>
+<g class="c-red"><rect x="530" y="40" width="110" height="36" rx="8" stroke-width="0.5"/><text class="t" x="585" y="58" text-anchor="middle" dominant-baseline="central">cancelado</text></g>
+<line x1="150" y1="58" x2="208" y2="58" class="arr" marker-end="url(#arrow)"/>
+<line x1="320" y1="58" x2="378" y2="58" class="arr" marker-end="url(#arrow)"/>
+<path d="M265 40 L265 22 L560 22 L560 38" class="arr" fill="none" marker-end="url(#arrow)"/>
+<text class="ts" x="410" y="16" text-anchor="middle">cancelar antes de despachar</text>
+
+<text class="th" x="40" y="128">Pago</text>
+<g class="c-gray"><rect x="40" y="140" width="100" height="36" rx="8" stroke-width="0.5"/><text class="t" x="90" y="158" text-anchor="middle" dominant-baseline="central">pendiente</text></g>
+<g class="c-amber"><rect x="190" y="140" width="110" height="36" rx="8" stroke-width="0.5"/><text class="t" x="245" y="158" text-anchor="middle" dominant-baseline="central">por_validar</text></g>
+<g class="c-green"><rect x="360" y="140" width="90" height="36" rx="8" stroke-width="0.5"/><text class="t" x="405" y="158" text-anchor="middle" dominant-baseline="central">pagado</text></g>
+<g class="c-purple"><rect x="520" y="140" width="120" height="36" rx="8" stroke-width="0.5"/><text class="t" x="580" y="158" text-anchor="middle" dominant-baseline="central">reembolsado</text></g>
+<g class="c-red"><rect x="190" y="206" width="110" height="36" rx="8" stroke-width="0.5"/><text class="t" x="245" y="224" text-anchor="middle" dominant-baseline="central">rechazado</text></g>
+<line x1="140" y1="158" x2="188" y2="158" class="arr" marker-end="url(#arrow)"/>
+<line x1="300" y1="158" x2="358" y2="158" class="arr" marker-end="url(#arrow)"/>
+<line x1="450" y1="158" x2="518" y2="158" class="arr" marker-end="url(#arrow)"/>
+<line x1="245" y1="176" x2="245" y2="204" class="arr" marker-end="url(#arrow)"/>
+<path d="M300 224 L405 224 L405 178" class="arr" fill="none" marker-end="url(#arrow)"/>
+<text class="ts" x="40" y="266">Pago directo (efectivo o QR): pendiente → pagado</text>
+
+<text class="th" x="40" y="290">Entrega</text>
+<g class="c-gray"><rect x="40" y="302" width="100" height="36" rx="8" stroke-width="0.5"/><text class="t" x="90" y="320" text-anchor="middle" dominant-baseline="central">por_cotizar</text></g>
+<g class="c-amber"><rect x="170" y="302" width="90" height="36" rx="8" stroke-width="0.5"/><text class="t" x="215" y="320" text-anchor="middle" dominant-baseline="central">cotizado</text></g>
+<g class="c-teal"><rect x="290" y="302" width="110" height="36" rx="8" stroke-width="0.5"/><text class="t" x="345" y="320" text-anchor="middle" dominant-baseline="central">por_preparar</text></g>
+<g class="c-teal"><rect x="430" y="302" width="100" height="36" rx="8" stroke-width="0.5"/><text class="t" x="480" y="320" text-anchor="middle" dominant-baseline="central">preparando</text></g>
+<g class="c-teal"><rect x="545" y="302" width="95" height="36" rx="8" stroke-width="0.5"/><text class="ts" x="592" y="320" text-anchor="middle" dominant-baseline="central">listo recoger</text></g>
+<g class="c-teal"><rect x="430" y="372" width="100" height="36" rx="8" stroke-width="0.5"/><text class="t" x="480" y="390" text-anchor="middle" dominant-baseline="central">en_camino</text></g>
+<g class="c-green"><rect x="545" y="372" width="95" height="36" rx="8" stroke-width="0.5"/><text class="t" x="592" y="390" text-anchor="middle" dominant-baseline="central">entregado</text></g>
+<line x1="140" y1="320" x2="168" y2="320" class="arr" marker-end="url(#arrow)"/>
+<line x1="260" y1="320" x2="288" y2="320" class="arr" marker-end="url(#arrow)"/>
+<line x1="400" y1="320" x2="428" y2="320" class="arr" marker-end="url(#arrow)"/>
+<line x1="530" y1="320" x2="543" y2="320" class="arr" marker-end="url(#arrow)"/>
+<line x1="530" y1="390" x2="543" y2="390" class="arr" marker-end="url(#arrow)"/>
+<line x1="480" y1="338" x2="480" y2="370" class="arr" marker-end="url(#arrow)"/>
+<path d="M592 338 L592 370" class="arr" fill="none" marker-end="url(#arrow)"/>
+<text class="ts" x="40" y="392">Recojo: listo_para_recoger → entregado</text>
+<text class="ts" x="40" y="412">Delivery: se cotiza después de pagar</text>
+
+<g class="c-gray"><rect x="40" y="450" width="600" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="470" text-anchor="middle" dominant-baseline="central">transicionarPedido: única puerta de cambio</text><text class="ts" x="340" y="490" text-anchor="middle" dominant-baseline="central">Valida, actualiza, guarda historial y auditoría en una transacción</text></g>
+</svg>

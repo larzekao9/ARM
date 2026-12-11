@@ -26,7 +26,7 @@ async function Contenido({ searchParams }: Props) {
       activa="clientes"
       sesion={s}
       titulo="Directorio de clientes"
-      subtitulo="Personas que se registraron o pidieron con Nova, ordenadas por monto efectivamente cobrado (solo pagos aprobados)."
+      subtitulo="Personas que se registraron o hicieron pedidos, ordenadas por monto efectivamente cobrado (solo pagos aprobados)."
     >
       <section className="grid gap-3 sm:grid-cols-3">
         <Tarjeta titulo="Clientes registrados" valor={String(filas.length)} nota={q ? "Filtrados por búsqueda" : "Total histórico"} />

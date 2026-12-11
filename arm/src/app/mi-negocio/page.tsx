@@ -1,13 +1,11 @@
-import { urlChatNova } from "@/views/panel/nova-url";
-import { count, eq } from "drizzle-orm";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
+import { datosMiNegocio } from "@/controllers/consultas";
 import { contarBorrador, listarBorrador } from "@/models/catalogo";
 import { horarioVacio, type Horario } from "@/models/configuracion";
 import { pendientesEnTexto } from "@/services/ia/configurador";
 import { listarFuentes } from "@/models/conocimiento";
-import { db, schema } from "@/models/db";
 import { puede } from "@/controllers/permisos";
 import { sesionActual } from "@/controllers/sesion";
 import { salir } from "../../controllers/panel";
@@ -18,7 +16,6 @@ import {
   BotonesCatalogo,
   FormConocimiento,
   FormEnvios,
-  FormEstiloAgente,
   FormHorario,
   FormNegocio,
   FormPagos,
@@ -95,16 +92,12 @@ async function Contenido() {
   if (!sesion) redirect("/panel/login");
   if (!puede(sesion.rol, "config")) redirect("/panel");
 
-  const [n] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, sesion.tenantId));
-  if (!n) redirect("/panel/login");
-  const [{ productos }] = await db
-    .select({ productos: count() })
-    .from(schema.productos)
-    .where(eq(schema.productos.tenantId, n.tenantId));
+  const datos = await datosMiNegocio(sesion.tenantId);
+  if (!datos) redirect("/panel/login");
+  const { negocio: n, productos, zonas } = datos;
   const borrador = await listarBorrador(n.tenantId);
   const pendientes = await contarBorrador(n.tenantId);
   const fuentes = await listarFuentes(n.tenantId);
-  const zonas = await db.select().from(schema.zonasEnvio).where(eq(schema.zonasEnvio.tenantId, n.tenantId));
 
   const config = n.config as Record<string, any>;
   const ob = (n.onboarding ?? {}) as Record<string, boolean>;
@@ -118,7 +111,6 @@ async function Contenido() {
 
   const estado = {
     negocio: !!ob.negocio,
-    estilo: !!ob.estilo || !!config.agente?.estilo || !!config.agente?.tono,
     horario: !!ob.horario,
     ubicacion: !!ob.ubicacion,
     catalogo: productos > 0,
@@ -151,7 +143,7 @@ async function Contenido() {
                   }`}
                 >
                   <span className={`h-1.5 w-1.5 rounded-full ${publicado ? "bg-emerald-600" : "bg-amber-500"}`} />
-                  {publicado ? "Agente activo" : "En preparación"}
+                  {publicado ? "Negocio publicado" : "En preparación"}
                 </span>
               </div>
               <p className="text-[11px] text-[var(--arm-muted)]">
@@ -161,12 +153,6 @@ async function Contenido() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Link
-              href={urlChatNova()} target="_blank" rel="noopener noreferrer"
-              className="inline-flex min-h-9 items-center rounded-lg bg-[#0b5d4b] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#084739]"
-            >
-              Probar agente Nova
-            </Link>
             <form action={salir}>
               <button
                 type="submit"
@@ -184,9 +170,9 @@ async function Contenido() {
         <section className="rounded-2xl border border-[var(--arm-border)] bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-[#111917]">Configuración del negocio y del agente</h2>
+              <h2 className="text-base font-semibold text-[#111917]">Configuración del negocio</h2>
               <p className="text-xs text-[var(--arm-muted)]">
-                Todo lo que defina aquí es la fuente oficial con la que responde Nova.
+                Todo lo que defina aquí es la información oficial de su negocio.
               </p>
             </div>
             <span className="tabular-nums rounded-full bg-[#eef1ef] px-3 py-1 text-xs font-semibold text-[#111917]">
@@ -212,7 +198,7 @@ async function Contenido() {
               )}
               {publicado && (
                 <span className="font-medium text-emerald-800">
-                  Su agente está publicado y respondiendo con estos datos.
+                  Su negocio está publicado.
                 </span>
               )}
             </div>
@@ -223,16 +209,16 @@ async function Contenido() {
                   <BotonSubmit
                     variante="peligro"
                     chico
-                    confirmar="¿Pausar el agente? Nova dejará de atender conversaciones nuevas hasta que vuelva a publicarlo."
+                    confirmar="¿Pausar el negocio? Volverá a estado «En preparación» hasta que lo publique de nuevo."
                     cargandoTexto="Pausando…"
                   >
-                    Pausar agente
+                    Pausar negocio
                   </BotonSubmit>
                 </form>
               ) : (
                 <form action={publicar}>
                   <BotonSubmit disabled={!puedePublicar} cargandoTexto="Publicando…">
-                    Publicar mi agente
+                    Publicar mi negocio
                   </BotonSubmit>
                 </form>
               )}
@@ -247,36 +233,20 @@ async function Contenido() {
             nombre={n.nombre}
             rubro={config.negocio?.rubro ?? ""}
             ciudad={config.negocio?.ciudad ?? ""}
-            agente={config.agente?.nombre ?? "Nova"}
-            tono={config.agente?.tono ?? ""}
             controlaStock={config.inventario?.controla_stock !== false}
             agenda={config.agenda?.activa !== false}
           />
         </PasoConfig>
 
-        <PasoConfig
-          numero={2}
-          titulo="Estilo y personalidad de Nova"
-          hecho={estado.estilo}
-          ayuda="Tono, trato (usted/tú), nivel de detalle técnico y mensaje de bienvenida"
-        >
-          <FormEstiloAgente
-            agente={config.agente?.nombre ?? "Nova"}
-            tono={config.agente?.tono ?? ""}
-            estilo={config.agente?.estilo}
-            nombreNegocio={n.nombre}
-          />
-        </PasoConfig>
-
-        <PasoConfig numero={3} titulo="Horario de atención" hecho={estado.horario} ayuda="Días y franjas en que atiende su equipo y se permiten recojos">
+        <PasoConfig numero={2} titulo="Horario de atención" hecho={estado.horario} ayuda="Días y franjas en que atiende su equipo y se permiten recojos">
           <FormHorario horario={horario} />
         </PasoConfig>
 
-        <PasoConfig numero={4} titulo="Ubicación física" hecho={estado.ubicacion} ayuda="Dirección y enlace de mapa para clientes que recogen en tienda">
+        <PasoConfig numero={3} titulo="Ubicación física" hecho={estado.ubicacion} ayuda="Dirección y enlace de mapa para clientes que recogen en tienda">
           <FormUbicacion direccion={ub.direccion} link={ub.link} lat={ub.lat} lng={ub.lng} />
         </PasoConfig>
 
-        <PasoConfig numero={5} titulo="Carga masiva de catálogo" hecho={estado.catalogo} ayuda="Importación desde Excel, CSV o PDF con revisión en borrador">
+        <PasoConfig numero={4} titulo="Carga masiva de catálogo" hecho={estado.catalogo} ayuda="Importación desde Excel, CSV o PDF con revisión en borrador">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
             <p className="text-[#2c3834]">
               Productos publicados actualmente: <strong className="tabular-nums text-[#111917]">{productos}</strong>
@@ -308,7 +278,7 @@ async function Contenido() {
           )}
         </PasoConfig>
 
-        <PasoConfig numero={6} titulo="Formas de pago" hecho={estado.pagos} ayuda="QR (titular y número de cuenta) o efectivo. La validación del comprobante siempre es humana">
+        <PasoConfig numero={5} titulo="Formas de pago" hecho={estado.pagos} ayuda="QR (titular y número de cuenta) o efectivo. La validación del comprobante siempre es humana">
           <FormPagos
             qr={((config.metodos_pago ?? []) as Array<{ tipo: string }>).some((m) => m.tipo === "qr")}
             titular={(config.cuenta_qr as { titular?: string } | undefined)?.titular ?? ((config.destinatarios_validos as string[]) ?? [])[0] ?? ""}
@@ -319,17 +289,17 @@ async function Contenido() {
           />
         </PasoConfig>
 
-        <PasoConfig numero={7} titulo="Modalidades y tarifas de entrega" hecho={estado.envios} ayuda="Recojo en tienda y tarifas fijas de delivery por zona">
+        <PasoConfig numero={6} titulo="Modalidades y tarifas de entrega" hecho={estado.envios} ayuda="Recojo en tienda y tarifas fijas de delivery por zona">
           <FormEnvios delivery={config.entrega?.delivery ?? false} zonas={zonas.map((z) => ({ nombre: z.nombre, costo: z.costoBs }))} />
         </PasoConfig>
 
         <PasoConfig
-          numero={8}
+          numero={7}
           titulo="Políticas, garantías y preguntas frecuentes"
           hecho={fuentes.some((x) => x.estado === "publicado")}
           abierta={false}
           opcional
-          ayuda="Documentos que Nova cita textualmente ante consultas sobre devoluciones o garantías"
+          ayuda="Documentos con sus políticas de devoluciones y garantías"
         >
           {fuentes.length > 0 && (
             <ul className="mb-4 space-y-2">

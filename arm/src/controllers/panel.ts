@@ -6,19 +6,29 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { decidirCita } from "@/models/agenda";
 import { preguntarAlAsistente } from "@/services/ia/consultas";
-import { cotizarEnvioDePedido, marcarDeliveryPedido } from "@/models/cotizaciones";
-import { cerrarEscalamiento } from "@/models/datos";
+import {
+  aprobarDevolucion,
+  avanzarEntrega,
+  cancelarPedido,
+  cotizarEnvioDePedido,
+  crearEnvio,
+  crearPedidoManual,
+  marcarDeliveryPedido,
+  marcarEnvioEntregado,
+  rechazarDevolucion,
+  recibirDevolucion,
+  registrarIncidenciaEnvio,
+  registrarReembolso,
+} from "@/models/pedidos";
 import { db, schema } from "@/models/db";
-import { avanzarEntrega } from "@/models/entregas";
-import { crearEnvio, marcarEnvioEntregado, registrarIncidenciaEnvio } from "@/models/envios";
-import { crearProducto, editarProducto } from "@/models/gestion";
-import { ajustarStock, fijarActivo, fijarStockMinimo } from "@/models/inventario";
+import { editarProducto, fijarActivo, quitarFotoProducto, subirFotoProducto } from "@/models/catalogo";
+import { crearProducto } from "@/casos-de-uso/alta-producto";
+import { ajustarStock, fijarStockMinimo } from "@/models/inventario";
 import { aprobarComprobante, rechazarComprobante } from "@/models/pagos";
+import { anularVenta, registrarVentaMostrador, type MetodoPagoVenta } from "@/models/ventas";
 import { verificarCuenta } from "@/models/cuentas";
 import { esRol, puede, type Accion } from "@/controllers/permisos";
 import { COOKIE, TENANT_DEL_PANEL, crearToken, credencialesValidas, opcionesCookie, sesionActual, type Sesion } from "@/controllers/sesion";
-import { cancelarPedido } from "@/models/pedidos";
-import { aprobarDevolucion, rechazarDevolucion, recibirDevolucion, registrarReembolso } from "@/models/postventa";
 
 /** Freno simple a la fuerza bruta: 5 intentos fallidos por minuto (en memoria; en producción, por IP en el borde). */
 const intentos: number[] = [];
@@ -97,12 +107,6 @@ export async function rechazar(id: number, datos: FormData) {
   revalidatePath("/panel/pedidos");
   const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel");
   if (volver !== "/panel") revalidatePath(volver);
-}
-
-export async function atender(id: number) {
-  const s = await personaConSesion("casos");
-  await cerrarEscalamiento(s.tenantId, id, s.usuario);
-  revalidatePath("/panel");
 }
 
 // ---------- Agenda ----------
@@ -331,6 +335,110 @@ export async function guardarProducto(productoId: string, datos: FormData) {
   const base = vuelta.startsWith("/panel/catalogo") ? vuelta.split("#")[0].split("&aviso=")[0].split("?aviso=")[0] : "/panel/catalogo";
   const sep = base.includes("?") ? "&" : "?";
   redirect(`${base}${sep}${r.ok ? `ok=${encodeURIComponent(productoId)}` : `error=${encodeURIComponent(r.error)}`}`);
+}
+
+/** Sube una o varias fotos de un producto (campo `foto`, JPG/PNG/WEBP de hasta 5 MB cada una). */
+export async function subirFotoProductoPanel(productoId: string, datos: FormData) {
+  const s = await personaConSesion("catalogo");
+  const base = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel/catalogo");
+  const archivos = datos.getAll("foto").filter((f): f is File => f instanceof File && f.size > 0);
+  if (archivos.length === 0) redirigirConParam(base, "error", "Elija una foto para subir.");
+  const alt = String(datos.get("alt") ?? "").trim() || null;
+  for (const f of archivos) {
+    const r = await subirFotoProducto(s.tenantId, { productoId, bytes: Buffer.from(await f.arrayBuffer()), alt, usuario: s.usuario });
+    if (!r.ok) {
+      revalidatePath("/panel/catalogo");
+      redirigirConParam(base, "error", r.error);
+    }
+  }
+  revalidatePath("/panel/catalogo");
+  redirigirConParam(base, "ok", productoId);
+}
+
+export async function quitarFotoProductoPanel(imagenId: number, datos: FormData) {
+  const s = await personaConSesion("catalogo");
+  const base = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel/catalogo");
+  await quitarFotoProducto(s.tenantId, imagenId, s.usuario);
+  revalidatePath("/panel/catalogo");
+  redirect(base);
+}
+
+/** Crea un pedido manualmente desde el panel (cliente opcional → «mostrador»; montos calculados en servidor). */
+export async function crearPedidoManualPanel(datos: FormData) {
+  const s = await personaConSesion("pedidos");
+  const base = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel/pedidos");
+  const tipoEntrega = String(datos.get("tipoEntrega") ?? "recojo") === "delivery" ? "delivery" : "recojo";
+  const resourceId = String(datos.get("resourceId") ?? "").trim() || null;
+  const direccion = String(datos.get("direccion") ?? "").trim() || null;
+
+  const prodIds = datos.getAll("productoId").map((v) => String(v).trim());
+  const cants = datos.getAll("cantidad").map((v) => Math.floor(Number(v)));
+  const items: Array<{ productoId: string; cantidad: number }> = [];
+  for (let i = 0; i < prodIds.length; i++) {
+    if (prodIds[i] && Number.isInteger(cants[i]) && cants[i] > 0) {
+      items.push({ productoId: prodIds[i], cantidad: cants[i] });
+    }
+  }
+  if (items.length === 0) redirigirConParam(base, "aviso", "Seleccione al menos un producto y cantidad válida.");
+
+  const r = await crearPedidoManual(s.tenantId, { resourceId, items, tipoEntrega, direccion, usuario: s.usuario });
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath("/panel/inventario");
+  if (!r.ok) redirigirConParam(base, "aviso", r.mensaje);
+  redirect(`/panel/pedidos/${encodeURIComponent(r.pedido.codigo)}?ok=${encodeURIComponent(`Pedido ${r.pedido.codigo} creado.`)}`);
+}
+
+/** Registra una venta directa de mostrador desde el panel (baja stock, crea venta `V-0001`). */
+export async function registrarVentaMostradorPanel(datos: FormData) {
+  const s = await personaConSesion("ventas");
+  const base = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel/ventas");
+  const metodoRaw = String(datos.get("metodoPago") ?? "efectivo");
+  const metodoPago: MetodoPagoVenta = metodoRaw === "qr" || metodoRaw === "transferencia" ? metodoRaw : "efectivo";
+  const resourceId = String(datos.get("resourceId") ?? "").trim() || null;
+  const descuentoRaw = String(datos.get("descuentoBs") ?? "").trim().replace(",", ".");
+  const descuentoBs = descuentoRaw ? Number(descuentoRaw) : 0;
+  const motivoDescuento = String(datos.get("motivoDescuento") ?? "").trim() || null;
+
+  const prodIds = datos.getAll("productoId").map((v) => String(v).trim());
+  const cants = datos.getAll("cantidad").map((v) => Math.floor(Number(v)));
+  const items: Array<{ productoId: string; cantidad: number }> = [];
+  for (let i = 0; i < prodIds.length; i++) {
+    if (prodIds[i] && Number.isInteger(cants[i]) && cants[i] > 0) {
+      items.push({ productoId: prodIds[i], cantidad: cants[i] });
+    }
+  }
+  if (items.length === 0) redirigirConParam(base, "aviso", "Seleccione al menos un producto y cantidad válida.");
+
+  const r = await registrarVentaMostrador(s.tenantId, {
+    items,
+    metodoPago,
+    resourceId,
+    descuentoBs,
+    motivoDescuento,
+    usuario: s.usuario,
+    rol: s.rol,
+  });
+  revalidatePath("/panel");
+  revalidatePath("/panel/ventas");
+  revalidatePath("/panel/resumen");
+  revalidatePath("/panel/inventario");
+  if (!r.ok) redirigirConParam(base, "aviso", r.mensaje);
+  redirigirConParam(base, "ok", `Venta ${r.codigo} registrada por Bs ${r.totalBs.toFixed(2)}.`);
+}
+
+/** Anula una venta (restituye stock y la marca anulada, sin borrar). */
+export async function anularVentaPanel(codigo: string, datos: FormData) {
+  const s = await personaConSesion("ventas");
+  const base = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel/ventas");
+  const motivo = String(datos.get("motivo") ?? "").trim();
+  const r = await anularVenta(s.tenantId, codigo, { motivo, usuario: s.usuario });
+  revalidatePath("/panel");
+  revalidatePath("/panel/ventas");
+  revalidatePath("/panel/resumen");
+  revalidatePath("/panel/inventario");
+  if (!r.ok) redirigirConParam(base, "aviso", r.mensaje);
+  redirigirConParam(base, "ok", `Venta ${r.codigo} anulada${r.stockRepuesto ? " y stock restituido" : ""}.`);
 }
 
 // ---------- Asistente de consulta (solo lectura) ----------

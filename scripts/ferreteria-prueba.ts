@@ -7,15 +7,21 @@ import { sembrar } from "../arm/src/models/db/seed";
 import { hashClave } from "../arm/src/models/cuentas";
 import { crearFuente, publicarFuente } from "../arm/src/models/conocimiento";
 import { agregarDireccionCliente, registrarDatosDelCliente } from "../arm/src/models/clientes";
-import { crearPedidoDe, cancelarPedido } from "../arm/src/models/pedidos";
+import {
+  aprobarDevolucion,
+  avanzarEntrega,
+  cancelarPedido,
+  crearEnvio,
+  crearPedidoDe,
+  marcarEnvioEntregado,
+  recibirDevolucion,
+  registrarReembolso,
+  solicitarDevolucion,
+} from "../arm/src/models/pedidos";
 import { aprobarComprobante, registrarComprobante } from "../arm/src/models/pagos";
-import { avanzarEntrega } from "../arm/src/models/entregas";
-import { crearEnvio, marcarEnvioEntregado } from "../arm/src/models/envios";
-import { aprobarDevolucion, recibirDevolucion, registrarReembolso, solicitarDevolucion } from "../arm/src/models/postventa";
-import { abrirEscalamiento } from "../arm/src/models/datos";
 import { agendarCita, proximasDisponibilidades } from "../arm/src/models/agenda";
 import { ajustarStock, fijarStockMinimo } from "../arm/src/models/inventario";
-import { agregarImagenProducto, crearVariante } from "../arm/src/models/catalogo-extra";
+import { agregarImagenProducto, crearVariante } from "../arm/src/models/catalogo";
 
 export const CUENTA_FERRETERIA = { email: "dueno@tornillofeliz.test", nombre: "Don Tomás Vargas", clave: "Ferreteria-2026" };
 const TENANT = "ferreteria-prueba";
@@ -124,7 +130,6 @@ async function main() {
   }
 
   // 8. Tarea humana (mayoreo) y cita de visita.
-  await abrirEscalamiento(TENANT, { resourceId: "wa-59170000006", motivo: "mayoreo", resumen: "Cliente pide precio por 500 bolsas de cemento para una obra." });
   const [libre] = await proximasDisponibilidades(TENANT, 1);
   if (libre) await agendarCita(TENANT, { resourceId: cli.rosa, tipo: "visita", fecha: libre.fecha, hora: libre.horas[0] });
 

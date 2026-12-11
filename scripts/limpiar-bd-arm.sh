@@ -4,9 +4,9 @@
 #   scripts/limpiar-bd-arm.sh                 -> SIMULACRO: borra dentro de una transacción y hace ROLLBACK (no cambia nada)
 #   scripts/limpiar-bd-arm.sh --aplicar       -> respalda con pg_dump y luego borra de verdad (COMMIT)
 #   scripts/limpiar-bd-arm.sh --todo          -> borra TODOS los negocios (también ElectroHogar)
-#   scripts/limpiar-bd-arm.sh --con-mastra    -> además borra las tablas mastra_* de la base del ARM (Nova usa nova_agente)
+#   scripts/limpiar-bd-arm.sh --con-mastra    -> además borra las tablas mastra_* de la base del ARM
 #
-# Borra SOLO negocios cuyo tenant_id empiece por: demo, tienda-politicas-, lmlkmklm-
+# Borra SOLO negocios cuyo tenant_id empiece por: demo, tienda-politicas-, lmlkmklm- (y ferreteria-prueba)
 # NUNCA borra electrohogar-santa-cruz-* (el negocio de ejemplo) ni ningún otro tenant.
 # Solo funciona contra una base en localhost.
 set -euo pipefail
@@ -43,7 +43,7 @@ fi
 if [ "$TODO" = 1 ]; then
   FILTRO="true"
 else
-  FILTRO="(tenant_id LIKE 'demo%' OR tenant_id LIKE 'tienda-politicas-%' OR tenant_id LIKE 'lmlkmklm-%') AND tenant_id NOT LIKE 'electrohogar-%'"
+  FILTRO="(tenant_id LIKE 'demo%' OR tenant_id LIKE 'tienda-politicas-%' OR tenant_id LIKE 'lmlkmklm-%' OR tenant_id = 'ferreteria-prueba') AND tenant_id NOT LIKE 'electrohogar-%'"
 fi
 MASTRA_SQL=""
 if [ "$MASTRA" = 1 ]; then

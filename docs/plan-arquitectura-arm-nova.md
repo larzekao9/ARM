@@ -302,8 +302,8 @@ nova/                              (raíz del repositorio git)
 │   ├── src/adaptador-local.ts     Implementa el contrato del lado del ARM (lo usan la API y las pruebas)
 │   └── drizzle/                   Migraciones de la base del negocio
 ├── agente/                        Agente de IA (Nova), aplicación Next propia (puerto 3200)
-│   ├── src/mastra/                Pipeline, agents/, tools/, media/, guardia, privacidad, router, recuperacion, carrito, atajos, uso
-│   ├── src/mastra/db/             Base PROPIA de Nova: uso del modelo (y, en la misma base, la memoria de conversación)
+│   ├── src/nova/                Pipeline, agents/, tools/, media/, guardia, privacidad, router, recuperacion, carrito, atajos, uso
+│   ├── src/nova/db/             Base PROPIA de Nova: uso del modelo (y, en la misma base, la memoria de conversación)
 │   ├── src/arm-cliente/           Cliente HTTP del ARM (`arm`); `usarArm` solo para pruebas
 │   ├── src/app/                   Chat web (/chat, /demo) y API /api/nova/v1/chat
 │   └── drizzle/                   Migraciones de la base propia de Nova
@@ -364,7 +364,7 @@ Decisiones de diseño de F1:
 
 - **F1.1 hecha.** API en `src/app/api/arm/v1/[operacion]/route.ts`. La ruta no puede declarar `runtime` (incompatible con `cacheComponents`); solo se vio al correr contra un servidor real, no con las pruebas que llaman al handler.
 - **F1.2 hecha.** `ArmClientHttp` (`src/arm-cliente/http.ts`) y selección por `ARM_URL`. `registrarComprobante` recibe la imagen en base64 más los datos que Nova ya leyó (`undefined` = sin lector, `null` = no pudo leerla).
-- **F1.3 hecha.** El ARM calcula los montos: `crearPedido` solo recibe `{productoId, cantidad}` y descarta cualquier monto enviado (`src/mastra/pedidos.ts`). Nova ya no importa ningún módulo del ARM.
+- **F1.3 hecha.** El ARM calcula los montos: `crearPedido` solo recibe `{productoId, cantidad}` y descarta cualquier monto enviado (`src/nova/pedidos.ts`). Nova ya no importa ningún módulo del ARM.
 - **Código compartido nuevo: `comun`.** No estaba en el plan original. Hay helpers puros que usan los dos lados (búsqueda en el catálogo, zonas, detectores de intención, tipo de imagen, texto de PDF, fechas, inyección, raíz del proyecto, selección de modelo y plantillas de rubro). En F1.4 será `packages/comun`. Regla: `comun` solo importa contrato y librerías.
 - **Medición (Qwen3 8B):** 26 de 26 suites en modo local y en modo HTTP (≈390 llamadas, 0 errores 500). Evals sobre HTTP: 31 de 34 (fallan la 2, la 7 y la 15). La línea base sigue teniendo la 2 y la 7 fijas y 1 o 2 más que cambian entre corridas.
 - **F1.4 hecha (2026-12-02).** Tres pasos: (a) dominio del negocio en carpeta propia; (b) base de datos propia de Nova (`nova_agente`, con el uso del modelo y la memoria de conversación) y `NOVA_DATABASE_URL`; (c) estructura final `arm`, `agente`, `packages/contrato`, `packages/comun` y `packages/chat-ui`, con alias `@nova/*` y sin npm workspaces (comparten el `node_modules` de la raíz).

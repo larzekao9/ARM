@@ -1,4 +1,4 @@
-/** Utilidades puras de imágenes (las usan Nova y el ARM). */
+/** Utilidades puras de imágenes. */
 
 /** Verifica por los primeros bytes que de verdad sea una imagen (no se confía en el tipo que declara quien la manda). */
 export function tipoReal(b: Buffer): string | null {

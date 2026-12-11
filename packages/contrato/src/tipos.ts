@@ -1,16 +1,13 @@
 import { z } from "zod";
 
 /**
- * CONTRATO NOVA ↔ ARM (tipos). Plan: docs/plan-arquitectura-arm-nova.md, sección 7.
- * En F1 esta carpeta se moverá a `packages/contrato`. NO importa nada del resto del proyecto.
- *
- * Regla 3: el `tenantId` NO aparece en ningún esquema de entrada: lo pone el servidor (ver ContextoArm en arm-client.ts).
- * Ninguna entrada de este archivo es algo que el modelo pueda escribir para elegir negocio.
+ * Tipos del dominio del ARM (negocio, catálogo, pedidos, pagos, entregas, devoluciones).
+ * NO importa nada del resto del proyecto.
  */
 
 // ---------- Constantes y ayudas puras ----------
 
-/** Stock que se guarda cuando el negocio NO lleva control de stock: Nova no dirá cuántas unidades hay. */
+/** Stock que se guarda cuando el negocio NO lleva control de stock: no se mostrará cuántas unidades hay. */
 export const SIN_CONTROL_STOCK = 100_000;
 export const hayControlDeStock = (stock: number) => stock < SIN_CONTROL_STOCK;
 
@@ -22,22 +19,9 @@ export const redondear = (n: number) => Math.round(n * 100) / 100;
 export const MetodoPagoSchema = z.object({ tipo: z.string(), nombre: z.string(), detalle: z.string() });
 export const UbicacionSchema = z.object({ direccion: z.string(), link: z.string(), lat: z.number().nullable(), lng: z.number().nullable() });
 
-export const EstiloAgenteSchema = z.object({
-  preset: z.string().optional(),
-  formalidad: z.enum(["usted", "tu"]).optional(),
-  detalle: z.enum(["conciso", "detallado"]).optional(),
-  emojis: z.enum(["ninguno", "moderado", "frecuente"]).optional(),
-  saludo: z.string().optional(),
-  instrucciones_extra: z.string().optional(),
-  respuestas_ejemplo: z.record(z.string(), z.string()).optional(),
-});
-
-export const AgenteConfigSchema = z.object({ nombre: z.string(), tono: z.string(), estilo: EstiloAgenteSchema.optional() });
-
 export const NegocioSchema = z.object({
   tenantId: z.string(),
   negocio: z.object({ nombre: z.string(), rubro: z.string(), ciudad: z.string(), moneda: z.string() }),
-  agente: AgenteConfigSchema,
   horario_atencion: z.object({ texto: z.string(), fuera_de_horario: z.string() }),
   metodos_pago: z.array(MetodoPagoSchema),
   /** Nombres a los que se acepta el pago. El destinatario del comprobante debe coincidir con alguno. */
@@ -48,7 +32,7 @@ export const NegocioSchema = z.object({
     descuentos: z.string(),
     pago: z.string(),
   }),
-  /** ¿Lleva control de cantidades? Si no, Nova no dirá cuántas unidades hay. */
+  /** ¿Lleva control de cantidades? Si no, no se mostrará cuántas unidades hay. */
   inventario: z.object({ controla_stock: z.boolean() }).optional(),
   /** ¿Hace delivery? Si no, solo recojo en tienda. `cotizar_externo` permite cotizar envío con empresa externa. */
   entrega: z.object({ delivery: z.boolean(), cotizar_externo: z.boolean().optional() }).optional(),
@@ -57,7 +41,7 @@ export const NegocioSchema = z.object({
   /** Plantilla de rubro elegida a mano (opcional); si falta, se deduce del texto del rubro. */
   plantilla: z.string().optional(),
   ubicacion: UbicacionSchema.nullable().optional(),
-  /** ¿Hay un QR de cobro vigente que Nova pueda mandar al cliente? (la imagen se pide con `obtenerQrPago`). */
+  /** ¿Hay un QR de cobro vigente? */
   qr_pago: z.object({ vigente_hasta: z.string() }).nullable().optional(),
   estado: z.string().optional(),
 });
@@ -79,7 +63,7 @@ export const ProductoSchema = z.object({
 
 export const ZonaSchema = z.object({ id: z.string(), nombre: z.string(), costo_bs: z.number(), descripcion: z.string() });
 export const TarifasSchema = z.object({
-  /** Horas que el ARM aparta el stock de un pedido sin pagar (la política es del ARM; Nova solo la comunica al cliente). */
+  /** Horas que el ARM aparta el stock de un pedido sin pagar (la política es del ARM). */
   reservaHoras: z.number().positive().optional(),
   moneda: z.string(),
   zonas: z.array(ZonaSchema),
@@ -144,7 +128,7 @@ export const EstadoDePedidoSchema = z.object({
   entrega: z.string(),
   items: z.array(z.object({ productoId: z.string().optional(), nombre: z.string(), cantidad: z.number() })),
   total_bs: z.number(),
-  /** Solo en pedidos de delivery ya pagados: en qué etapa va el envío (lo que Nova debe pedir o decir). */
+  /** Solo en pedidos de delivery ya pagados: en qué etapa va el envío. */
   delivery: z
     .object({
       estado: z.enum(["pendiente_datos", "pendiente", "cotizada", "por_pagar", "por_validar", "aceptada", "pedida"]),
@@ -166,14 +150,9 @@ export const ItemCarritoSchema = z.object({ productoId: z.string(), cantidad: z.
 export const MotivoTareaSchema = z.enum([
   "validar_pago",
   "cotizar_delivery",
-  "mayoreo",
-  "descuento",
-  "reclamo",
   "devolucion",
   "confirmar_cita",
-  "pide_persona",
   "pedir_delivery",
-  "otro",
 ]);
 
 export const TareaHumanaSchema = z.object({
@@ -183,7 +162,6 @@ export const TareaHumanaSchema = z.object({
   threadId: z.string().nullable(),
   motivo: z.string(),
   pedidoCodigo: z.string().nullable().optional(),
-  silenciaAgente: z.boolean().optional(),
   resumen: z.string(),
   estado: z.string(),
   creado: z.string(),
@@ -191,7 +169,6 @@ export const TareaHumanaSchema = z.object({
 
 // ---------- Cliente, políticas, agenda ----------
 
-/** Negocio que ya publicó su agente: el cliente de prueba lo elige en la página de chat. */
 export const NegocioDisponibleSchema = z.object({ tenantId: z.string(), nombre: z.string(), rubro: z.string().nullable() });
 /** Alta de un cliente que entra por el chat: el servidor fija `resourceId` desde el teléfono. */
 export const EntradaRegistrarClienteSchema = z.object({
@@ -220,7 +197,7 @@ export const MotivoCitaFallidaSchema = z.enum(["agenda_apagada", "fecha_invalida
 export const TenantIdSchema = z.string().min(1).max(100).regex(/^[a-z0-9_-]+$/i);
 
 export const EntradaVaciaSchema = z.object({});
-/** Datos que Nova leyó de un comprobante con visión (el ARM no lee imágenes con IA). */
+/** Datos leídos de un comprobante de pago. */
 export const DatosComprobanteLeidosSchema = z.object({
   montoBs: z.number().nullable().optional(),
   fechaOperacion: z.string().nullable().optional(),
@@ -264,7 +241,7 @@ export const EntradaCrearPedidoSchema = z.object({
   direccion: z.string().nullable().optional(),
   /** true para crear pedido con envío «por cotizar» (delivery externo, F2 §11). */
   deliveryExterno: z.boolean().optional(),
-  /** Solo QUÉ y CUÁNTO: los precios, el envío y el total los calcula el ARM (regla 2); Nova nunca manda montos. */
+  /** Solo QUÉ y CUÁNTO: los precios, el envío y el total los calcula el ARM (regla 2). */
   items: z.array(z.object({ productoId: z.string().min(1), cantidad: z.number().int().positive() })).min(1),
 });
 
@@ -326,8 +303,6 @@ export const MotivoCancelacionFallidaSchema = z.enum(["no_existe", "ya_cancelado
 
 export type MetodoPago = z.infer<typeof MetodoPagoSchema>;
 export type Ubicacion = z.infer<typeof UbicacionSchema>;
-export type EstiloAgente = z.infer<typeof EstiloAgenteSchema>;
-export type AgenteConfig = z.infer<typeof AgenteConfigSchema>;
 export type Negocio = z.infer<typeof NegocioSchema>;
 export type Producto = z.infer<typeof ProductoSchema>;
 export type Zona = z.infer<typeof ZonaSchema>;
@@ -368,7 +343,7 @@ export type EntradaCancelarPedido = z.infer<typeof EntradaCancelarPedidoSchema>;
 export type MotivoCancelacionFallida = z.infer<typeof MotivoCancelacionFallidaSchema>;
 
 /**
- * Resultado de cancelar un pedido. `ya_pagado` y `ya_despachado` NO cancelan nada: Nova debe derivar a una persona (tarea humana).
+ * Resultado de cancelar un pedido. `ya_pagado` y `ya_despachado` NO cancelan nada: se deriva a una persona (tarea humana).
  * `pagoPendienteDeRevision`: había un comprobante por validar; el ARM abrió una tarea para que una persona revise si hubo dinero que devolver.
  */
 export type ResultadoCancelacion =
@@ -422,6 +397,6 @@ export class ArmError extends Error {
   }
 }
 
-/** Imagen del QR de cobro del negocio (la sube el dueño). Nova se la muestra al cliente que paga por QR. */
+/** Imagen del QR de cobro del negocio (la sube el dueño). Se muestra al cliente que paga por QR. */
 export const QrPagoSchema = z.object({ mime: z.string(), base64: z.string() });
 export type QrPago = z.infer<typeof QrPagoSchema>;

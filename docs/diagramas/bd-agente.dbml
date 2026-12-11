@@ -1,0 +1,86 @@
+// Diagrama Entidad-Relación de la Base de Datos Propia del Agente Nova
+// Base Postgres: nova_agente (NOVA_DATABASE_URL)
+// Para visualizar en https://dbdiagram.io/d pega este archivo completo.
+
+Project nova_agente {
+  database_type: 'PostgreSQL'
+  Note: '''
+    Base de datos exclusiva de Nova (`agente/`).
+    NO contiene catálogo, pedidos, pagos ni clientes (esos viven en la BD `nova` del ARM y se consultan solo por HTTP).
+  '''
+}
+
+// ============================================================================
+// 1. ESQUEMA PROPIO DE NOVA (Drizzle: agente/src/nova/db/schema.ts)
+// ============================================================================
+
+Table uso_modelo {
+  id serial [pk, increment, note: 'Clave primaria']
+  tenant_id text [not null, note: 'Negocio resuelto por el servidor (nunca por el modelo)']
+  creado timestamptz [not null, default: `now()`]
+  origen text [not null, note: 'agente | atajo | codigo | vision | audio']
+  modelo text [null, note: 'Ej: ollama/qwen3:8b, deepseek/deepseek-chat']
+  nivel text [null, note: 'rapido | completo (decidido por router.ts)']
+  ms integer [not null, default: 0, note: 'Latencia total del turno en milisegundos']
+  tokens_entrada integer [not null, default: 0]
+  tokens_salida integer [not null, default: 0]
+  herramientas jsonb [not null, default: `'[]'`, note: 'Lista de nombres de tools invocadas']
+  reintentos_guardia integer [not null, default: 0, note: 'Veces que guardia.ts pidió rehacer (máx 2)']
+  cortada integer [not null, default: 0, note: '1 si la guardia bloqueó y entregó MENSAJE_SEGURO']
+  ok integer [not null, default: 1, note: '0 si hubo timeout o caída del modelo']
+
+  Indexes {
+    (tenant_id, creado) [name: 'uso_tenant_creado']
+  }
+
+  Note: 'Telemetría de costos y observabilidad (RF-09). Por privacidad jamás guarda el texto del cliente.'
+}
+
+Table canales {
+  id serial [pk, increment]
+  numero_whatsapp text [not null, unique, note: 'Número receptor de WhatsApp en Kapso']
+  tenant_id text [not null, note: 'Negocio al que pertenece este canal']
+  proveedor text [not null, default: 'kapso']
+  activo boolean [not null, default: true]
+  creado timestamptz [not null, default: `now()`]
+
+  Indexes {
+    tenant_id [name: 'canales_tenant_idx']
+  }
+
+  Note: 'PLANIFICADA FASE F4 (Kapso): mapea el número de WhatsApp entrante hacia su tenant_id.'
+}
+
+// ============================================================================
+// 2. MEMORIA DE CONVERSACIÓN (agente/src/nova/memoria.ts)
+// ============================================================================
+
+Table conversaciones {
+  id text [pk, note: 'threadId']
+  tenant_id text [not null]
+  resource_id text [not null, note: 'Cliente de la conversación']
+  canal text [not null, default: 'web']
+  creado timestamptz [not null, default: `now()`]
+  actualizado timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (tenant_id, resource_id, actualizado) [name: 'conv_tenant_resource_idx']
+  }
+}
+
+Table mensajes {
+  id serial [pk, increment]
+  conversacion_id text [not null, ref: > conversaciones.id, note: 'ON DELETE CASCADE']
+  tenant_id text [not null]
+  resource_id text [not null]
+  rol text [not null]
+  origen text [not null]
+  texto text [not null]
+  herramientas jsonb [not null, default: `'[]'`]
+  creado timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (conversacion_id, creado) [name: 'msg_conv_creado_idx']
+    (tenant_id, resource_id) [name: 'msg_tenant_resource_idx']
+  }
+}

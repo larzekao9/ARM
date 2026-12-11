@@ -1,9 +1,9 @@
-import { Agent } from "@mastra/core/agent";
+import { Output, generateText } from "ai";
 import { MAX_CARACTERES, MIN_TEXTO, extraerTextoPdf } from "@nova/comun/pdf";
 import { z } from "zod";
 import { limpiarTexto } from "../../models/configuracion";
 import { MAX_FILAS, leerNumero, type ItemBorrador, type ResultadoImportacion } from "./importador";
-import { resolveModel } from "@nova/comun/model";
+import { resolveOnboardingModel } from "@nova/comun/model";
 
 export { MIN_TEXTO, extraerTextoPdf };
 
@@ -123,19 +123,14 @@ export function verificarPropuesta(propuesta: z.infer<typeof Propuesta>["product
   return { items, descartados };
 }
 
-/** Modelo del onboarding: NOVA_ONBOARDING_MODEL si existe (p. ej. uno en la nube, de uso único), si no, el modelo de Nova. */
-function modeloDeLectura() {
-  const spec = process.env.NOVA_ONBOARDING_MODEL?.trim();
-  if (!spec) return resolveModel();
-  const previo = process.env.NOVA_MODEL;
-  process.env.NOVA_MODEL = spec;
-  try { return resolveModel(); } finally { if (previo === undefined) delete process.env.NOVA_MODEL; else process.env.NOVA_MODEL = previo; }
-}
-
 async function proponerConIA(trozo: string) {
-  const lector = new Agent({ id: "lector-catalogos", name: "Lector de catálogos", instructions: INSTRUCCIONES, model: modeloDeLectura() });
-  const r = await lector.generate(`<documento>\n${trozo}\n</documento>\n\nExtrae los productos de este trozo.`, { structuredOutput: { schema: Propuesta } });
-  const parsed = Propuesta.safeParse(r.object);
+  const r = await generateText({
+    model: resolveOnboardingModel(),
+    system: INSTRUCCIONES,
+    prompt: `<documento>\n${trozo}\n</documento>\n\nExtrae los productos de este trozo.`,
+    output: Output.object({ schema: Propuesta }),
+  });
+  const parsed = Propuesta.safeParse(r.output);
   return parsed.success ? parsed.data.productos : [];
 }
 

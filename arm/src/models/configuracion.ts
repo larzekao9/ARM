@@ -1,7 +1,7 @@
 /**
  * Validación y conversión de lo que el dueño configura (horario, ubicación, pagos, envíos).
  * Funciones PURAS, sin base de datos: así se prueban solas. Todo texto del dueño se limpia y se acota, porque
- * termina dentro de las instrucciones de Nova (son DATOS del negocio, nunca reglas).
+ * se usa como DATO del negocio (nunca como reglas).
  */
 
 export const DIAS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"] as const;
@@ -44,7 +44,7 @@ export function validarHorario(h: Horario): string | null {
 
 const hhmm = (s: string) => s.replace(/^0/, "");
 
-/** "Lunes a viernes 8:00–18:30; sábado 8:00–13:00; domingo cerrado": el texto que lee Nova. */
+/** "Lunes a viernes 8:00–18:30; sábado 8:00–13:00; domingo cerrado": el texto del horario. */
 export function horarioATexto(h: Horario): string {
   const clave = (d: Dia) => (h[d]?.length ? h[d].map((t) => `${hhmm(t.desde)} a ${hhmm(t.hasta)}`).join(" y ") : "cerrado");
   const grupos: Array<{ dias: Dia[]; v: string }> = [];

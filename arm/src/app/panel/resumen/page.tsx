@@ -15,10 +15,11 @@ export default function Resumen(props: Props) {
 }
 
 const ETIQUETA_ESTADO: Record<string, string> = {
-  pendiente_pago: "Sin pagar",
+  pendiente: "Sin pagar",
   por_validar: "Comprobante por validar",
   pagado: "Pagados",
   rechazado: "Pago rechazado",
+  reembolsado: "Reembolsados",
   cancelado: "Cancelados",
 };
 
@@ -55,15 +56,23 @@ async function Contenido({ searchParams }: Props) {
       {/* KPIs comerciales */}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Tarjeta
-          titulo={`Ventas cobradas (${dias} d)`}
-          valor={bs(r.ventas.total)}
-          nota={`${r.ventas.pedidos} ${r.ventas.pedidos === 1 ? "pedido aprobado" : "pedidos aprobados"}`}
+          titulo={`Ventas netas (${dias} d)`}
+          valor={bs(r.ventas.neto)}
+          nota={
+            r.ventas.reembolsado > 0
+              ? `Vendido ${bs(r.ventas.vendido)} − Reembolsado ${bs(r.ventas.reembolsado)} (${r.ventas.pedidos} ${r.ventas.pedidos === 1 ? "venta" : "ventas"})`
+              : `${r.ventas.pedidos} ${r.ventas.pedidos === 1 ? "venta cobrada" : "ventas cobradas"}`
+          }
           href="/panel/pedidos?estado=pagado"
         />
         <Tarjeta
-          titulo="Vendido hoy"
-          valor={bs(r.hoy.total)}
-          nota={`${r.hoy.pedidos} ${r.hoy.pedidos === 1 ? "pedido pagado hoy" : "pedidos pagados hoy"}`}
+          titulo="Vendido hoy (neto)"
+          valor={bs(r.hoy.neto)}
+          nota={
+            r.hoy.reembolsado > 0
+              ? `Vendido ${bs(r.hoy.vendido)} − Reembolsado ${bs(r.hoy.reembolsado)}`
+              : `${r.hoy.pedidos} ${r.hoy.pedidos === 1 ? "venta hoy" : "ventas hoy"}`
+          }
         />
         <Tarjeta titulo="Ticket promedio" valor={bs(r.ventas.ticketPromedio)} nota="Promedio por venta cobrada" />
         <Tarjeta

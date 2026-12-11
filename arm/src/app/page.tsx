@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { PLANES } from "@/models/cuentas";
 
-export const metadata = { title: "ARM + Nova · Gestión comercial y ventas por WhatsApp" };
+export const metadata = { title: "ARM · Gestión comercial para su negocio" };
 
 const PILARES = [
   [
@@ -11,13 +11,13 @@ const PILARES = [
   ],
   [
     "2",
-    "Nova atiende y cotiza 24/7",
-    "Su agente responde con stock y tarifas reales, arma el pedido, gestiona solicitudes de devolución o cancelación y recibe comprobantes.",
+    "Pedidos y cobros verificados",
+    "Arme pedidos con stock y precios reales, reciba comprobantes de pago y gestione solicitudes de devolución o cancelación desde un solo panel.",
   ],
   [
     "3",
     "Usted decide lo delicado",
-    "Nova jamás confirma un pago, regala descuentos ni altera precios. Cada comprobante, reembolso o envío externo pasa por su aprobación.",
+    "Ningún pago se confirma solo y ningún precio cambia sin usted. Cada comprobante, reembolso o envío externo pasa por su aprobación.",
   ],
   [
     "4",
@@ -27,10 +27,6 @@ const PILARES = [
 ];
 
 export default function Inicio() {
-  const demoUrl = process.env.NOVA_PUBLIC_URL
-    ? `${process.env.NOVA_PUBLIC_URL.replace(/\/+$/, "")}/demo`
-    : null;
-
   return (
     <div className="min-h-dvh bg-[var(--arm-bg)] text-[#111917]">
       <header className="border-b border-[var(--arm-border)] bg-white">
@@ -39,14 +35,9 @@ export default function Inicio() {
             <span className="rounded-md bg-[#0b5d4b] px-2.5 py-1 font-mono text-xs font-semibold tracking-tight text-white">
               ARM
             </span>
-            <span className="text-base font-semibold tracking-tight text-[#111917]">+ Agente Nova</span>
+            <span className="text-base font-semibold tracking-tight text-[#111917]">Gestión comercial</span>
           </div>
           <nav className="flex items-center gap-3 text-sm">
-            {demoUrl && (
-              <a href={demoUrl} className="font-medium text-[#2c3834] hover:text-[#0b5d4b]">
-                Probar demo pública
-              </a>
-            )}
             <Link
               href="/panel/login"
               className="rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-2 font-medium text-[#111917] hover:bg-[#f2f5f3]"
@@ -66,13 +57,13 @@ export default function Inicio() {
       <main>
         <section className="mx-auto max-w-4xl px-6 py-16 text-center sm:py-20">
           <p className="mx-auto inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-xs font-medium text-emerald-900">
-            Centro operativo ARM + Atención automatizada Nova
+            Centro operativo ARM
           </p>
           <h1 className="mt-5 text-3xl font-bold tracking-tight text-[#111917] sm:text-5xl sm:leading-[1.12]">
-            Atienda clientes por chat sin perder el control de su caja ni su inventario.
+            Maneje sus ventas sin perder el control de su caja ni su inventario.
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[var(--arm-muted)] sm:text-lg">
-            Nova asesora con su catálogo real, cotiza envíos exactos y recibe comprobantes.{" "}
+            Catálogo real, envíos cotizados y comprobantes verificados.{" "}
             <strong className="font-semibold text-[#111917]">Usted aprueba los pagos, despacha y decide devoluciones</strong> desde un mostrador claro.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -93,7 +84,7 @@ export default function Inicio() {
 
         <section className="mx-auto max-w-6xl px-6 py-10">
           <h2 className="mb-6 text-center text-xl font-semibold tracking-tight text-[#111917]">
-            Separación estricta entre atención automática y decisiones de negocio
+            Usted mantiene el control de lo importante
           </h2>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {PILARES.map(([n, t, d]) => (
@@ -141,7 +132,7 @@ export default function Inicio() {
       </main>
 
       <footer className="border-t border-[var(--arm-border)] bg-white py-6 text-center text-xs text-[var(--arm-muted)]">
-        ARM · Sistema operativo comercial para atención con IA · Bolivia
+        ARM · Sistema operativo comercial · Bolivia
       </footer>
     </div>
   );

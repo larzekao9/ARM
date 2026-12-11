@@ -1,6 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "./db";
+import { inicializarContadorPedidos } from "./pedidos";
 
 /**
  * Cuentas de los dueños de negocio. Cada cuenta pertenece a UN negocio (tenant): desde la sesión se sabe a cuál,
@@ -45,24 +46,23 @@ export function crearTenantId(nombre: string): string {
 
 export type Plan = "prueba" | "basico" | "pro";
 export const PLANES: Record<Plan, { nombre: string; precio: string; incluye: string[]; maxProductos: number }> = {
-  prueba: { nombre: "Prueba", precio: "Gratis (por ahora)", incluye: ["1 agente", "Hasta 100 productos", "Chat de prueba"], maxProductos: 100 },
-  basico: { nombre: "Básico", precio: "Bs 199 / mes (simulado)", incluye: ["1 agente en WhatsApp", "Hasta 500 productos", "Cobro verificado"], maxProductos: 500 },
-  pro: { nombre: "Pro", precio: "Bs 499 / mes (simulado)", incluye: ["Agentes ilimitados", "Catálogo ilimitado", "Soporte prioritario"], maxProductos: 50_000 },
+  prueba: { nombre: "Prueba", precio: "Gratis (por ahora)", incluye: ["Hasta 100 productos", "Panel de gestión"], maxProductos: 100 },
+  basico: { nombre: "Básico", precio: "Bs 199 / mes (simulado)", incluye: ["Hasta 500 productos", "Cobro verificado"], maxProductos: 500 },
+  pro: { nombre: "Pro", precio: "Bs 499 / mes (simulado)", incluye: ["Catálogo ilimitado", "Soporte prioritario"], maxProductos: 50_000 },
 };
 
 /** Configuración inicial de un negocio nuevo: neutra, para que el dueño la complete. */
 export function configInicial(nombreNegocio: string, rubro: string) {
   return {
     negocio: { nombre: nombreNegocio, rubro, ciudad: "", moneda: "Bs" },
-    agente: { nombre: "Nova", tono: "Cercano y respetuoso, trato de usted, mensajes cortos y completos, sin exceso de emojis." },
-    horario_atencion: { texto: "", fuera_de_horario: "Nova atiende las 24 horas; las personas del equipo responden en horario de atención." },
+    horario_atencion: { texto: "", fuera_de_horario: "Las personas del equipo responden en horario de atención." },
     metodos_pago: [] as Array<{ tipo: string; nombre: string; detalle: string }>,
     destinatarios_validos: [nombreNegocio],
     politicas: {
       mayoreo_desde_unidades_default: 5,
-      mayoreo: "Desde ciertas cantidades, o ante un pedido grande, lo decide una persona: Nova no fija precio especial.",
-      descuentos: "Nova no ofrece ni negocia descuentos. Los decide una persona.",
-      pago: "Nova nunca confirma pagos: una persona valida el comprobante.",
+      mayoreo: "Desde ciertas cantidades, o ante un pedido grande, lo decide una persona.",
+      descuentos: "Los descuentos los decide una persona.",
+      pago: "Una persona valida cada comprobante de pago.",
     },
   };
 }
@@ -99,7 +99,7 @@ export async function crearNegocioYCuenta(d: DatosAlta): Promise<{ ok: true; ten
         estado: "borrador",
         onboarding: {},
       });
-      await tx.insert(schema.contadoresPedido).values({ tenantId, ultimo: 0 });
+      await inicializarContadorPedidos(tx, tenantId);
       await tx.insert(schema.cuentas).values({ tenantId, email, claveHash: hashClave(d.clave), nombre: d.nombre.trim(), rol: "dueno" });
     });
   } catch (e) {

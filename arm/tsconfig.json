@@ -32,9 +32,6 @@
       "@nova/comun/*": [
         "../packages/comun/src/*"
       ],
-      "@nova/chat-ui": [
-        "../packages/chat-ui/src/conversacion.tsx"
-      ],
       "@/*": [
         "./src/*"
       ]

@@ -3,7 +3,7 @@ import path from "node:path";
 import { db, pool, schema } from ".";
 import { eq } from "drizzle-orm";
 import { raizProyecto } from "@nova/comun/raiz";
-import { asegurarCategoria } from "../categorias";
+import { asegurarCategoria } from "../catalogo";
 
 /**
  * Carga (o RECARGA desde cero) los datos de un negocio desde pruebas/data/<fuente>/*.json.
@@ -25,6 +25,9 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
 
   await db.transaction(async (tx) => {
     // Orden por claves foráneas: hijos primero.
+    await tx.delete(schema.ventaItems).where(eq(schema.ventaItems.tenantId, tenantId));
+    await tx.delete(schema.ventas).where(eq(schema.ventas.tenantId, tenantId));
+    await tx.delete(schema.contadoresVenta).where(eq(schema.contadoresVenta.tenantId, tenantId));
     await tx.delete(schema.reembolsos).where(eq(schema.reembolsos.tenantId, tenantId));
     await tx.delete(schema.devolucionLineas).where(eq(schema.devolucionLineas.tenantId, tenantId));
     await tx.delete(schema.devoluciones).where(eq(schema.devoluciones.tenantId, tenantId));
@@ -33,7 +36,6 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
     await tx.delete(schema.variantes).where(eq(schema.variantes.tenantId, tenantId));
     await tx.delete(schema.imagenesProducto).where(eq(schema.imagenesProducto.tenantId, tenantId));
     await tx.delete(schema.direcciones).where(eq(schema.direcciones.tenantId, tenantId));
-    await tx.delete(schema.eventosArm).where(eq(schema.eventosArm.tenantId, tenantId));
     await tx.delete(schema.cotizacionesEnvio).where(eq(schema.cotizacionesEnvio.tenantId, tenantId));
     await tx.delete(schema.historialPedido).where(eq(schema.historialPedido.tenantId, tenantId));
     await tx.delete(schema.clientes).where(eq(schema.clientes.tenantId, tenantId));
@@ -47,7 +49,10 @@ export async function sembrar(tenantId: string, fuente = tenantId) {
     await tx.delete(schema.pedidoItems).where(eq(schema.pedidoItems.tenantId, tenantId));
     await tx.delete(schema.pedidos).where(eq(schema.pedidos.tenantId, tenantId));
     await tx.delete(schema.contadoresPedido).where(eq(schema.contadoresPedido.tenantId, tenantId));
+    await tx.delete(schema.catalogoBorrador).where(eq(schema.catalogoBorrador.tenantId, tenantId));
+    await tx.delete(schema.documentos).where(eq(schema.documentos.tenantId, tenantId));
     await tx.delete(schema.productos).where(eq(schema.productos.tenantId, tenantId));
+    await tx.delete(schema.categorias).where(eq(schema.categorias.tenantId, tenantId));
     await tx.delete(schema.zonasEnvio).where(eq(schema.zonasEnvio.tenantId, tenantId));
     await tx.delete(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
 

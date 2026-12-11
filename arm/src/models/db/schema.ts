@@ -25,12 +25,12 @@ const dinero = (nombre: string) => numeric(nombre, { precision: 12, scale: 2, mo
 export const negocios = pgTable("negocios", {
   tenantId: text("tenant_id").primaryKey(),
   nombre: text("nombre").notNull(),
-  /** Contenido de negocio.json: agente, tono, horario, métodos de pago, políticas. */
+  /** Contenido de negocio.json: horario, métodos de pago, políticas. */
   config: jsonb("config").notNull(),
   moneda: text("moneda").notNull().default("Bs"),
   recojoDireccion: text("recojo_direccion").notNull().default(""),
   recojoHorario: text("recojo_horario").notNull().default(""),
-  /** `borrador` mientras el dueño configura; `publicado` cuando Nova ya puede atender a sus clientes. */
+  /** `borrador` mientras el dueño configura; `publicado` cuando el dueño lo publica. */
   estado: text("estado").notNull().default("borrador"),
   plan: text("plan").notNull().default("prueba"),
   /** { direccion, link, lat, lng } */
@@ -74,7 +74,7 @@ export const productos = pgTable(
     mayoreoDesdeUnidades: integer("precio_mayoreo_desde_unidades").notNull(),
     /** Atributos propios del rubro (medida, talla, voltaje...): { "medida": "1/2 pulgada" }. Texto corto, nunca órdenes. */
     atributos: jsonb("atributos").notNull().default({}),
-    /** false = descontinuado: Nova ya no lo ofrece ni lo vende, pero los pedidos viejos que lo incluyen siguen intactos. */
+    /** false = descontinuado: ya no se ofrece ni se vende, pero los pedidos viejos que lo incluyen siguen intactos. */
     activo: boolean("activo").notNull().default(true),
   },
   (t) => [
@@ -137,11 +137,6 @@ export const pedidos = pgTable(
     /** Cliente dueño del pedido (en WhatsApp, su número). Un comprobante solo puede asociarse a pedidos de SU cliente. */
     resourceId: text("resource_id"),
     numero: integer("numero").notNull(),
-    /**
-     * Compatibilidad con el estado combinado previo (`pendiente_pago`, `por_validar`, `pagado`, `rechazado`, `cancelado`).
-     * Desde F2 los tres carriles viven separados en `pedido_estado`, `pago_estado` y `entrega_estado`.
-     */
-    estado: text("estado").notNull().default("pendiente_pago"),
     /** Carril Pedido (F2 §10): creado → confirmado → completado · cancelado */
     pedidoEstado: text("pedido_estado").notNull().default("creado"),
     /** Carril Pago (F2 §10): pendiente → por_validar → pagado · rechazado → reembolsado */
@@ -166,7 +161,6 @@ export const pedidos = pgTable(
     check("pedidos_pedido_estado_valido", sql`${t.pedidoEstado} in ('creado','confirmado','completado','cancelado')`),
     check("pedidos_pago_estado_valido", sql`${t.pagoEstado} in ('pendiente','por_validar','pagado','rechazado','reembolsado')`),
     unique("pedidos_tenant_numero").on(t.tenantId, t.numero),
-    check("pedidos_estado_valido", sql`${t.estado} in ('pendiente_pago','por_validar','pagado','rechazado','cancelado')`),
     check("pedidos_entrega_valida", sql`${t.tipoEntrega} in ('recojo','delivery')`),
     check("pedidos_total_coherente", sql`${t.totalBs} = ${t.subtotalBs} + ${t.envioBs}`),
   ],
@@ -235,32 +229,6 @@ export const cotizacionesEnvio = pgTable(
   ],
 );
 
-/**
- * Eventos del ARM hacia Nova (F2 §7 y §11): registro de salida para notificar al cliente
- * (`envio_cotizado`, `pago_aprobado`, `pago_rechazado`, `pedido_en_camino`, `pedido_listo_para_recoger`,
- * `pedido_entregado`, `cita_confirmada`, `devolucion_aprobada`). En F4 Kapso consume esta cola.
- */
-export const eventosArm = pgTable(
-  "eventos_arm",
-  {
-    id: serial("id").primaryKey(),
-    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
-    tipo: text("tipo").notNull(),
-    resourceId: text("resource_id"),
-    pedidoCodigo: text("pedido_codigo"),
-    payload: jsonb("payload").notNull().default({}),
-    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
-    procesadoEn: timestamp("procesado_en", { withTimezone: true }),
-  },
-  (t) => [
-    check(
-      "eventos_arm_tipo_valido",
-      sql`${t.tipo} in ('envio_cotizado','pago_aprobado','pago_rechazado','pedido_en_camino','pedido_listo_para_recoger','pedido_entregado','cita_confirmada','devolucion_aprobada')`,
-    ),
-    index("eventos_arm_tenant_tipo").on(t.tenantId, t.tipo, t.creado),
-  ],
-);
-
 /** Ficha mínima del cliente (por negocio). `resourceId` = su número de WhatsApp. Base para la ficha CRM y para ARM. */
 export const clientes = pgTable(
   "clientes",
@@ -297,11 +265,8 @@ export const pedidoItems = pgTable(
 );
 
 /**
- * Cola única de tareas humanas (F2 §11, evolución de `escalamientos`).
- * - Tareas conversacionales (`silencia_agente = true`: mayoreo, descuento, reclamo, pide_persona, otro):
- *   mientras haya una abierta para un cliente, Nova deja de responder (máx. 1 abierta por cliente).
- * - Tareas operativas (`silencia_agente = false`: validar_pago, cotizar_delivery, confirmar_cita, devolucion):
- *   la persona las resuelve en el panel sin silenciar a Nova.
+ * Cola única de tareas humanas del negocio: validar_pago, cotizar_delivery, pedir_delivery, devolucion y confirmar_cita.
+ * La persona las resuelve en el panel.
  */
 export const tareasHumanas = pgTable(
   "tareas_humanas",
@@ -310,13 +275,10 @@ export const tareasHumanas = pgTable(
     tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
     /** Cliente: en WhatsApp será el número; en el chat de prueba, la sesión. */
     resourceId: text("resource_id").notNull(),
-    threadId: text("thread_id"),
-    /** Tipo de tarea (F2 §11): validar_pago, cotizar_delivery, mayoreo, descuento, reclamo, devolucion, confirmar_cita, pide_persona, otro. */
+    /** Tipo de tarea: validar_pago, cotizar_delivery, pedir_delivery, devolucion, confirmar_cita. */
     motivo: text("motivo").notNull(),
     /** Pedido asociado, si corresponde (validar_pago, cotizar_delivery, devolucion...). */
     pedidoCodigo: text("pedido_codigo"),
-    /** true = silencia a Nova para ese cliente hasta que una persona cierre el caso. */
-    silenciaAgente: boolean("silencia_agente").notNull().default(true),
     /** Resumen para la persona: qué quiere el cliente y qué falta decidir. */
     resumen: text("resumen").notNull(),
     estado: text("estado").notNull().default("abierto"),
@@ -327,12 +289,9 @@ export const tareasHumanas = pgTable(
   (t) => [
     check(
       "tareas_humanas_motivo_valido",
-      sql`${t.motivo} in ('validar_pago','cotizar_delivery','mayoreo','descuento','reclamo','devolucion','confirmar_cita','pide_persona','pedir_delivery','otro')`,
+      sql`${t.motivo} in ('validar_pago','cotizar_delivery','devolucion','confirmar_cita','pedir_delivery')`,
     ),
     check("tareas_humanas_estado_valido", sql`${t.estado} in ('abierto','atendido')`),
-    uniqueIndex("tareas_humanas_un_silencio_abierto_por_cliente")
-      .on(t.tenantId, t.resourceId)
-      .where(sql`${t.estado} = 'abierto' and ${t.silenciaAgente} = true`),
     index("tareas_humanas_tenant_estado").on(t.tenantId, t.estado),
     index("tareas_humanas_tenant_pedido").on(t.tenantId, t.pedidoCodigo),
   ],
@@ -342,7 +301,7 @@ export const tareasHumanas = pgTable(
 export const escalamientos = tareasHumanas;
 
 /**
- * Comprobantes de pago. El AGENTE solo los registra (estado `por_validar`); aprobar o rechazar lo hace
+ * Comprobantes de pago. Se registran en estado `por_validar`; aprobar o rechazar lo hace
  * una PERSONA desde el panel. Las validaciones automáticas quedan guardadas como ayuda para quien revisa,
  * no deciden nada por sí solas.
  */
@@ -432,7 +391,7 @@ export const documentos = pgTable(
 );
 
 /**
- * Productos EXTRAÍDOS de un archivo, esperando que el dueño los revise. Nada de esto llega a Nova hasta que el dueño
+ * Productos EXTRAÍDOS de un archivo, esperando que el dueño los revise. Nada de esto pasa al catálogo hasta que el dueño
  * pulsa "Publicar": ahí pasa a `productos`. Un precio que no se pudo leer queda vacío y marcado, nunca inventado.
  */
 export const catalogoBorrador = pgTable(
@@ -461,7 +420,7 @@ export const catalogoBorrador = pgTable(
 
 /**
  * Conocimiento del negocio: políticas, garantías, devoluciones, preguntas frecuentes. Lo carga el dueño (texto o PDF) y
- * NADA llega a Nova hasta que lo publica. Se parte en fragmentos; Nova solo afirma lo que figura en ellos.
+ * NADA se aplica hasta que lo publica. Se parte en fragmentos.
  */
 export const fuentesConocimiento = pgTable(
   "fuentes_conocimiento",
@@ -489,7 +448,7 @@ export const fragmentos = pgTable(
     fuenteId: integer("fuente_id").notNull().references(() => fuentesConocimiento.id, { onDelete: "cascade" }),
     orden: integer("orden").notNull(),
     texto: text("texto").notNull(),
-    /** Vector del fragmento (lista de números) si hay modelo de embeddings (NOVA_EMBED_MODEL); si no, null y se busca por palabras. */
+    /** Sin uso (reservado): la búsqueda de políticas es por palabras. */
     embedding: jsonb("embedding"),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -497,7 +456,7 @@ export const fragmentos = pgTable(
 );
 
 /**
- * Citas de visita o de recojo. Las crea el agente (o el código) en `por_confirmar`; una PERSONA del negocio las confirma
+ * Citas de visita o de recojo. Las crea el código en `por_confirmar`; una PERSONA del negocio las confirma
  * desde el panel (la IA registra, una persona valida). Fecha y hora son del RELOJ DEL NEGOCIO (texto), sin husos horarios.
  */
 export const citas = pgTable(
@@ -520,34 +479,6 @@ export const citas = pgTable(
     check("citas_estado_valido", sql`${t.estado} in ('por_confirmar','confirmada','cancelada')`),
     index("citas_tenant_fecha").on(t.tenantId, t.fecha, t.estado),
   ],
-);
-
-/**
- * Uso del modelo por mensaje (RF-09): qué se usó, cuánto tardó y cuánto costó en tokens, por negocio. NO guarda el texto del
- * cliente (privacidad): solo métricas. Sirve para costos, límites por plan y para ver por qué una respuesta salió lenta o falló.
- */
-/** @deprecated El uso del modelo vive ahora en la base PROPIA de Nova (src/mastra/db). Esta tabla queda sin usar y se elimina en una migración futura. */
-export const usoModelo = pgTable(
-  "uso_modelo",
-  {
-    id: serial("id").primaryKey(),
-    tenantId: text("tenant_id").notNull(),
-    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
-    /** agente | atajo | codigo | vision | audio */
-    origen: text("origen").notNull(),
-    modelo: text("modelo"),
-    /** rapido | completo */
-    nivel: text("nivel"),
-    ms: integer("ms").notNull().default(0),
-    tokensEntrada: integer("tokens_entrada").notNull().default(0),
-    tokensSalida: integer("tokens_salida").notNull().default(0),
-    herramientas: jsonb("herramientas").notNull().default([]),
-    /** Cuántas veces la guardia de salida pidió rehacer la respuesta, y si el cliente recibió el mensaje neutro. */
-    reintentosGuardia: integer("reintentos_guardia").notNull().default(0),
-    cortada: integer("cortada").notNull().default(0),
-    ok: integer("ok").notNull().default(1),
-  },
-  (t) => [index("uso_tenant_creado").on(t.tenantId, t.creado)],
 );
 
 // ---------- F3: Postventa, envíos con guía/parciales, variantes, imágenes y direcciones múltiples ----------
@@ -712,4 +643,75 @@ export const direcciones = pgTable(
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("direcciones_tenant_cliente").on(t.tenantId, t.resourceId)],
+);
+
+// ---------- Módulo Ventas (Fase 4 · único libro de ventas, D6–D9) ----------
+
+/** Contador por negocio para códigos `V-0001`, `V-0002`... */
+export const contadoresVenta = pgTable("contadores_venta", {
+  tenantId: text("tenant_id").primaryKey().references(() => negocios.tenantId, { onDelete: "cascade" }),
+  ultimo: integer("ultimo").notNull().default(0),
+});
+
+/**
+ * Único libro de ventas del negocio (mostrador y pedidos pagados).
+ * Nunca se borra una venta: si se anula, `estado = 'anulada'` y el stock vuelve al inventario.
+ */
+export const ventas = pgTable(
+  "ventas",
+  {
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId),
+    codigo: text("codigo").notNull(),
+    numero: integer("numero").notNull(),
+    /** `mostrador` | `pedido` */
+    origen: text("origen").notNull(),
+    /** Código de pedido cuando `origen = 'pedido'`; null en ventas de mostrador. */
+    pedidoCodigo: text("pedido_codigo"),
+    /** Cliente asociado (por defecto `mostrador`, D10). */
+    resourceId: text("resource_id"),
+    /** `efectivo` | `qr` | `transferencia` (D8). */
+    metodoPago: text("metodo_pago").notNull().default("efectivo"),
+    subtotalBs: dinero("subtotal_bs").notNull(),
+    descuentoBs: dinero("descuento_bs").notNull().default(0),
+    motivoDescuento: text("motivo_descuento"),
+    totalBs: dinero("total_bs").notNull(),
+    /** `completada` | `anulada` */
+    estado: text("estado").notNull().default("completada"),
+    motivoAnulacion: text("motivo_anulacion"),
+    anuladaPor: text("anulada_por"),
+    anuladaEn: timestamp("anulada_en", { withTimezone: true }),
+    registradoPor: text("registrado_por").notNull().default("sistema"),
+    fecha: timestamp("fecha", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.codigo] }),
+    unique("ventas_tenant_numero").on(t.tenantId, t.numero),
+    uniqueIndex("ventas_tenant_pedido_unico").on(t.tenantId, t.pedidoCodigo).where(sql`${t.pedidoCodigo} is not null`),
+    check("ventas_origen_valido", sql`${t.origen} in ('mostrador','pedido')`),
+    check("ventas_metodo_pago_valido", sql`${t.metodoPago} in ('efectivo','qr','transferencia')`),
+    check("ventas_estado_valido", sql`${t.estado} in ('completada','anulada')`),
+    check("ventas_descuento_valido", sql`${t.descuentoBs} >= 0 and ${t.descuentoBs} <= ${t.subtotalBs}`),
+    check("ventas_total_coherente", sql`${t.totalBs} = ${t.subtotalBs} - ${t.descuentoBs} and ${t.totalBs} >= 0`),
+    index("ventas_tenant_fecha").on(t.tenantId, t.fecha),
+  ],
+);
+
+/** Líneas de una venta con el nombre y precio congelados al momento de vender. */
+export const ventaItems = pgTable(
+  "venta_items",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    ventaCodigo: text("venta_codigo").notNull(),
+    productoId: text("producto_id").notNull(),
+    nombre: text("nombre").notNull(),
+    cantidad: integer("cantidad").notNull(),
+    precioUnitarioBs: dinero("precio_unitario_bs").notNull(),
+    subtotalBs: dinero("subtotal_bs").notNull(),
+  },
+  (t) => [
+    foreignKey({ columns: [t.tenantId, t.ventaCodigo], foreignColumns: [ventas.tenantId, ventas.codigo] }).onDelete("cascade"),
+    check("venta_items_cantidad_positiva", sql`${t.cantidad} > 0`),
+    index("venta_items_venta").on(t.tenantId, t.ventaCodigo),
+  ],
 );

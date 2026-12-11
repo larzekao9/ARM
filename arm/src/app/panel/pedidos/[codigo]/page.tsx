@@ -1,14 +1,17 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { cotizacionDePedido } from "@/models/cotizaciones";
-import { db, schema } from "@/models/db";
-import { ETIQUETA_ENTREGA, siguienteEntrega, type EntregaEstado } from "@/models/entregas";
-import { listarEnviosDePedido } from "@/models/envios";
+import { extrasDetallePedido } from "@/controllers/consultas";
+import {
+  cotizacionDePedido,
+  ETIQUETA_ENTREGA,
+  leerHistorialPedido,
+  listarDevoluciones,
+  listarEnviosDePedido,
+  siguienteEntrega,
+  type EntregaEstado,
+} from "@/models/pedidos";
 import { detalleDePedido } from "@/models/gestion";
-import { leerHistorialPedido } from "@/models/historial";
-import { listarDevoluciones } from "@/models/postventa";
 import {
   aprobar,
   aprobarDevolucionPanel,
@@ -84,28 +87,22 @@ async function Contenido({
   if (!d) notFound();
   const { pedido: p, items, comprobantes, cliente } = d;
 
-  const [historial, envios, devoluciones, reembolsos, cot] = await Promise.all([
+  const [historial, envios, devoluciones, cot] = await Promise.all([
     leerHistorialPedido(s.tenantId, codigo),
     listarEnviosDePedido(s.tenantId, codigo),
     listarDevoluciones(s.tenantId, codigo),
-    db
-      .select()
-      .from(schema.reembolsos)
-      .where(and(eq(schema.reembolsos.tenantId, s.tenantId), eq(schema.reembolsos.pedidoCodigo, codigo)))
-      .orderBy(asc(schema.reembolsos.id)),
     cotizacionDePedido(s.tenantId, codigo),
   ]);
 
-  const devLineas = devoluciones.length
-    ? await db
-        .select()
-        .from(schema.devolucionLineas)
-        .where(inArray(schema.devolucionLineas.devolucionId, devoluciones.map((x) => x.id)))
-    : [];
+  const { reembolsos, devLineas } = await extrasDetallePedido(
+    s.tenantId,
+    codigo,
+    devoluciones.map((x) => x.id),
+  );
 
   const rutaActual = `/panel/pedidos/${p.codigo}`;
-  const sigEntrega = p.estado === "pagado" ? siguienteEntrega(p.tipoEntrega as "recojo" | "delivery", p.entregaEstado) : null;
-  const puedeCancelar = p.pedidoEstado !== "cancelado" && p.estado !== "cancelado" && ENTREGAS_CANCELABLES.has(p.entregaEstado);
+  const sigEntrega = p.pagoEstado === "pagado" && p.pedidoEstado !== "cancelado" ? siguienteEntrega(p.tipoEntrega as "recojo" | "delivery", p.entregaEstado) : null;
+  const puedeCancelar = p.pedidoEstado !== "cancelado" && ENTREGAS_CANCELABLES.has(p.entregaEstado);
   const totalReembolsado = reembolsos.filter((r) => r.estado === "completado").reduce((acc, r) => acc + r.montoBs, 0);
   const disponibleReembolso = Math.max(0, Math.round((p.totalBs - totalReembolsado) * 100) / 100);
   const campo =
@@ -327,7 +324,7 @@ async function Contenido({
       </section>
 
       {/* Logística y envíos con guía (F3) */}
-      {(p.estado === "pagado" || p.pagoEstado === "pagado" || envios.length > 0) && (
+      {(p.pagoEstado === "pagado" || envios.length > 0) && (
         <section className="space-y-4 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

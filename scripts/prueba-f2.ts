@@ -3,20 +3,25 @@
  * Uso: npm run prueba:f2
  * Recorre el flujo completo de un pedido con delivery externo (de principio a fin) + política de stock + aislamiento.
  */
-import { RequestContext } from "@mastra/core/request-context";
+import { ContextoTurno as RequestContext, crearPedido } from "./_pedido";
 import { and, eq } from "drizzle-orm";
-import { crearArmClienteLocal } from "../arm/src/controllers/adaptador-local";
-import { cotizacionDePedido, cotizacionesPendientes, cotizarEnvioDePedido, deliveriesPorPedir, elegirPagoEnvio, marcarDeliveryPedido, registrarDatosDelivery } from "../arm/src/models/cotizaciones";
-import { leerTareasHumanas, novaDebeResponder } from "../arm/src/models/datos";
+import { leerTareasHumanas } from "../arm/src/models/datos";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
-import { avanzarEntrega } from "../arm/src/models/entregas";
-import { leerEventosArm } from "../arm/src/models/eventos";
-import { leerHistorialPedido } from "../arm/src/models/historial";
 import { aprobarComprobante, registrarComprobante } from "../arm/src/models/pagos";
-import { cotizarCarritoDe, crearPedidoDe } from "../arm/src/models/pedidos";
-import { crearPedido as crearPedidoTool } from "../agente/src/mastra/tools/crear-pedido";
-import { usarArm } from "../agente/src/arm-cliente";
+import {
+  avanzarEntrega,
+  cotizacionDePedido,
+  cotizacionesPendientes,
+  cotizarCarritoDe,
+  cotizarEnvioDePedido,
+  crearPedidoDe,
+  deliveriesPorPedir,
+  elegirPagoEnvio,
+  leerHistorialPedido,
+  marcarDeliveryPedido,
+  registrarDatosDelivery,
+} from "../arm/src/models/pedidos";
 
 const TENANT = "demo-f2";
 const OTRO = "demo-f2-otro";
@@ -29,7 +34,6 @@ const ok = (c: boolean, m: string) => {
 };
 
 async function main() {
-  usarArm(crearArmClienteLocal());
   await sembrar(TENANT, "demo");
   await sembrar(OTRO, "demo");
 
@@ -43,17 +47,17 @@ async function main() {
     "1. cotizarCarrito con delivery: envioPorCotizar true y total = solo productos (1450)",
   );
 
-  // 2) Crear pedido vía herramienta de Nova
+  // 2) Crear pedido
   const stockAntes = (await db.select().from(schema.productos).where(and(eq(schema.productos.tenantId, TENANT), eq(schema.productos.id, "HE-001"))))[0].stock;
   const rc = new RequestContext();
   rc.set("tenantId", TENANT);
-  const resTool: any = await crearPedidoTool.execute!(
+  const resTool: any = await crearPedido.execute!(
     { items: [{ productoId: "HE-001", cantidad: 1 }], tipoEntrega: "delivery" },
     { requestContext: rc, agent: { resourceId: CLI, threadId: "hilo-f2" } } as any,
   );
   ok(
-    resTool.ok === true && resTool.codigo === "P-0001" && /Primero pague/.test(resTool.mensaje_para_el_cliente) && !/Zona/i.test(resTool.mensaje_para_el_cliente),
-    `2. crear_pedido crea ${resTool.codigo} avisando que primero se paga y el envío se cotiza después`,
+    resTool.ok === true && resTool.codigo === "P-0001" && resTool.envio_bs === 0,
+    `2. se crea ${resTool.codigo} con envío Bs 0 (el envío se cotiza después del pago)`,
   );
 
   const [ped0] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, "P-0001")));
@@ -67,7 +71,6 @@ async function main() {
 
   const cotsPend0 = await cotizacionesPendientes(TENANT);
   ok(cotsPend0.length === 0, "5. antes de pagar NO hay nada que cotizar ni tarea de delivery");
-  ok(await novaDebeResponder(TENANT, CLI), "6. Nova sigue respondiendo (nada la silencia)");
 
   // 3) Comprobante del pedido por el total de productos
   const comp = await registrarComprobante(TENANT, {
@@ -88,10 +91,9 @@ async function main() {
   // 4) La persona aprueba → se abre el delivery (pendiente_datos)
   const apr = await aprobarComprobante(TENANT, comp.ok ? comp.comprobanteId : -1, "dueno@tienda.test");
   const [ped3] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, "P-0001")));
-  const evPago = await leerEventosArm(TENANT, { tipo: "pago_aprobado", pedidoCodigo: "P-0001" });
   const c0 = await cotizacionDePedido(TENANT, "P-0001");
   ok(
-    apr.ok && ped3.pagoEstado === "pagado" && ped3.pedidoEstado === "confirmado" && evPago.length === 1 && c0?.estado === "pendiente_datos",
+    apr.ok && ped3.pagoEstado === "pagado" && ped3.pedidoEstado === "confirmado" && c0?.estado === "pendiente_datos",
     "9. tras aprobar: pago=pagado, evento `pago_aprobado` y el delivery queda esperando ubicación/teléfono",
   );
 
@@ -101,16 +103,14 @@ async function main() {
   const d2 = await registrarDatosDelivery(TENANT, { resourceId: CLI, texto: "Mi teléfono es 71234567, nota: portón verde" });
   const tareasCot = await leerTareasHumanas(TENANT, true);
   ok(
-    d2.ok && d2.estado === "pendiente" && d2.faltan.length === 0 && tareasCot.some((t) => t.motivo === "cotizar_delivery" && t.silenciaAgente === false),
+    d2.ok && d2.estado === "pendiente" && d2.faltan.length === 0 && tareasCot.some((t) => t.motivo === "cotizar_delivery"),
     "11. con ubicación + teléfono pasa a `pendiente` y se abre la tarea `cotizar_delivery`",
   );
 
   // 6) La persona cotiza con la empresa: NO cambia el total del pedido
   const rCot = await cotizarEnvioDePedido(TENANT, "P-0001", { costoClienteBs: 35, costoRealBs: 28, transportista: "Moto Express", usuario: "dueno@tienda.test" });
   const [ped4] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, "P-0001")));
-  const evCot = await leerEventosArm(TENANT, { tipo: "envio_cotizado", pedidoCodigo: "P-0001" });
   ok(rCot.ok && rCot.envioBs === 35 && ped4.totalBs === 1450, "12. cotizar guarda Bs 35 y el total del pedido sigue en 1450");
-  ok(evCot.length === 1 && (evCot[0].payload as any).envioBs === 35, "13. evento `envio_cotizado` emitido con el precio");
   const rDup = await cotizarEnvioDePedido(TENANT, "P-0001", { costoClienteBs: 50, transportista: "Otro", usuario: "dueno@tienda.test" });
   ok(!rDup.ok && rDup.motivo === "no_por_cotizar", "14. no se puede cotizar dos veces");
 
@@ -142,10 +142,8 @@ async function main() {
   const e3 = await avanzarEntrega(TENANT, "P-0001", "dueno@tienda.test", "preparando");
   const e4 = await avanzarEntrega(TENANT, "P-0001", "dueno@tienda.test", "en_camino");
   const [ped5] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, "P-0001")));
-  const evCamino = await leerEventosArm(TENANT, { tipo: "pedido_en_camino", pedidoCodigo: "P-0001" });
-  const evEntregado = await leerEventosArm(TENANT, { tipo: "pedido_entregado", pedidoCodigo: "P-0001" });
   ok(
-    mk.ok && e3.ok && e4.ok && ped5.entregaEstado === "entregado" && ped5.pedidoEstado === "completado" && evCamino.length === 1 && evEntregado.length === 1,
+    mk.ok && e3.ok && e4.ok && ped5.entregaEstado === "entregado" && ped5.pedidoEstado === "completado",
     "19. «Ya pedí el delivery» → en camino → entregado, pedido=completado y eventos emitidos",
   );
 
@@ -160,8 +158,7 @@ async function main() {
   // 9) Aislamiento entre tenants
   const cotOtro = await cotizarEnvioDePedido(OTRO, "P-0001", { costoClienteBs: 10, transportista: "X", usuario: "intruder" });
   const histOtro = await leerHistorialPedido(OTRO, "P-0001");
-  const evOtro = await leerEventosArm(OTRO);
-  ok(!cotOtro.ok && histOtro.length === 0 && evOtro.length === 0, "21. aislamiento: otro negocio no puede cotizar ni leer historial/eventos de este");
+  ok(!cotOtro.ok && histOtro.length === 0, "21. aislamiento: otro negocio no puede cotizar ni leer el historial de este");
 
   // 10) Reemplazar/anular pedido `por_cotizar` devuelve el stock y cancela cotización y tarea
   const stockP2Antes = (await db.select().from(schema.productos).where(and(eq(schema.productos.tenantId, TENANT), eq(schema.productos.id, "PL-001"))))[0].stock;

@@ -148,6 +148,27 @@
       "when": 1796500000000,
       "tag": "0020_cambios_en_vivo",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796873652186,
+      "tag": "0021_quitar_agente",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796916002783,
+      "tag": "0022_pedidos_sin_estado",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796916470669,
+      "tag": "0023_ventas_libro",
+      "breakpoints": true
     }
   ]
 }

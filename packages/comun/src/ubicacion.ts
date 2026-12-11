@@ -13,7 +13,7 @@ export function enlaceDeCoordenadas(lat: number, lng: number): string | null {
   return `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
 }
 
-/** Texto que Nova recibe cuando el cliente comparte su ubicación (chat web o, más adelante, el mensaje de ubicación de WhatsApp por Kapso). */
+/** Texto con el enlace de mapa cuando el cliente comparte su ubicación. */
 export function textoDeUbicacion(lat: number, lng: number, nombre?: string): string | null {
   const enlace = enlaceDeCoordenadas(lat, lng);
   return enlace ? `📍 Mi ubicación${nombre ? ` (${nombre.replace(/\s+/g, " ").trim().slice(0, 80)})` : ""}: ${enlace}` : null;

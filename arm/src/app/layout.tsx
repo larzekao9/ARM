@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "ARM · Centro de gestión del negocio",
-  description: "Gestión de pedidos, cobros verificados, catálogo, inventario y atención con Nova.",
+  description: "Gestión de pedidos, cobros verificados, catálogo, inventario.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

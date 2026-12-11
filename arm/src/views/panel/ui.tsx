@@ -1,11 +1,8 @@
-import { urlChatNova } from "./nova-url";
 import { EnVivo } from "./en-vivo";
-import { and, eq, inArray, sql } from "drizzle-orm";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { db, schema } from "@/models/db";
-import { hayControlDeStock } from "@/models/datos";
+import { resumenBarraPanel } from "@/controllers/consultas";
 import { puede, type Accion } from "@/controllers/permisos";
 import { sesionActual, type Sesion } from "@/controllers/sesion";
 import { salir } from "../../controllers/panel";
@@ -24,7 +21,7 @@ export async function sesionConPermiso(accion: Accion): Promise<Sesion> {
   return s;
 }
 
-export type Seccion = "pendientes" | "pedidos" | "catalogo" | "inventario" | "clientes" | "resumen" | "asistente";
+export type Seccion = "pendientes" | "pedidos" | "ventas" | "catalogo" | "inventario" | "clientes" | "resumen" | "asistente";
 
 function Icono({ nombre }: { nombre: Seccion | "config" | "probar" | "salir" }) {
   const cls = "h-4 w-4 shrink-0";
@@ -42,6 +39,13 @@ function Icono({ nombre }: { nombre: Seccion | "config" | "probar" | "salir" }) 
           <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
           <rect x="8" y="2" width="8" height="4" rx="1" />
           <path d="M8 11h8M8 16h5" />
+        </svg>
+      );
+    case "ventas":
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <path d="M2 10h20M7 15h2M13 15h4" />
         </svg>
       );
     case "catalogo":
@@ -102,37 +106,12 @@ function Icono({ nombre }: { nombre: Seccion | "config" | "probar" | "salir" }) 
   }
 }
 
-async function resumenBarra(tenantId: string) {
-  const [neg, [comps], [cots], [devs], [casos], [citas], [ents], prods] = await Promise.all([
-    db.select({ nombre: schema.negocios.nombre, estado: schema.negocios.estado }).from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId)),
-    db.select({ n: sql<number>`count(*)::int` }).from(schema.comprobantes).where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.estado, "por_validar"))),
-    db.select({ n: sql<number>`count(*)::int` }).from(schema.cotizacionesEnvio).where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.estado, "pendiente"))),
-    db.select({ n: sql<number>`count(*)::int` }).from(schema.devoluciones).where(and(eq(schema.devoluciones.tenantId, tenantId), inArray(schema.devoluciones.estado, ["solicitada", "aprobada"]))),
-    db.select({ n: sql<number>`count(*)::int` }).from(schema.tareasHumanas).where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.estado, "abierto"), eq(schema.tareasHumanas.silenciaAgente, true))),
-    db.select({ n: sql<number>`count(*)::int` }).from(schema.citas).where(and(eq(schema.citas.tenantId, tenantId), eq(schema.citas.estado, "por_confirmar"))),
-    db.select({ n: sql<number>`count(*)::int` }).from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.estado, "pagado"), sql`${schema.pedidos.entregaEstado} <> 'entregado'`)),
-    db.select({ stock: schema.productos.stock, stockMinimo: schema.productos.stockMinimo }).from(schema.productos).where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true))),
-  ]);
-
-  const alertasStock = prods.filter(
-    (p) => hayControlDeStock(p.stock) && (p.stock === 0 || (p.stockMinimo > 0 ? p.stock <= p.stockMinimo : p.stock <= 3)),
-  ).length;
-  const totalPendientes = (comps?.n ?? 0) + (cots?.n ?? 0) + (devs?.n ?? 0) + (casos?.n ?? 0) + (citas?.n ?? 0) + (ents?.n ?? 0);
-
-  return {
-    nombreNegocio: neg[0]?.nombre ?? tenantId,
-    publicado: neg[0]?.estado === "publicado",
-    totalPendientes,
-    entregasActivas: ents?.n ?? 0,
-    alertasStock,
-  };
-}
-
 /** Compatibilidad: menú horizontal liviano por si una vista suelta lo invoca directamente. */
 export function MenuPanel({ activa, rol }: { activa: Seccion; rol: string }) {
   const items: Array<{ clave: Seccion; href: string; texto: string }> = [
     { clave: "pendientes", href: "/panel", texto: "Atención hoy" },
     { clave: "pedidos", href: "/panel/pedidos", texto: "Pedidos" },
+    { clave: "ventas", href: "/panel/ventas", texto: "Ventas" },
     { clave: "catalogo", href: "/panel/catalogo", texto: "Catálogo" },
     { clave: "inventario", href: "/panel/inventario", texto: "Inventario" },
     { clave: "clientes", href: "/panel/clientes", texto: "Clientes" },
@@ -180,7 +159,7 @@ export async function MarcoPanel({
   acciones?: ReactNode;
   children: ReactNode;
 }) {
-  const info = await resumenBarra(sesion.tenantId);
+  const info = await resumenBarraPanel(sesion.tenantId);
 
   const grupos: Array<{
     etiqueta: string;
@@ -191,6 +170,7 @@ export async function MarcoPanel({
       items: [
         { clave: "pendientes", href: "/panel", texto: "Atención hoy", badge: info.totalPendientes, tonoBadge: "urgente" },
         { clave: "pedidos", href: "/panel/pedidos", texto: "Pedidos" },
+        { clave: "ventas", href: "/panel/ventas", texto: "Ventas" },
       ],
     },
     {
@@ -225,7 +205,7 @@ export async function MarcoPanel({
               }`}
             >
               <span className={`h-1.5 w-1.5 rounded-full ${info.publicado ? "bg-emerald-600" : "bg-amber-500"}`} />
-              {info.publicado ? "Agente activo" : "En preparación"}
+              {info.publicado ? "Negocio publicado" : "En preparación"}
             </span>
           </div>
           <p className="mt-2 truncate text-base font-semibold text-[#111917]" title={info.nombreNegocio}>
@@ -280,13 +260,6 @@ export async function MarcoPanel({
         <div className="space-y-1 border-t border-[var(--arm-border)] p-3 text-sm">
           {puede(sesion.rol, "config") && (
             <>
-              <Link
-                href={urlChatNova()} target="_blank" rel="noopener noreferrer"
-                className="flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 font-medium text-[#2c3834] transition-colors hover:bg-[#f2f5f3]"
-              >
-                <Icono nombre="probar" />
-                <span>Probar agente Nova</span>
-              </Link>
               <Link
                 href="/mi-negocio"
                 className="flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 font-medium text-[#2c3834] transition-colors hover:bg-[#f2f5f3]"

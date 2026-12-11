@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "./db";
+import { actualizarDireccionPedidosActivos } from "./pedidos";
 
 /**
  * FICHA MÍNIMA DEL CLIENTE (nombre y dirección de entrega). La llena el CÓDIGO leyendo lo que el cliente escribió:
@@ -71,18 +72,7 @@ export async function registrarDatosDelCliente(tenantId: string, resourceId: str
         },
       });
     if (datos.direccion) {
-      await db
-        .update(schema.pedidos)
-        .set({ direccion: datos.direccion })
-        .where(
-          and(
-            eq(schema.pedidos.tenantId, tenantId),
-            eq(schema.pedidos.resourceId, resourceId),
-            eq(schema.pedidos.tipoEntrega, "delivery"),
-            inArray(schema.pedidos.estado, ["pendiente_pago", "por_validar", "pagado"]),
-            ne(schema.pedidos.entregaEstado, "entregado"),
-          ),
-        );
+      await actualizarDireccionPedidosActivos(tenantId, resourceId, datos.direccion);
     }
   } catch (e) {
     console.error("[clientes] no se pudo guardar la ficha:", (e as Error).message);

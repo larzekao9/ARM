@@ -1,6 +1,5 @@
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { db, schema } from "./db";
-import { emitirEventoArm } from "./eventos";
 import { DIAS, NOMBRE_DIA, type Dia, type Horario } from "./configuracion";
 import { pedidoPorPagarDe } from "./pagos";
 import { fechaValida } from "@nova/comun/fechas";
@@ -77,13 +76,6 @@ export function nombreDeFecha(fecha: string): string {
 
 // El RECOJO de un pedido NO se agenda: el cliente paga, recoge en el horario del negocio y dice su número de pedido. Solo las VISITAS se agendan.
 const RE_AGENDAR = /\b(agend\w*|cita|visita\w*|reserv\w*)\b/;
-
-/** ¿El cliente quiere agendar una visita? («recojo en tienda» o «a qué hora puedo recoger» NO es agendar: el recojo no tiene hora). */
-export function pareceQuererAgendar(texto: string): boolean {
-  const t = sinTildes(texto);
-  if (/\b(delivery|envio|enviar|domicilio)\b/.test(t) && !/\b(agend|cita|visita|reserv)/.test(t)) return false;
-  return RE_AGENDAR.test(t);
-}
 
 const DIAS_NOMBRE: Record<string, Dia> = { lunes: "lunes", martes: "martes", miercoles: "miercoles", jueves: "jueves", viernes: "viernes", sabado: "sabado", domingo: "domingo" };
 
@@ -238,10 +230,9 @@ export async function agendarCita(
       resourceId: p.resourceId,
       motivo: "confirmar_cita",
       pedidoCodigo,
-      silenciaAgente: false,
       resumen: `Confirmar cita #${c.id} (${p.tipo}) para ${nombreDeFecha(p.fecha)} a las ${p.hora}`,
     });
-    await tx.insert(schema.auditoria).values({ tenantId, quien: "agente", accion: "cita_registrada", entidad: "cita", entidadId: String(c.id), detalle: { fecha: p.fecha, hora: p.hora, tipo: p.tipo } });
+    await tx.insert(schema.auditoria).values({ tenantId, quien: "sistema", accion: "cita_registrada", entidad: "cita", entidadId: String(c.id), detalle: { fecha: p.fecha, hora: p.hora, tipo: p.tipo } });
     return { ok: true as const, id: c.id, fecha: p.fecha, hora: p.hora, tipo: p.tipo, nombre: nombreDeFecha(p.fecha) };
   });
 }
@@ -280,60 +271,8 @@ export async function decidirCita(tenantId: string, id: number, estado: "confirm
         ),
       );
     if (estado === "confirmada") {
-      await emitirEventoArm(tx, tenantId, {
-        tipo: "cita_confirmada",
-        resourceId: cita.resourceId,
-        pedidoCodigo: cita.pedidoCodigo,
-        payload: { citaId: cita.id, tipo: cita.tipo, fecha: cita.fecha, hora: cita.hora },
-      });
     }
     await tx.insert(schema.auditoria).values({ tenantId, quien: usuario, accion: estado === "confirmada" ? "cita_confirmada" : "cita_cancelada", entidad: "cita", entidadId: String(id) });
     return true;
   });
 }
-
-// ---------- contexto del turno (lo que el código hace por Nova) ----------
-
-const textoHoras = (hs: string[]) => (hs.length > 8 ? `${hs.slice(0, 8).join(", ")} y más` : hs.join(", "));
-const lista = (d: Disponibilidad[]) => d.map((x) => `${x.nombre}: ${textoHoras(x.horas)}`).join(" · ");
-
-/**
- * Si el cliente quiere agendar, el CÓDIGO hace lo que puede: si ya dijo día y hora y hay cupo, registra la cita;
- * si no, le da a Nova las franjas reales para ofrecer. Nova nunca inventa un horario.
- */
-export async function contextoAgenda(tenantId: string, resourceId: string, texto: string, ahoraDado?: AhoraLocal): Promise<string | null> {
-  if (!pareceQuererAgendar(texto)) return null;
-  const { cfg, horario } = await configDeAgenda(tenantId);
-  if (!cfg.activa || !horario) {
-    return "El cliente quiere agendar una visita o un recojo, pero este negocio NO maneja agenda. No invente horarios ni promesas: dígale el horario de atención de sus instrucciones y que puede pasar en ese horario, o que una persona del equipo coordinará con usted. Háblele de USTED.";
-  }
-  const hoy = ahoraDado ?? ahoraLocal(cfg.zona);
-  const fecha = interpretarFecha(texto, hoy);
-  const candidatas = interpretarHora(texto);
-
-  // ¿Es un recojo de su pedido o una visita?
-  const pedido = await pedidoPorPagarDe(tenantId, resourceId).catch(() => null);
-  const tipo: "visita" | "recojo" = /\b(recoger\w*|retirar\w*|recojo|mi pedido)\b/.test(sinTildes(texto)) ? "recojo" : "visita";
-
-  if (fecha && candidatas.length) {
-    const libres = await disponibilidadDelDia(tenantId, fecha, hoy);
-    const hora = candidatas.find((h) => libres.includes(h));
-    if (hora) {
-      const r = await agendarCita(tenantId, { resourceId, tipo, fecha, hora, pedidoCodigo: tipo === "recojo" ? (pedido?.codigo ?? null) : null }, hoy);
-      if (r.ok) {
-        return `CITA REGISTRADA por el sistema: ${tipo === "recojo" ? "recojo" : "visita"} el ${r.nombre} a las ${r.hora}. Queda POR CONFIRMAR: una persona del equipo la confirma. Comuníqueselo al cliente con ese día y hora exactos y recuérdele la dirección. No cambie la fecha ni la hora. Háblele de USTED.`;
-      }
-      if (r.motivo === "demasiadas_citas") return `El cliente ya tiene ${MAX_CITAS_ACTIVAS_POR_CLIENTE} citas pendientes y no se pueden registrar más. Dígale con amabilidad que una persona del equipo coordinará cambios. Háblele de USTED.`;
-    }
-    const alternativas = await proximasDisponibilidades(tenantId, 3, hoy);
-    return `La franja que pidió el cliente NO está disponible (cerrado, pasada o sin cupo). Ofrézcale SOLO estas franjas reales: ${alternativas.length ? lista(alternativas) : "(no hay cupos en los próximos días: una persona del equipo coordinará)"}. No invente otros horarios. Háblele de USTED.`;
-  }
-
-  if (fecha) {
-    const horas = await disponibilidadDelDia(tenantId, fecha, hoy);
-    if (horas.length) return `El cliente quiere agendar para el ${nombreDeFecha(fecha)}. Horas libres ese día: ${textoHoras(horas)}. Pregúntele cuál prefiere y NO invente otras. Cuando elija una, el sistema la registra. Háblele de USTED.`;
-  }
-  const alternativas = await proximasDisponibilidades(tenantId, 3, hoy);
-  return `El cliente quiere agendar una visita o un recojo. Franjas REALES disponibles: ${alternativas.length ? lista(alternativas) : "(no hay cupos en los próximos días: una persona del equipo coordinará)"}. Pregúntele qué día y hora prefiere entre ellas; no invente horarios. Cuando diga día y hora, el sistema la registra. Háblele de USTED.`;
-}
-

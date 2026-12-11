@@ -1,9 +1,9 @@
-import { and, asc, eq, getTableColumns } from "drizzle-orm";
 import Link from "next/link";
 import { Suspense } from "react";
-import { db, schema } from "@/models/db";
+import { productosActivosCatalogo } from "@/controllers/consultas";
 import { hayControlDeStock } from "@/models/datos";
-import { crearProductoPanel, guardarProducto } from "../../../controllers/panel";
+import { MAX_FOTOS_POR_PRODUCTO, fotosDeProductos } from "@/models/catalogo";
+import { crearProductoPanel, guardarProducto, quitarFotoProductoPanel, subirFotoProductoPanel } from "../../../controllers/panel";
 import { BotonSubmit } from "../../../views/panel/controles";
 import { AvisoBanner, MarcoPanel, bs, sesionConPermiso } from "../../../views/panel/ui";
 
@@ -26,12 +26,7 @@ const campo =
 async function Contenido({ searchParams }: Props) {
   const s = await sesionConPermiso("catalogo");
   const { q = "", cat = "", ok, error, pag } = await searchParams;
-  const todos = await db
-    .select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre })
-    .from(schema.productos)
-    .innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId))
-    .where(and(eq(schema.productos.tenantId, s.tenantId), eq(schema.productos.activo, true)))
-    .orderBy(asc(schema.categorias.nombre), asc(schema.productos.nombre));
+  const todos = await productosActivosCatalogo(s.tenantId);
 
   const categorias = [...new Set(todos.map((p) => p.categoria))].sort((a, b) => a.localeCompare(b, "es"));
   const palabras = norm(q).split(/\s+/).filter(Boolean);
@@ -42,6 +37,8 @@ async function Contenido({ searchParams }: Props) {
   );
   const pagina = Math.max(1, Math.floor(Number(pag)) || 1);
   const filas = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const fotos = await fotosDeProductos(s.tenantId, filas.map((p) => p.id));
+  const urlFoto = (ref: string) => `/api/publico/fotos/${s.tenantId}/${ref.split("/").pop()}`;
   const volver = `/panel/catalogo?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&pag=${pagina}`;
 
   return (
@@ -70,7 +67,7 @@ async function Contenido({ searchParams }: Props) {
       <details open={Boolean(error && !todos.some((p) => p.id === ok))} className="rounded-xl border border-[var(--arm-border)] bg-white">
         <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-[#111917] select-none">
           <span>+ Agregar producto nuevo al catálogo</span>
-          <span className="text-xs font-normal text-[var(--arm-muted)]">Sin subir Excel · disponible al instante para Nova</span>
+          <span className="text-xs font-normal text-[var(--arm-muted)]">Sin subir Excel · disponible al instante</span>
         </summary>
         <form action={crearProductoPanel} className="grid gap-3 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4 sm:grid-cols-2 lg:grid-cols-4">
           <label className="text-xs font-medium text-[#2c3834]">
@@ -118,7 +115,7 @@ async function Contenido({ searchParams }: Props) {
           </label>
           <label className="text-xs font-medium text-[#2c3834] sm:col-span-2 lg:col-span-3">
             Descripción / especificaciones para el cliente
-            <input name="descripcion" maxLength={500} placeholder="Detalles clave que Nova puede citar al responder consultas" className={campo} />
+            <input name="descripcion" maxLength={500} placeholder="Detalles clave del producto" className={campo} />
           </label>
           <div className="flex items-end sm:col-span-2 lg:col-span-4">
             <BotonSubmit cargandoTexto="Creando producto…">Publicar producto</BotonSubmit>
@@ -168,7 +165,14 @@ async function Contenido({ searchParams }: Props) {
         {filas.map((p) => (
           <details key={p.id} className="group rounded-xl border border-[var(--arm-border)] bg-white transition-colors open:border-[#0b5d4b]">
             <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
-              <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-3">
+                {fotos.get(p.id)?.[0] ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={urlFoto(fotos.get(p.id)![0].imagenRef)} alt={fotos.get(p.id)![0].alt ?? p.nombre} className="size-12 shrink-0 rounded-lg border border-[var(--arm-border)] object-cover" />
+                ) : (
+                  <span className="grid size-12 shrink-0 place-items-center rounded-lg border border-dashed border-[var(--arm-border)] text-[10px] text-[var(--arm-muted)]">Sin foto</span>
+                )}
+                <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-[#111917]">{p.nombre}</span>
                   <span className="rounded bg-[#f0f3f1] px-1.5 py-0.5 font-mono text-xs text-[#2c3834]">{p.id}</span>
@@ -177,6 +181,7 @@ async function Contenido({ searchParams }: Props) {
                   {p.categoria} · {p.marca || "Sin marca"}
                   {p.descripcion ? ` · ${p.descripcion.slice(0, 70)}${p.descripcion.length > 70 ? "…" : ""}` : ""}
                 </p>
+                </div>
               </div>
               <div className="flex items-center gap-3">
                 <div className="text-right">
@@ -190,6 +195,40 @@ async function Contenido({ searchParams }: Props) {
                 </span>
               </div>
             </summary>
+
+            <div className="border-t border-[var(--arm-border)] bg-white p-4">
+              <p className="text-xs font-medium text-[#2c3834]">
+                Fotos del producto ({(fotos.get(p.id) ?? []).length} de {MAX_FOTOS_POR_PRODUCTO}) · la primera es la principal
+              </p>
+              {(fotos.get(p.id) ?? []).length > 0 && (
+                <ul className="mt-2 flex flex-wrap gap-3">
+                  {(fotos.get(p.id) ?? []).map((f) => (
+                    <li key={f.id} className="w-24">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={urlFoto(f.imagenRef)} alt={f.alt ?? p.nombre} className="size-24 rounded-lg border border-[var(--arm-border)] object-cover" />
+                      <form action={quitarFotoProductoPanel.bind(null, f.id)} className="mt-1">
+                        <input type="hidden" name="volver" value={volver} />
+                        <BotonSubmit cargandoTexto="Quitando…" confirmar="¿Quitar esta foto?">Quitar</BotonSubmit>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {(fotos.get(p.id) ?? []).length < MAX_FOTOS_POR_PRODUCTO && (
+                <form action={subirFotoProductoPanel.bind(null, p.id)} className="mt-3 flex flex-wrap items-end gap-3">
+                  <input type="hidden" name="volver" value={volver} />
+                  <label className="text-xs font-medium text-[#2c3834]">
+                    Subir foto (JPG, PNG o WEBP, hasta 5 MB)
+                    <input name="foto" type="file" accept="image/jpeg,image/png,image/webp" multiple required className={campo} />
+                  </label>
+                  <label className="text-xs font-medium text-[#2c3834]">
+                    Descripción de la foto (opcional)
+                    <input name="alt" maxLength={160} className={campo} />
+                  </label>
+                  <BotonSubmit cargandoTexto="Subiendo…">Subir foto</BotonSubmit>
+                </form>
+              )}
+            </div>
 
             <form action={guardarProducto.bind(null, p.id)} className="grid gap-3 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4 sm:grid-cols-2">
               <input type="hidden" name="volver" value={volver} />

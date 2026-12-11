@@ -2,11 +2,11 @@
  * PERMISOS. Función pura: se prueba sin base.
  *
  * Solo existen DOS roles: el DUEÑO del negocio (todo, dentro de SU negocio) y el ADMINISTRADOR de la plataforma (PANEL_USUARIO de .env.local).
- * No hay vendedores ni equipo: el negocio lo maneja su dueño y la atención al cliente la hace Nova.
+ * No hay vendedores ni equipo: el negocio lo maneja su dueño.
  * Cada acción del servidor vuelve a comprobarlo: ocultar un botón NO es seguridad.
  */
 export type Rol = "dueno" | "admin";
-export type Accion = "ver_panel" | "pagos" | "casos" | "citas" | "config" | "inventario" | "entregas" | "catalogo" | "pedidos";
+export type Accion = "ver_panel" | "pagos" | "casos" | "citas" | "config" | "inventario" | "entregas" | "catalogo" | "pedidos" | "ventas";
 
 const TODO: Rol[] = ["dueno", "admin"];
 const PERMISOS: Record<Accion, Rol[]> = {
@@ -19,6 +19,7 @@ const PERMISOS: Record<Accion, Rol[]> = {
   entregas: TODO,
   catalogo: TODO,
   pedidos: TODO,
+  ventas: TODO,
 };
 
 export const ROLES: Rol[] = ["dueno", "admin"];

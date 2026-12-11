@@ -1,4 +1,4 @@
-/** Validación de fechas «YYYY-MM-DD» (función pura compartida por Nova y el ARM). */
+/** Validación de fechas «YYYY-MM-DD» (función pura). */
 
 const FECHA_OK = /^\d{4}-\d{2}-\d{2}$/;
 

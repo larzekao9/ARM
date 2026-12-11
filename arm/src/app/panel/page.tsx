@@ -1,18 +1,13 @@
-import { urlChatNova } from "@/views/panel/nova-url";
-import { and, asc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { Suspense } from "react";
+import { devolucionesAbiertasPanel } from "@/controllers/consultas";
 import { ahoraLocal, citasPorConfirmar, citasProximas, configDeAgenda, nombreDeFecha } from "@/models/agenda";
-import { cotizacionesPendientes, deliveriesPorPedir } from "@/models/cotizaciones";
-import { leerEscalamientos, leerPedidos } from "@/models/datos";
-import { db, schema } from "@/models/db";
-import { ETIQUETA_ENTREGA, entregasPendientes, siguienteEntrega, type EntregaEstado } from "@/models/entregas";
+import { cotizacionesPendientes, deliveriesPorPedir, ETIQUETA_ENTREGA, entregasPendientes, leerPedidos, siguienteEntrega, type EntregaEstado } from "@/models/pedidos";
 import { comprobantesPorValidar } from "@/models/pagos";
 import { puede } from "@/controllers/permisos";
 import {
   aprobar,
   aprobarDevolucionPanel,
-  atender,
   avanzarEntregaPanel,
   cancelarCita,
   confirmarCita,
@@ -59,54 +54,13 @@ function Chequeo({ ok, texto }: { ok: boolean; texto: string }) {
 }
 
 const ETIQUETA_PEDIDO: Record<string, { texto: string; clase: string }> = {
-  pendiente_pago: { texto: "Sin pagar", clase: "bg-amber-50 text-amber-900 ring-1 ring-amber-200" },
+  pendiente: { texto: "Sin pagar", clase: "bg-amber-50 text-amber-900 ring-1 ring-amber-200" },
   por_validar: { texto: "Pago por validar", clase: "bg-sky-50 text-sky-900 ring-1 ring-sky-200" },
   pagado: { texto: "Pagado", clase: "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" },
   rechazado: { texto: "Pago rechazado", clase: "bg-red-50 text-red-800 ring-1 ring-red-200" },
+  reembolsado: { texto: "Reembolsado", clase: "bg-purple-50 text-purple-800 ring-1 ring-purple-200" },
   cancelado: { texto: "Cancelado", clase: "bg-neutral-100 text-neutral-600 ring-1 ring-neutral-200" },
 };
-
-const MOTIVO_CASO: Record<string, string> = {
-  mayoreo: "Consulta de mayoreo",
-  descuento: "Solicitud de descuento",
-  reclamo: "Reclamo de cliente",
-  pide_persona: "Pidió atención humana",
-  otro: "Caso especial",
-};
-
-async function devolucionesAbiertasDe(tenantId: string) {
-  const devs = await db
-    .select()
-    .from(schema.devoluciones)
-    .where(and(eq(schema.devoluciones.tenantId, tenantId), inArray(schema.devoluciones.estado, ["solicitada", "aprobada"])))
-    .orderBy(asc(schema.devoluciones.id));
-  if (devs.length === 0) return [];
-  const lineas = await db
-    .select()
-    .from(schema.devolucionLineas)
-    .where(inArray(schema.devolucionLineas.devolucionId, devs.map((d) => d.id)));
-  const itemsPed = await db
-    .select()
-    .from(schema.pedidoItems)
-    .where(
-      and(
-        eq(schema.pedidoItems.tenantId, tenantId),
-        inArray(
-          schema.pedidoItems.pedidoCodigo,
-          [...new Set(devs.map((d) => d.pedidoCodigo))],
-        ),
-      ),
-    );
-  const nombreProd = new Map(itemsPed.map((i) => [`${i.pedidoCodigo}:${i.productoId}`, i.nombre]));
-  return devs.map((d) => {
-    const ls = lineas.filter((l) => l.devolucionId === d.id);
-    return {
-      ...d,
-      montoTotalBs: ls.reduce((s, l) => s + l.montoBs, 0),
-      detalleItems: ls.map((l) => `${l.cantidad} × ${nombreProd.get(`${d.pedidoCodigo}:${l.productoId}`) ?? l.productoId}`),
-    };
-  });
-}
 
 async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: string; ok?: string }> }) {
   const { aviso, ok } = await searchParams;
@@ -114,24 +68,22 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
   const TENANT = sesion.tenantId;
   const veePagos = puede(sesion.rol, "pagos");
 
-  const [porValidar, pedidos, escalamientos, entregas, porCotizar, porPedir, devoluciones] = await Promise.all([
+  const [porValidar, pedidos, entregas, porCotizar, porPedir, devoluciones] = await Promise.all([
     veePagos ? comprobantesPorValidar(TENANT) : Promise.resolve([]),
     leerPedidos(TENANT),
-    leerEscalamientos(TENANT),
     entregasPendientes(TENANT),
     cotizacionesPendientes(TENANT),
     deliveriesPorPedir(TENANT),
-    devolucionesAbiertasDe(TENANT),
+    devolucionesAbiertasPanel(TENANT),
   ]);
   const { cfg: agenda } = await configDeAgenda(TENANT);
   const [citasPendientes, citasConfirmadas] = agenda.activa
     ? await Promise.all([citasPorConfirmar(TENANT), citasProximas(TENANT, ahoraLocal(agenda.zona).fecha)])
     : [[], []];
 
-  const abiertos = escalamientos.filter((e) => e.estado === "abierto");
   const recientes = [...pedidos].reverse().slice(0, 8);
   const totalPendientes =
-    porValidar.length + porCotizar.length + porPedir.length + devoluciones.length + entregas.length + abiertos.length + citasPendientes.length;
+    porValidar.length + porCotizar.length + porPedir.length + devoluciones.length + entregas.length + citasPendientes.length;
 
   const colas = [
     { id: "pagos", etiqueta: "Pagos por validar", n: porValidar.length, urgente: porValidar.length > 0 },
@@ -139,7 +91,6 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
     { id: "pedir-delivery", etiqueta: "Deliveries por pedir", n: porPedir.length, urgente: porPedir.length > 0 },
     { id: "devoluciones", etiqueta: "Devoluciones", n: devoluciones.length, urgente: devoluciones.length > 0 },
     { id: "entregas", etiqueta: "Entregas en curso", n: entregas.length, urgente: false },
-    { id: "casos", etiqueta: "Clientes esperando", n: abiertos.length, urgente: abiertos.length > 0 },
     ...(agenda.activa ? [{ id: "citas", etiqueta: "Citas por confirmar", n: citasPendientes.length, urgente: citasPendientes.length > 0 }] : []),
   ];
 
@@ -150,7 +101,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
       activa="pendientes"
       sesion={sesion}
       titulo="Mostrador de atención"
-      subtitulo="Todo lo que Nova registró y espera validación o despacho de una persona."
+      subtitulo="Todo lo que espera validación o despacho de una persona."
       acciones={
         <Link
           href="/panel/pedidos"
@@ -516,45 +467,6 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
         </section>
       )}
 
-      {/* 5. Casos conversacionales para una persona */}
-      {abiertos.length > 0 && (
-        <section id="casos" className="scroll-mt-6 space-y-3">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">Clientes esperando a una persona ({abiertos.length})</h2>
-            <span className="text-xs text-[var(--arm-muted)]">Mientras el caso sigue abierto, Nova permanece en silencio con ese cliente</span>
-          </div>
-          <div className="space-y-2.5">
-            {abiertos.map((e) => (
-              <article
-                key={e.id}
-                className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm"
-              >
-                <div className="max-w-2xl space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">
-                      {MOTIVO_CASO[e.motivo] ?? e.motivo}
-                    </span>
-                    <span className="font-mono text-xs text-[var(--arm-muted)]">{e.resourceId}</span>
-                    {e.pedidoCodigo && (
-                      <Link href={`/panel/pedidos/${e.pedidoCodigo}`} className="font-mono text-xs text-[#0b5d4b] hover:underline">
-                        {e.pedidoCodigo}
-                      </Link>
-                    )}
-                    <span className="text-xs text-[var(--arm-muted)]">· {fechaCorta(e.creado)}</span>
-                  </div>
-                  <p className="text-sm text-[#111917]">{e.resumen}</p>
-                </div>
-                <form action={atender.bind(null, e.id)}>
-                  <BotonSubmit variante="secundario" cargandoTexto="Cerrando…">
-                    Marcar resuelto (reactivar Nova)
-                  </BotonSubmit>
-                </form>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* 6. Visitas y recojos agendados */}
       {agenda.activa && citasPendientes.length > 0 && (
         <section id="citas" className="scroll-mt-6 space-y-3">
@@ -645,11 +557,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
               {recientes.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-sm text-[var(--arm-muted)]">
-                    Aún no se registraron pedidos. Puede simular una compra en{" "}
-                    <Link href={urlChatNova()} target="_blank" rel="noopener noreferrer" className="font-medium text-[#0b5d4b] underline">
-                      Probar agente Nova
-                    </Link>
-                    .
+                    Aún no se registraron pedidos.
                   </td>
                 </tr>
               )}

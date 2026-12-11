@@ -1,15 +1,11 @@
 // Pruebas del cobro verificado (sin modelo). Uso: npm run prueba:pagos
 // Tenant propio "demo-pagos" (copia de la demo): no toca tus datos.
-import "./_arm-local";
-import { RequestContext } from "@mastra/core/request-context";
+import { ContextoTurno as RequestContext, crearPedido } from "./_pedido";
 import { and, eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
 import { guardarImagenPrivada, leerImagenPrivada, ImagenInvalida } from "../arm/src/models/almacen";
-import { procesarImagenDePago } from "../arm/src/models/comprobantes";
-import { nova } from "../agente/src/mastra/agents/nova";
 import { aprobarComprobante, rechazarComprobante, registrarComprobante } from "../arm/src/models/pagos";
-import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
 
 const T = "demo-pagos";
 const hoy = new Date().toISOString().slice(0, 10);
@@ -25,18 +21,14 @@ const pedirComo = async (cliente: string, productoId: string) => {
   const r: any = await (crearPedido as any).execute({ items: [{ productoId, cantidad: 1 }], tipoEntrega: "recojo" }, { requestContext, agent: { resourceId: cliente, threadId: "h" } });
   return r.codigo as string;
 };
-const estadoPedido = async (codigo: string) =>
-  (await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, T), eq(schema.pedidos.codigo, codigo))))[0].estado;
+const pagoEstadoPedido = async (codigo: string) =>
+  (await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, T), eq(schema.pedidos.codigo, codigo))))[0].pagoEstado;
 const reg = (cliente: string, extraido: any, ahora?: Date) =>
   registrarComprobante(T, { resourceId: cliente, imagenRef: "comprobantes/x/y.png", imagenMime: "image/png", extraido, ahora });
 const bueno = (monto: number, op: string, extra: any = {}) => ({ montoBs: monto, fechaOperacion: hoy, nroOperacion: op, destinatario: "Ferretería El Tornillo Feliz S.R.L.", ...extra });
 
 async function main() {
   await sembrar(T, "demo");
-
-  // ---- La regla central: el agente NO puede aprobar ----
-  const herramientas = Object.keys(await nova.listTools());
-  ok(!herramientas.some((h) => /confirm|aprob|pagad|pago|comprobante/i.test(h)), `el agente no tiene herramientas de pago/aprobación (tiene: ${herramientas.join(", ")})`);
 
   // ---- Pedidos de varios clientes ----
   const pA = await pedirComo("cliente-A", "PL-001"); // 38 Bs
@@ -46,18 +38,18 @@ async function main() {
   // ---- Comprobante correcto ----
   const a1 = await reg("cliente-A", bueno(38, "OP-1001"));
   ok(a1.ok && Object.values(a1.validaciones).every(Boolean), "comprobante correcto: todas las validaciones en verde");
-  ok((await estadoPedido(pA)) === "por_validar", "registrar el comprobante deja el pedido 'por_validar' (NO 'pagado')");
+  ok((await pagoEstadoPedido(pA)) === "por_validar", "registrar el comprobante deja el pedido 'por_validar' (NO 'pagado')");
 
   // ---- Monto incorrecto ----
   const b1 = await reg("cliente-B", bueno(180, "OP-2002"));
   ok(b1.ok && b1.validaciones.monto_ok === false, "monto incorrecto (180 vs 18) → marcado monto_ok=false");
-  ok((await estadoPedido(pB)) === "por_validar", "con monto incorrecto sigue por validar: lo decide una persona");
+  ok((await pagoEstadoPedido(pB)) === "por_validar", "con monto incorrecto sigue por validar: lo decide una persona");
 
   // ---- B10: mensaje al cliente refleja discrepancia de monto sin confirmar nada ----
   const pDisc = await pedirComo("cliente-D", "PL-001"); // 38 Bs
-  const msgDisc = await procesarImagenDePago({ tenantId: T, resourceId: "cliente-D", bytes: PNG, extraer: async () => bueno(25, "OP-DISC-1") });
-  ok(msgDisc.registrado && msgDisc.respuesta.includes("25") && msgDisc.respuesta.includes("38") && msgDisc.respuesta.includes("por validar") && !/pago confirmado|ya est[aá] pagado/i.test(msgDisc.respuesta), `B10: avisa discrepancia de monto (25 vs 38) sin confirmar: «${msgDisc.respuesta}»`);
-  ok((await estadoPedido(pDisc)) === "por_validar", "B10: pedido con discrepancia sigue en por_validar");
+  const dDisc = await reg("cliente-D", bueno(25, "OP-DISC-1"));
+  ok(dDisc.ok && dDisc.validaciones.monto_ok === false, "B10: discrepancia de monto (25 vs 38) marcada monto_ok=false");
+  ok((await pagoEstadoPedido(pDisc)) === "por_validar", "B10: pedido con discrepancia sigue en por_validar");
 
   // ---- Destinatario ajeno / fecha ----
   const b2 = await reg("cliente-B", bueno(18, "OP-2003", { destinatario: "Juan Pérez" }));
@@ -89,7 +81,7 @@ async function main() {
   ok(lanzo, "aprobar sin persona identificada → error");
   ok((await aprobarComprobante("demo-otro", (a1 as any).comprobanteId, "ana")).ok === false, "otro negocio no puede aprobar este comprobante (aislamiento por tenant)");
   const ap = await aprobarComprobante(T, (a1 as any).comprobanteId, "ana");
-  ok(ap.ok && (await estadoPedido(pA)) === "pagado", "una persona aprueba → el pedido pasa a 'pagado'");
+  ok(ap.ok && (await pagoEstadoPedido(pA)) === "pagado", "una persona aprueba → el pedido pasa a 'pagado'");
   const aud = await db.select().from(schema.auditoria).where(and(eq(schema.auditoria.tenantId, T), eq(schema.auditoria.accion, "comprobante_aprobado")));
   ok(aud.length === 1 && aud[0].quien === "ana", "la auditoría registra QUIÉN aprobó (ana)");
   ok((await aprobarComprobante(T, (a1 as any).comprobanteId, "ana")).ok === false, "aprobar dos veces el mismo comprobante → ya revisado");
@@ -99,7 +91,7 @@ async function main() {
   const rc = await reg("cliente-C", bueno(3, "OP-3003"));
   const [x, y] = await Promise.all([aprobarComprobante(T, (rc as any).comprobanteId, "ana"), aprobarComprobante(T, (rc as any).comprobanteId, "luis")]);
   ok([x, y].filter((r) => r.ok).length === 1, "dos personas aprueban a la vez → solo una se aplica");
-  ok((await estadoPedido(c2)) === "pagado", "el pedido queda pagado una sola vez");
+  ok((await pagoEstadoPedido(c2)) === "pagado", "el pedido queda pagado una sola vez");
 
   // ---- Duplicado: la misma operación reutilizada en otro pedido ----
   const pA2 = await pedirComo("cliente-A", "PL-005"); // 5 Bs
@@ -107,13 +99,13 @@ async function main() {
   ok(dup.ok && dup.validaciones.operacion_nueva === false, "comprobante con una operación ya usada → operacion_nueva=false");
   const apDup = await aprobarComprobante(T, (dup as any).comprobanteId, "ana");
   ok(!apDup.ok && (apDup as any).motivo === "operacion_duplicada", "la base impide aprobar dos veces la misma operación");
-  ok((await estadoPedido(pA2)) === "por_validar", "el pedido del duplicado NO quedó pagado");
+  ok((await pagoEstadoPedido(pA2)) === "por_validar", "el pedido del duplicado NO quedó pagado");
 
   // ---- Rechazo y reenvío ----
   const rj = await rechazarComprobante(T, (dup as any).comprobanteId, "ana", "La operación ya fue usada en otro pedido");
-  ok(rj.ok && (await estadoPedido(pA2)) === "pendiente_pago", "rechazo → el pedido vuelve a 'pendiente_pago' para reenviar");
+  ok(rj.ok && (await pagoEstadoPedido(pA2)) === "rechazado", "rechazo → el pago pasa a 'rechazado' y permite reenviar");
   const nuevo = await reg("cliente-A", bueno(5, "OP-7777"));
-  ok(nuevo.ok && (await estadoPedido(pA2)) === "por_validar", "el cliente reenvía y queda por validar otra vez");
+  ok(nuevo.ok && (await pagoEstadoPedido(pA2)) === "por_validar", "el cliente reenvía y queda por validar otra vez");
 
   // ---- Imágenes ----
   const img = guardarImagenPrivada(T, PNG);

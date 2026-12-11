@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { leerMovimientos, leerInventario, liberarReservasVencidas, horasDeReserva, type FilaInventario } from "@/models/inventario";
+import { leerMovimientos, leerInventario, horasDeReserva, type FilaInventario } from "@/models/inventario";
+import { liberarReservasVencidas } from "@/models/pedidos";
 import { descontinuar, guardarStockMinimoPanel, moverStock, reactivar } from "../../../controllers/panel";
 import { BotonSubmit } from "../../../views/panel/controles";
 import { AvisoBanner, MarcoPanel, Tarjeta, fechaCorta, sesionConPermiso } from "../../../views/panel/ui";
@@ -89,7 +90,7 @@ async function Contenido({ searchParams }: Props) {
           titulo="Agotados (stock 0)"
           valor={String(agotados.length)}
           tono={agotados.length > 0 ? "alerta" : "ok"}
-          nota="Nova no ofrece productos en 0"
+          nota="Los productos en 0 no se pueden vender"
           href="/panel/inventario?ver=agotados"
         />
         <Tarjeta
@@ -103,7 +104,7 @@ async function Contenido({ searchParams }: Props) {
           titulo="Unidades apartadas"
           valor={String(totalApartado)}
           nota="En pedidos pendientes o por validar"
-          href="/panel/pedidos?estado=pendiente_pago"
+          href="/panel/pedidos?estado=pendiente"
         />
       </section>
 

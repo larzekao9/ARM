@@ -3,10 +3,10 @@ import { db, schema } from "./db";
 import { plantillaDe } from "@nova/comun/rubros";
 import { leerImagenPrivada } from "./almacen";
 
-import type { Negocio, NegocioDisponible, Ubicacion } from "@nova/contrato";
-export type { AgenteConfig, EstiloAgente, MetodoPago, Negocio, Ubicacion } from "@nova/contrato";
+import type { Negocio, Ubicacion } from "@nova/contrato";
+export type { MetodoPago, Negocio, Ubicacion } from "@nova/contrato";
 
-/** Configuración del negocio (nombre del agente, tono, pagos, políticas) desde Postgres. */
+/** Configuración del negocio (pagos, políticas, horario) desde Postgres. */
 export async function cargarNegocio(tenantId: string): Promise<Negocio> {
   const [fila] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
   if (!fila) throw new Error(`No existe el negocio "${tenantId}". ¿Corriste npm run db:seed?`);
@@ -38,10 +38,4 @@ export async function leerQrPago(tenantId: string): Promise<{ mime: string; base
   } catch {
     return null;
   }
-}
-
-/** Negocios con el agente ya publicado (los que un cliente puede elegir en el chat). */
-export async function listarNegociosDisponibles(): Promise<NegocioDisponible[]> {
-  const filas = await db.select({ tenantId: schema.negocios.tenantId, nombre: schema.negocios.nombre, config: schema.negocios.config }).from(schema.negocios).where(eq(schema.negocios.estado, "publicado")).orderBy(asc(schema.negocios.nombre));
-  return filas.map((f) => ({ tenantId: f.tenantId, nombre: f.nombre, rubro: (f.config as { negocio?: { rubro?: string } } | null)?.negocio?.rubro ?? null }));
 }

@@ -1,12 +1,12 @@
 // Prueba (sin modelo) de GESTIÓN: resumen de ventas, pedidos, clientes y edición del catálogo. Uso: npm run prueba:gestion
-import "./_arm-local";
-import { RequestContext } from "@mastra/core/request-context";
+import { ContextoTurno as RequestContext, crearPedido } from "./_pedido";
 import { and, eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
 import { leerCatalogo } from "../arm/src/models/datos";
-import { detalleDePedido, editarProducto, listarClientes, listarPedidos, resumenDeGestion } from "../arm/src/models/gestion";
-import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
+import { detalleDePedido, listarClientes, listarPedidos, resumenDeGestion } from "../arm/src/models/gestion";
+import { editarProducto } from "../arm/src/models/catalogo";
+import { registrarVentaDePedido } from "../arm/src/models/ventas";
 
 const T = "demo-gestion";
 const ctx = (resourceId: string) => {
@@ -16,7 +16,12 @@ const ctx = (resourceId: string) => {
   return { requestContext, agent: { resourceId, threadId: "hilo" } };
 };
 const pedir = (cliente: string, items: Array<{ productoId: string; cantidad: number }>) => (crearPedido as any).execute({ items, tipoEntrega: "recojo" }, ctx(cliente));
-const pagar = (codigo: string, hace = 0) => db.update(schema.pedidos).set({ estado: "pagado", pagadoEn: new Date(Date.now() - hace * 86_400_000) }).where(and(eq(schema.pedidos.tenantId, T), eq(schema.pedidos.codigo, codigo)));
+const pagar = (codigo: string, hace = 0) =>
+  db.transaction(async (tx) => {
+    const fecha = new Date(Date.now() - hace * 86_400_000);
+    await tx.update(schema.pedidos).set({ pagoEstado: "pagado", pedidoEstado: "confirmado", pagadoEn: fecha }).where(and(eq(schema.pedidos.tenantId, T), eq(schema.pedidos.codigo, codigo)));
+    await registrarVentaDePedido(tx, T, { pedidoCodigo: codigo, usuario: "dueno", fecha });
+  });
 
 let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };
@@ -46,7 +51,7 @@ async function main() {
   ok(r.porCobrar.pedidos === 1 && r.porCobrar.total === p4.total_bs, "por cobrar = pedidos sin pagar o por validar");
   ok(r.porDia.reduce((s, d) => s + d.total, 0) === esperado && r.porDia.at(-1)!.total === p3.total_bs, "la serie por día suma las ventas y hoy es el último día");
   ok(r.topProductos[0].total >= r.topProductos.at(-1)!.total && r.topProductos.every((t) => t.unidades > 0), "top productos ordenado por monto");
-  ok(r.pedidosPorEstado.pagado === 2 && r.pedidosPorEstado.pendiente_pago === 1 && r.pedidosPorEstado.cancelado === 1, "conteo por estado (incluye el pedido reemplazado como cancelado)");
+  ok(r.pedidosPorEstado.pagado === 2 && r.pedidosPorEstado.pendiente === 1 && r.pedidosPorEstado.cancelado === 1, "conteo por estado (incluye el pedido reemplazado como cancelado)");
   ok(r.clientes.total === 2 && r.clientes.recurrentes === 0, "clientes con compras: 2, ninguno recurrente");
   ok((await resumenDeGestion(T, 2)).ventas.pedidos === 1, "con un período de 2 días la venta de hace 3 días no entra");
   const otro = await resumenDeGestion("otro-negocio");

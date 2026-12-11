@@ -9,18 +9,28 @@
  * Uso: npm run prueba:f3
  */
 import { and, eq } from "drizzle-orm";
-import { agregarImagenProducto, crearVariante, eliminarImagenProducto, listarImagenesProducto, listarVariantes } from "../arm/src/models/catalogo-extra";
+import { agregarImagenProducto, crearVariante, eliminarImagenProducto, listarImagenesProducto, listarVariantes } from "../arm/src/models/catalogo";
 import { agregarDireccionCliente, eliminarDireccionCliente, fichaDeCliente, fijarDireccionPrincipal, listarDireccionesCliente } from "../arm/src/models/clientes";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
-import { crearEnvio, listarEnviosDePedido, marcarEnvioEntregado, registrarIncidenciaEnvio } from "../arm/src/models/envios";
-import { leerEventosArm } from "../arm/src/models/eventos";
-import { crearProducto } from "../arm/src/models/gestion";
-import { leerHistorialPedido } from "../arm/src/models/historial";
+import { crearProducto } from "../arm/src/casos-de-uso/alta-producto";
 import { alertasStockBajo, fijarStockMinimo } from "../arm/src/models/inventario";
 import { aprobarComprobante, registrarComprobante } from "../arm/src/models/pagos";
-import { cancelarPedido, crearPedidoDe } from "../arm/src/models/pedidos";
-import { aprobarDevolucion, listarDevoluciones, rechazarDevolucion, recibirDevolucion, registrarReembolso, solicitarDevolucion } from "../arm/src/models/postventa";
+import {
+  aprobarDevolucion,
+  cancelarPedido,
+  crearEnvio,
+  crearPedidoDe,
+  leerHistorialPedido,
+  listarDevoluciones,
+  listarEnviosDePedido,
+  marcarEnvioEntregado,
+  rechazarDevolucion,
+  recibirDevolucion,
+  registrarIncidenciaEnvio,
+  registrarReembolso,
+  solicitarDevolucion,
+} from "../arm/src/models/pedidos";
 
 const TENANT = "demo-f3";
 const OTRO = "demo-f3-otro";
@@ -148,8 +158,7 @@ async function main() {
   ok(sol1.ok && sol1.montoEstimadoBs === 1450, "16. solicitarDevolucion calcula monto a devolver (1450 Bs) y crea tarea humana");
 
   const aprDev = sol1.ok ? await aprobarDevolucion(TENANT, sol1.devolucionId, "dueno@tienda.test") : { ok: false };
-  const evDev = await leerEventosArm(TENANT, { tipo: "devolucion_aprobada", pedidoCodigo: pedEnv.codigo });
-  ok(aprDev.ok && evDev.length === 1, "17. aprobarDevolucion aprueba y emite evento `devolucion_aprobada`");
+  ok(aprDev.ok, "17. aprobarDevolucion aprueba la devolución");
 
   const recDev = sol1.ok ? await recibirDevolucion(TENANT, sol1.devolucionId, "dueno@tienda.test", true) : { ok: false };
   const stockHeDespuesDev = await stockDe("HE-001");

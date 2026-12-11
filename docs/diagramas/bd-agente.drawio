@@ -1,0 +1,265 @@
+<mxfile host="app.diagrams.net" agent="Antigravity" version="24.7.17">
+  <diagram id="bd-nova-agente" name="BD Agente (nova_agente)">
+    <mxGraphModel dx="1680" dy="1020" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1680" pageHeight="1020" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- ==================== ENCABEZADO Y LEYENDA ==================== -->
+        <mxCell id="hdr" value="&lt;b style=&quot;font-size:16px;&quot;&gt;Base de Datos Propia del Agente Nova — Postgres &lt;code&gt;nova_agente&lt;/code&gt; (&lt;code&gt;NOVA_DATABASE_URL&lt;/code&gt;)&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:12px;color:#475569;&quot;&gt;Aislada físicamente de la BD comercial del ARM (&lt;code&gt;nova&lt;/code&gt;). Aquí solo viven telemetría sin PII y la memoria conversacional de Mastra.&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;align=left;spacingLeft=18;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="25" width="1110" height="65" as="geometry" />
+        </mxCell>
+
+        <mxCell id="leg" value="&lt;b&gt;Leyenda de Capas:&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#1d4ed8&quot;&gt;■&lt;/font&gt; Propia Drizzle (&lt;code&gt;agente/drizzle&lt;/code&gt;) &amp;nbsp;&amp;nbsp; &lt;font color=&quot;#0f766e&quot;&gt;■&lt;/font&gt; Memoria Activa (&lt;code&gt;@mastra/pg&lt;/code&gt;) &amp;nbsp;&amp;nbsp; &lt;font color=&quot;#b45309&quot;&gt;■&lt;/font&gt; Planificada F4 (Kapso) &amp;nbsp;&amp;nbsp; &lt;font color=&quot;#64748b&quot;&gt;■&lt;/font&gt; SDK Mastra (0 filas)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#cbd5e1;align=left;spacingLeft=14;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1170" y="25" width="470" height="65" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 1. TABLA PROPIA DRIZZLE: uso_modelo ==================== -->
+        <mxCell id="t_uso" value="public.uso_modelo (Activa · Drizzle)" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="130" width="370" height="370" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_1" value="🔑 PK  id : serial (integer NOT NULL)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="32" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_2" value="🔎 IDX tenant_id : text NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#f8fafc;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="58" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_3" value="🔎 IDX creado : timestamptz DEFAULT now()" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="84" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_4" value="       origen : text NOT NULL (agente|atajo|codigo|vision|audio)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="110" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_5" value="       modelo : text NULL (ej. ollama/qwen3:8b)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="136" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_6" value="       nivel : text NULL (rapido | completo)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="162" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_7" value="       ms : integer DEFAULT 0 NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="188" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_8" value="       tokens_entrada : integer DEFAULT 0 NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="214" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_9" value="       tokens_salida : integer DEFAULT 0 NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="240" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_10" value="       herramientas : jsonb DEFAULT '[]' NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="266" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_11" value="       reintentos_guardia : integer DEFAULT 0 NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="292" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_12" value="       cortada : integer DEFAULT 0 NOT NULL (0|1)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="318" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_uso_13" value="       ok : integer DEFAULT 1 NOT NULL (0|1 · sin PII)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_uso">
+          <mxGeometry y="344" width="370" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 2. TABLA PLANIFICADA F4: canales ==================== -->
+        <mxCell id="t_can" value="public.canales (Planificada Fase F4 · Kapso)" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#92400e;dashed=1;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="545" width="370" height="162" as="geometry" />
+        </mxCell>
+        <mxCell id="t_can_1" value="🔑 PK  id : serial" style="text;strokeColor=#fde68a;fillColor=#fffbeb;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_can">
+          <mxGeometry y="32" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_can_2" value="⚡ UQ  numero_whatsapp : text NOT NULL" style="text;strokeColor=#fde68a;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_can">
+          <mxGeometry y="58" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_can_3" value="🔎 IDX tenant_id : text NOT NULL (resuelve negocio)" style="text;strokeColor=#fde68a;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_can">
+          <mxGeometry y="84" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_can_4" value="       proveedor : text DEFAULT 'kapso'" style="text;strokeColor=#fde68a;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_can">
+          <mxGeometry y="110" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_can_5" value="       activo : boolean DEFAULT true" style="text;strokeColor=#fde68a;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_can">
+          <mxGeometry y="136" width="370" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 3. CONTROL MIGRACIONES DRIZZLE ==================== -->
+        <mxCell id="t_mig" value="drizzle.__drizzle_migrations" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=30;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="750" width="370" height="108" as="geometry" />
+        </mxCell>
+        <mxCell id="t_mig_1" value="🔑 PK  id : serial" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;fontStyle=1;fontSize=12;" vertex="1" parent="t_mig">
+          <mxGeometry y="30" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_mig_2" value="       hash : text NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;fontSize=12;" vertex="1" parent="t_mig">
+          <mxGeometry y="56" width="370" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_mig_3" value="       created_at : bigint" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;fontSize=12;" vertex="1" parent="t_mig">
+          <mxGeometry y="82" width="370" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 4. MEMORIA MASTRA: mastra_resources ==================== -->
+        <mxCell id="t_res" value="public.mastra_resources (Cliente Aislado)" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#ccfbf1;strokeColor=#0f766e;fontColor=#134e4a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="490" y="130" width="380" height="188" as="geometry" />
+        </mxCell>
+        <mxCell id="t_res_1" value="🔑 PK  id : text NOT NULL  (formato «tenantId:cliente»)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_res">
+          <mxGeometry y="32" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_res_2" value="       workingMemory : text NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_res">
+          <mxGeometry y="58" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_res_3" value="       metadata : jsonb NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_res">
+          <mxGeometry y="84" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_res_4" value="       createdAt / updatedAt : timestamp NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_res">
+          <mxGeometry y="110" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_res_5" value="       createdAtZ / updatedAtZ : timestamptz DEFAULT now()" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_res">
+          <mxGeometry y="136" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_res_6" value="       [Aísla memoria por negocio + teléfono/sesión]" style="text;strokeColor=#e2e8f0;fillColor=#f0fdfa;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;fontStyle=2;fontColor=#0f766e;fontSize=11;" vertex="1" parent="t_res">
+          <mxGeometry y="162" width="380" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 5. MEMORIA MASTRA: mastra_threads ==================== -->
+        <mxCell id="t_thr" value="public.mastra_threads (Hilos · Activa)" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#ccfbf1;strokeColor=#0f766e;fontColor=#134e4a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="490" y="390" width="380" height="214" as="geometry" />
+        </mxCell>
+        <mxCell id="t_thr_1" value="🔑 PK  id : text NOT NULL  (threadId)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_thr">
+          <mxGeometry y="32" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_thr_2" value="🔗 FK* resourceId : text NOT NULL (IDX + createdAt DESC)" style="text;strokeColor=#e2e8f0;fillColor=#f0fdfa;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_thr">
+          <mxGeometry y="58" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_thr_3" value="       title : text NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_thr">
+          <mxGeometry y="84" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_thr_4" value="🔎 GIN metadata : jsonb NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_thr">
+          <mxGeometry y="110" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_thr_5" value="       createdAt : timestamp NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_thr">
+          <mxGeometry y="136" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_thr_6" value="       updatedAt : timestamp NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_thr">
+          <mxGeometry y="162" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_thr_7" value="       createdAtZ / updatedAtZ : timestamptz DEFAULT now()" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_thr">
+          <mxGeometry y="188" width="380" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 6. MEMORIA MASTRA: mastra_thread_state ==================== -->
+        <mxCell id="t_st" value="public.mastra_thread_state (Estado por Hilo)" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#ccfbf1;strokeColor=#0f766e;fontColor=#134e4a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="490" y="680" width="380" height="162" as="geometry" />
+        </mxCell>
+        <mxCell id="t_st_1" value="🔑 PK  threadId : text NOT NULL (FK* → mastra_threads)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_st">
+          <mxGeometry y="32" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_st_2" value="🔑 PK  type : text NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_st">
+          <mxGeometry y="58" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_st_3" value="       value : jsonb NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_st">
+          <mxGeometry y="84" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_st_4" value="       createdAt / updatedAt : timestamp NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_st">
+          <mxGeometry y="110" width="380" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_st_5" value="       createdAtZ / updatedAtZ : timestamptz DEFAULT now()" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_st">
+          <mxGeometry y="136" width="380" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 7. MEMORIA MASTRA: mastra_messages ==================== -->
+        <mxCell id="t_msg" value="public.mastra_messages (Mensajes · Activa · lastMessages=20)" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#ccfbf1;strokeColor=#0f766e;fontColor=#134e4a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="960" y="390" width="390" height="240" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_1" value="🔑 PK  id : text NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_msg">
+          <mxGeometry y="32" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_2" value="🔗 FK* thread_id : text NOT NULL (IDX + createdAt DESC)" style="text;strokeColor=#e2e8f0;fillColor=#f0fdfa;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_msg">
+          <mxGeometry y="58" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_3" value="🔗 FK* resourceId : text NULL (cliente dueño del turno)" style="text;strokeColor=#e2e8f0;fillColor=#f0fdfa;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_msg">
+          <mxGeometry y="84" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_4" value="       role : text NOT NULL  ('user' | 'assistant' | 'tool')" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_msg">
+          <mxGeometry y="110" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_5" value="       type : text NOT NULL  ('text' | 'tool-call' | 'tool-result')" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_msg">
+          <mxGeometry y="136" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_6" value="       content : text NOT NULL (partes + salidas de tools)" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_msg">
+          <mxGeometry y="162" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_7" value="       createdAt / createdAtZ : timestamp / timestamptz" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_msg">
+          <mxGeometry y="188" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_msg_8" value="       [Leída por recuperacion.ts para armar carrito en código]" style="text;strokeColor=#e2e8f0;fillColor=#f0fdfa;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;fontStyle=2;fontColor=#0f766e;fontSize=11;" vertex="1" parent="t_msg">
+          <mxGeometry y="214" width="390" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 8. MEMORIA OBSERVACIONAL MASTRA ==================== -->
+        <mxCell id="t_obs" value="public.mastra_observational_memory" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#ccfbf1;strokeColor=#0f766e;fontColor=#134e4a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="960" y="680" width="390" height="188" as="geometry" />
+        </mxCell>
+        <mxCell id="t_obs_1" value="🔑 PK  id : text NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontStyle=1;fontSize=12;" vertex="1" parent="t_obs">
+          <mxGeometry y="32" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_obs_2" value="🔎 IDX lookupKey : text NOT NULL  |  scope : text" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_obs">
+          <mxGeometry y="58" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_obs_3" value="🔗 FK* threadId : text NULL  |  resourceId : text NULL" style="text;strokeColor=#e2e8f0;fillColor=#f0fdfa;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_obs">
+          <mxGeometry y="84" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_obs_4" value="       activeObservations : text NOT NULL" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_obs">
+          <mxGeometry y="110" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_obs_5" value="       pendingMessageTokens / totalTokensObserved : int" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_obs">
+          <mxGeometry y="136" width="390" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="t_obs_6" value="       metadata : jsonb  |  createdAtZ / updatedAtZ" style="text;strokeColor=#e2e8f0;fillColor=#ffffff;align=left;verticalAlign=middle;spacingLeft=10;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=12;" vertex="1" parent="t_obs">
+          <mxGeometry y="162" width="390" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 9. FRONTERA EXTERNA HTTP HACIA EL ARM ==================== -->
+        <mxCell id="ext_arm" value="&lt;b style=&quot;font-size:13px;color:#991b1b;&quot;&gt;⛔ FRONTERA FÍSICA DE DATOS — Sistema ARM (Otra BD Postgres: &lt;code&gt;nova&lt;/code&gt;)&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;&lt;div style=&quot;text-align:left;font-size:12px;line-height:1.45;&quot;&gt;• &lt;b&gt;Cero conexión SQL:&lt;/b&gt; &lt;code&gt;agente/&lt;/code&gt; NO tiene &lt;code&gt;DATABASE_URL&lt;/code&gt; del ARM ni FKs hacia él.&lt;br&gt;• Todo dato comercial vive en las &lt;b&gt;29 tablas del ARM&lt;/b&gt; (&lt;code&gt;negocios&lt;/code&gt;, &lt;code&gt;productos&lt;/code&gt;, &lt;code&gt;pedidos&lt;/code&gt;, &lt;code&gt;comprobantes&lt;/code&gt;, &lt;code&gt;clientes&lt;/code&gt;, &lt;code&gt;tareas_humanas&lt;/code&gt;, &lt;code&gt;fragmentos&lt;/code&gt;...).&lt;br&gt;• El cruce se hace &lt;b&gt;solo por HTTP&lt;/b&gt; (&lt;code&gt;ArmClientHttp&lt;/code&gt; → &lt;code&gt;/api/arm/v1/[op]&lt;/code&gt;) enviando &lt;code&gt;X-Tenant-Id&lt;/code&gt; y &lt;code&gt;resourceId&lt;/code&gt;.&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef2f2;strokeColor=#dc2626;strokeWidth=2;dashed=1;verticalAlign=top;spacingTop=8;spacingLeft=12;spacingRight=12;" vertex="1" parent="1">
+          <mxGeometry x="960" y="130" width="680" height="188" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 10. TABLAS INTERNAS DEL SDK MASTRA (0 FILAS) ==================== -->
+        <mxCell id="sdk_box" value="&lt;b style=&quot;font-size:12px;color:#334155;&quot;&gt;Tablas Internas del SDK&lt;br&gt;&lt;code&gt;@mastra/pg&lt;/code&gt; (Autogeneradas)&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;&lt;div style=&quot;text-align:left;font-size:11px;color:#475569;line-height:1.5;&quot;&gt;Creadas al iniciar &lt;code&gt;PostgresStore&lt;/code&gt;.&lt;br&gt;&lt;b&gt;Hoy tienen 0 filas en Nova:&lt;/b&gt;&lt;br&gt;&lt;br&gt;• &lt;code&gt;mastra_ai_spans&lt;/code&gt; (trazas)&lt;br&gt;• &lt;code&gt;mastra_memory_run_fences&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_workflow_definitions&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_workflow_runs&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_workflow_run_entries&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_workflow_run_owners&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_workflow_snapshot&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_agents / _versions&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_datasets / _items&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_experiments / _results&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_scorers / _definitions&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_mcp_clients / _servers&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_channel_config / _inst&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_schedules / _triggers&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_skills / _workspaces&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_background_tasks&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_notifications&lt;/code&gt;&lt;br&gt;• &lt;code&gt;mastra_prompt_blocks&lt;/code&gt;&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#94a3b8;verticalAlign=top;spacingTop=10;spacingLeft=10;spacingRight=10;" vertex="1" parent="1">
+          <mxGeometry x="1390" y="390" width="250" height="478" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== RELACIONES (CROW'S FOOT) ==================== -->
+        <!-- 1. mastra_resources (1) -> (0..N) mastra_threads -->
+        <mxCell id="rel_res_thr" value="1 : N (resourceId)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0f766e;strokeWidth=1.8;startArrow=ERone;startFill=0;endArrow=ERzeroToMany;endFill=0;fontSize=11;fontColor=#0f766e;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="t_res" target="t_thr">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- 2. mastra_threads (1) -> (0..N) mastra_messages -->
+        <mxCell id="rel_thr_msg" value="1 : N (thread_id)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0f766e;strokeWidth=1.8;startArrow=ERone;startFill=0;endArrow=ERzeroToMany;endFill=0;fontSize=11;fontColor=#0f766e;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="t_thr_1" target="t_msg_2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- 3. mastra_threads (1) -> (0..N) mastra_thread_state -->
+        <mxCell id="rel_thr_st" value="1 : N (threadId)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0f766e;strokeWidth=1.5;startArrow=ERone;startFill=0;endArrow=ERzeroToMany;endFill=0;fontSize=11;fontColor=#0f766e;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="t_thr" target="t_st">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- 4. mastra_threads (1) -> (0..N) mastra_observational_memory -->
+        <mxCell id="rel_thr_obs" value="threadId / resourceId" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0f766e;strokeWidth=1.4;dashed=1;startArrow=ERone;startFill=0;endArrow=ERzeroToMany;endFill=0;fontSize=11;fontColor=#0f766e;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="t_thr_7" target="t_obs_3">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="915" y="587" />
+              <mxPoint x="915" y="777" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- 5. Correlación lógica por tenant_id: canales -> uso_modelo y mastra_resources -->
+        <mxCell id="rel_tenant" value="mismo tenant_id (lógico)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;strokeWidth=1.4;dashed=1;startArrow=none;endArrow=open;fontSize=11;fontColor=#92400e;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="t_can_3" target="t_uso_13">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- 6. Puente HTTP (NO FK) entre mastra_resources y ARM externo -->
+        <mxCell id="rel_http_arm" value="HTTP ArmClient (NO SQL FK)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#dc2626;strokeWidth=1.8;dashed=1;startArrow=oval;startFill=1;endArrow=block;endFill=1;fontSize=11;fontStyle=1;fontColor=#dc2626;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="t_res_1" target="ext_arm">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

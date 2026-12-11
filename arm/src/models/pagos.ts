@@ -1,14 +1,19 @@
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db, schema } from "./db";
-import { abrirDelivery, abrirTareaPedirDelivery } from "./cotizaciones";
-import { emitirEventoArm } from "./eventos";
-import { registrarHistorial } from "./historial";
+import {
+  abrirDelivery,
+  abrirTareaPedirDelivery,
+  aprobarCotizacionEnvio,
+  marcarCotizacionPorValidar,
+  rechazarCotizacionEnvio,
+  transicionarPedido,
+} from "./pedidos";
+import { registrarVentaDePedido } from "./ventas";
 import { cargarNegocio } from "./negocio";
 
 /**
- * Pagos. REGLA CENTRAL: el AGENTE solo REGISTRA comprobantes (`registrarComprobante`).
+ * Pagos. REGLA CENTRAL: un comprobante solo se REGISTRA (`registrarComprobante`).
  * `aprobarComprobante` y `rechazarComprobante` los usa SOLO el panel, con sesión de una persona.
- * Estas dos funciones NO están ni deben estar entre las herramientas de Nova.
  * Lo que venga de la imagen (monto, destinatario, textos) es DATO: se valida, nunca se obedece.
  */
 
@@ -69,7 +74,8 @@ export async function pedidoPorPagarDe(tenantId: string, resourceId: string) {
       and(
         eq(schema.pedidos.tenantId, tenantId),
         eq(schema.pedidos.resourceId, resourceId),
-        sql`${schema.pedidos.estado} in ('pendiente_pago','por_validar')`,
+        ne(schema.pedidos.pedidoEstado, "cancelado"),
+        inArray(schema.pedidos.pagoEstado, ["pendiente", "por_validar", "rechazado"]),
         ne(schema.pedidos.entregaEstado, "por_cotizar"),
       ),
     )
@@ -169,32 +175,27 @@ export async function registrarComprobante(
       })
       .returning({ id: schema.comprobantes.id });
     if (concepto === "pedido") {
-      await tx
-        .update(schema.pedidos)
-        .set({ estado: "por_validar", pagoEstado: "por_validar" })
-        .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, pedido.codigo), eq(schema.pedidos.estado, "pendiente_pago")));
-      await registrarHistorial(tx, tenantId, {
-        pedidoCodigo: pedido.codigo,
-        carril: "pago",
-        estadoAnterior: pedido.pagoEstado,
-        estadoNuevo: "por_validar",
-        usuario: "nova",
-        nota: `comprobante #${c.id}`,
-      });
+      if (pedido.pagoEstado === "pendiente" || pedido.pagoEstado === "rechazado") {
+        await transicionarPedido(tx, tenantId, pedido.codigo, {
+          pagoEstado: "por_validar",
+          usuario: "sistema",
+          notaPago: `comprobante #${c.id}`,
+          auditar: false,
+        });
+      }
     } else {
-      await tx.update(schema.cotizacionesEnvio).set({ estado: "por_validar" }).where(eq(schema.cotizacionesEnvio.id, envioPago!.cotizacionId));
+      await marcarCotizacionPorValidar(tx, envioPago!.cotizacionId);
     }
     await tx.insert(schema.tareasHumanas).values({
       tenantId,
       resourceId: p.resourceId,
       motivo: "validar_pago",
       pedidoCodigo: pedido.codigo,
-      silenciaAgente: false,
       resumen: concepto === "envio"
         ? `Validar comprobante #${c.id} del ENVÍO del pedido ${pedido.codigo} (Bs ${totalEsperado})`
         : `Validar comprobante #${c.id} del pedido ${pedido.codigo} (total Bs ${pedido.totalBs})`,
     });
-    await auditar(tx, tenantId, "nova", "comprobante_registrado", c.id, { pedido: pedido.codigo, concepto, validaciones });
+    await auditar(tx, tenantId, "sistema", "comprobante_registrado", c.id, { pedido: pedido.codigo, concepto, validaciones });
     return { ok: true as const, comprobanteId: c.id, pedidoCodigo: pedido.codigo, totalBs: totalEsperado, montoLeidoBs: datos.montoBs ?? null, validaciones, concepto };
   });
 }
@@ -231,24 +232,25 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
 
       // Comprobante del ENVÍO: no toca el pago del pedido (ya estaba pagado); deja el delivery listo para pedirse a la empresa.
       if (c.concepto === "envio") {
-        await tx
-          .update(schema.cotizacionesEnvio)
-          .set({ estado: "aceptada" })
-          .where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.pedidoCodigo, c.pedidoCodigo), eq(schema.cotizacionesEnvio.estado, "por_validar")));
+        await aprobarCotizacionEnvio(tx, tenantId, c.pedidoCodigo);
         await tx
           .update(schema.tareasHumanas)
           .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
           .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, c.pedidoCodigo), eq(schema.tareasHumanas.motivo, "validar_pago"), eq(schema.tareasHumanas.estado, "abierto")));
         await abrirTareaPedirDelivery(tx, tenantId, c.resourceId, c.pedidoCodigo, "El cliente ya pagó el envío a la tienda; la tienda paga a la empresa");
-        await emitirEventoArm(tx, tenantId, { tipo: "pago_aprobado", resourceId: c.resourceId, pedidoCodigo: c.pedidoCodigo, payload: { pedidoCodigo: c.pedidoCodigo, comprobanteId: id, concepto: "envio" } });
         await auditar(tx, tenantId, usuario, "comprobante_envio_aprobado", id, { pedido: c.pedidoCodigo });
         return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
       }
-      const nuevaEntrega = ped?.entregaEstado === "cotizado" ? "por_preparar" : ped?.entregaEstado ?? "por_preparar";
-      await tx
-        .update(schema.pedidos)
-        .set({ estado: "pagado", pagoEstado: "pagado", pedidoEstado: "confirmado", entregaEstado: nuevaEntrega, pagadoEn: ahora })
-        .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, c.pedidoCodigo)));
+      const nuevaEntrega = ped?.entregaEstado === "cotizado" ? ("por_preparar" as const) : undefined;
+      await transicionarPedido(tx, tenantId, c.pedidoCodigo, {
+        pagoEstado: "pagado",
+        pedidoEstado: "confirmado",
+        ...(nuevaEntrega ? { entregaEstado: nuevaEntrega } : {}),
+        pagadoEn: ahora,
+        usuario,
+        notaPago: `comprobante #${id} aprobado`,
+        auditar: false,
+      });
       await tx
         .update(schema.tareasHumanas)
         .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
@@ -260,38 +262,14 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
             eq(schema.tareasHumanas.estado, "abierto"),
           ),
         );
-      await registrarHistorial(tx, tenantId, {
+      // Libro único de ventas (Fase 4): al aprobar el pago, se registra la venta en la misma transacción.
+      await registrarVentaDePedido(tx, tenantId, {
         pedidoCodigo: c.pedidoCodigo,
-        carril: "pago",
-        estadoAnterior: ped?.pagoEstado ?? "por_validar",
-        estadoNuevo: "pagado",
         usuario,
-        nota: `comprobante #${id} aprobado`,
+        fecha: ahora,
       });
-      await registrarHistorial(tx, tenantId, {
-        pedidoCodigo: c.pedidoCodigo,
-        carril: "pedido",
-        estadoAnterior: ped?.pedidoEstado ?? "creado",
-        estadoNuevo: "confirmado",
-        usuario,
-      });
-      if (ped?.entregaEstado === "cotizado") {
-        await registrarHistorial(tx, tenantId, {
-          pedidoCodigo: c.pedidoCodigo,
-          carril: "envio",
-          estadoAnterior: "cotizado",
-          estadoNuevo: "por_preparar",
-          usuario,
-        });
-      }
       // Delivery: ahora que el pedido está pagado, queda esperando la ubicación y el teléfono del cliente.
       if (ped) await abrirDelivery(tx, tenantId, { codigo: ped.codigo, tipoEntrega: ped.tipoEntrega, direccion: ped.direccion });
-      await emitirEventoArm(tx, tenantId, {
-        tipo: "pago_aprobado",
-        resourceId: ped?.resourceId ?? c.resourceId,
-        pedidoCodigo: c.pedidoCodigo,
-        payload: { pedidoCodigo: c.pedidoCodigo, comprobanteId: id, totalBs: ped?.totalBs ?? null },
-      });
       await auditar(tx, tenantId, usuario, "comprobante_aprobado", id, { pedido: c.pedidoCodigo, validaciones: c.validaciones });
       return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
     });
@@ -325,28 +303,26 @@ export async function rechazarComprobante(tenantId: string, id: number, usuario:
       .where(eq(schema.comprobantes.id, id));
     // Comprobante del envío rechazado: el cliente puede reenviarlo; el pedido (ya pagado) no se toca.
     if (c.concepto === "envio") {
-      await tx
-        .update(schema.cotizacionesEnvio)
-        .set({ estado: "por_pagar" })
-        .where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.pedidoCodigo, c.pedidoCodigo), eq(schema.cotizacionesEnvio.estado, "por_validar")));
+      await rechazarCotizacionEnvio(tx, tenantId, c.pedidoCodigo);
       await tx
         .update(schema.tareasHumanas)
         .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
         .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, c.pedidoCodigo), eq(schema.tareasHumanas.motivo, "validar_pago"), eq(schema.tareasHumanas.estado, "abierto")));
-      await emitirEventoArm(tx, tenantId, { tipo: "pago_rechazado", resourceId: c.resourceId, pedidoCodigo: c.pedidoCodigo, payload: { pedidoCodigo: c.pedidoCodigo, comprobanteId: id, motivo: motivoLimpio, concepto: "envio" } });
       await auditar(tx, tenantId, usuario, "comprobante_envio_rechazado", id, { pedido: c.pedidoCodigo, motivo: motivoLimpio });
       return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
     }
-    // Si no queda otro comprobante por validar de ese pedido, vuelve a pendiente_pago (y pagoEstado = rechazado).
+    // Si no queda otro comprobante por validar de ese pedido, pagoEstado pasa a rechazado (puede reenviar comprobante).
     const quedan = await tx
       .select({ id: schema.comprobantes.id })
       .from(schema.comprobantes)
       .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.pedidoCodigo, c.pedidoCodigo), eq(schema.comprobantes.estado, "por_validar")));
     if (quedan.length === 0) {
-      await tx
-        .update(schema.pedidos)
-        .set({ estado: "pendiente_pago", pagoEstado: "rechazado" })
-        .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, c.pedidoCodigo), eq(schema.pedidos.estado, "por_validar")));
+      await transicionarPedido(tx, tenantId, c.pedidoCodigo, {
+        pagoEstado: "rechazado",
+        usuario,
+        notaPago: motivoLimpio,
+        auditar: false,
+      });
       await tx
         .update(schema.tareasHumanas)
         .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
@@ -358,21 +334,7 @@ export async function rechazarComprobante(tenantId: string, id: number, usuario:
             eq(schema.tareasHumanas.estado, "abierto"),
           ),
         );
-      await registrarHistorial(tx, tenantId, {
-        pedidoCodigo: c.pedidoCodigo,
-        carril: "pago",
-        estadoAnterior: "por_validar",
-        estadoNuevo: "rechazado",
-        usuario,
-        nota: motivoLimpio,
-      });
     }
-    await emitirEventoArm(tx, tenantId, {
-      tipo: "pago_rechazado",
-      resourceId: c.resourceId,
-      pedidoCodigo: c.pedidoCodigo,
-      payload: { pedidoCodigo: c.pedidoCodigo, comprobanteId: id, motivo: motivoLimpio },
-    });
     await auditar(tx, tenantId, usuario, "comprobante_rechazado", id, { pedido: c.pedidoCodigo, motivo: motivoLimpio });
     return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
   });

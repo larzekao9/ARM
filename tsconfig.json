@@ -32,31 +32,20 @@
       "@nova/comun/*": [
         "./packages/comun/src/*"
       ],
-      "@nova/chat-ui": [
-        "./packages/chat-ui/src/conversacion.tsx"
-      ],
       "@/*": [
-        "./arm/src/*",
-        "./agente/src/*"
+        "./arm/src/*"
       ]
     }
   },
   "include": [
     "scripts/**/*.ts",
-    "pruebas/evals/**/*.ts",
     "arm/src/**/*.ts",
     "arm/src/**/*.tsx",
-    "agente/src/**/*.ts",
-    "agente/src/**/*.tsx",
     "packages/*/src/**/*.ts",
     "packages/*/src/**/*.tsx",
     "arm/next-env.d.ts",
-    "agente/next-env.d.ts",
     "arm/.next/types/**/*.ts",
-    "arm/.next/dev/types/**/*.ts",
-    "agente/.next/types/**/*.ts",
-    "agente/.next/dev/types/**/*.ts"
-  ],
+    "arm/.next/dev/types/**/*.ts"],
   "exclude": [
     "node_modules"
   ]

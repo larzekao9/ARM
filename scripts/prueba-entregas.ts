@@ -1,13 +1,10 @@
 // Prueba (sin modelo) de DATOS DEL CLIENTE y ESTADOS DE ENTREGA. Uso: npm run prueba:entregas
-import "./_arm-local";
-import { RequestContext } from "@mastra/core/request-context";
+import { ContextoTurno as RequestContext, crearPedido } from "./_pedido";
 import { and, eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
 import { extraerDatosDelCliente, fichaDeCliente, registrarDatosDelCliente } from "../arm/src/models/clientes";
-import { avanzarEntrega, entregasPendientes, siguienteEntrega } from "../arm/src/models/entregas";
-import { contextoEstadoPedido, pedidosDeCliente } from "../arm/src/models/estado-pedido";
-import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
+import { avanzarEntrega, entregasPendientes, siguienteEntrega } from "../arm/src/models/pedidos";
 import { puede } from "../arm/src/controllers/permisos";
 
 const TENANT = "demo-entregas";
@@ -20,7 +17,7 @@ const ctx = (resourceId: string) => {
 const pedir = (cliente: string, tipoEntrega: "recojo" | "delivery") =>
   (crearPedido as any).execute({ items: [{ productoId: "PL-001", cantidad: 1 }], tipoEntrega }, ctx(cliente));
 const pedido = async (codigo: string) => (await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, codigo))))[0];
-const pagar = (codigo: string) => db.update(schema.pedidos).set({ estado: "pagado" }).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, codigo)));
+const pagar = (codigo: string) => db.update(schema.pedidos).set({ pagoEstado: "pagado", pedidoEstado: "confirmado" }).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, codigo)));
 
 let fallos = 0;
 const ok = (cond: boolean, msg: string) => { console.log(`${cond ? "✅" : "❌"} ${msg}`); if (!cond) fallos++; };
@@ -40,7 +37,7 @@ async function main() {
   // ---------- ficha y pedidos ----------
   await sembrar(TENANT, "demo");
   const d1 = await pedir("cli-1", "delivery");
-  ok(d1.ok && /Primero pague/.test(d1.mensaje_para_el_cliente) && !/Zona/i.test(d1.mensaje_para_el_cliente), "pedido de delivery: el mensaje dice que primero se paga y luego se pide la ubicación");
+  ok(d1.ok && d1.envio_bs === 0, "pedido de delivery: nace sin costo de envío (se cotiza después del pago)");
   await registrarDatosDelCliente(TENANT, "cli-1", "Me llamo Ana Rojas, mi dirección es calle Sucre 45 esquina Warnes");
   const f = await fichaDeCliente(TENANT, "cli-1");
   ok(f?.nombre === "Ana Rojas" && f?.direccion === "calle Sucre 45 esquina Warnes", "la ficha guarda nombre y dirección");
@@ -64,8 +61,6 @@ async function main() {
   ok(!doble.ok && (await pedido(r1.codigo)).entregaEstado === "preparando", "doble clic / dos personas: el segundo NO avanza otra vez");
   r = await avanzarEntrega(TENANT, r1.codigo, "dueno@x", "preparando");
   ok(r.ok && r.estado === "listo_para_recoger", "recojo: preparando → listo para recoger");
-  const est = await contextoEstadoPedido(TENANT, "cli-3", "¿cómo va mi pedido?");
-  ok(!!est && /LISTO para recoger/.test(est.contexto), "Nova le puede decir al cliente que está listo para recoger (dato real)");
   r = await avanzarEntrega(TENANT, r1.codigo, "dueno@x", "listo_para_recoger");
   ok(r.ok && r.estado === "entregado" && !!(await pedido(r1.codigo)).entregadoEn, "listo → entregado (queda la fecha)");
   ok(!(await avanzarEntrega(TENANT, r1.codigo, "dueno@x")).ok, "un pedido entregado ya no avanza");
@@ -78,8 +73,6 @@ async function main() {
   const sinPedir = await avanzarEntrega(TENANT, d3.codigo, "dueno@x");
   ok(!sinPedir.ok && sinPedir.motivo === "transicion_invalida", "delivery sin «ya pedí el delivery» NO pasa a «en camino»");
   await db.insert(schema.cotizacionesEnvio).values({ tenantId: TENANT, pedidoCodigo: d3.codigo, estado: "pendiente_datos" });
-  const est2 = await pedidosDeCliente(TENANT, "cli-4");
-  ok(/ubicación/.test(est2[0].situacion) && est2[0].delivery?.estado === "pendiente_datos", "…y Nova sabe que tiene que pedir ubicación y teléfono");
   await db.update(schema.cotizacionesEnvio).set({ estado: "pedida" }).where(and(eq(schema.cotizacionesEnvio.tenantId, TENANT), eq(schema.cotizacionesEnvio.pedidoCodigo, d3.codigo)));
   await db.update(schema.pedidos).set({ direccion: null }).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, d3.codigo)));
   const sinDir = await avanzarEntrega(TENANT, d3.codigo, "dueno@x");
@@ -87,7 +80,6 @@ async function main() {
   await registrarDatosDelCliente(TENANT, "cli-4", "vivo en avenida Cañoto 777");
   r = await avanzarEntrega(TENANT, d3.codigo, "dueno@x");
   ok(r.ok && r.estado === "en_camino", "con la dirección y el delivery pedido: preparando → en camino");
-  ok(/EN CAMINO/.test((await pedidosDeCliente(TENANT, "cli-4"))[0].situacion), "Nova dice «en camino» solo porque una persona lo marcó");
   const pend = await entregasPendientes(TENANT);
   ok(pend.some((e) => e.codigo === d3.codigo && e.items.length === 1), "«entregas por atender» lista el pedido con sus productos");
 

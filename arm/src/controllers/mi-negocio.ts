@@ -9,7 +9,8 @@ import {
   DIAS, armarUbicacion, horarioATexto, horarioVacio, idDeZona, limpiarTexto, validarHorario, validarMetodosPago, armarPagos, validarZonas, type Horario,
 } from "@/models/configuracion";
 import { ImagenInvalida, guardarArchivoPrivado, guardarImagenPrivada } from "@/models/almacen";
-import { actualizarBorrador, agregarABorrador, descartarTodoElBorrador, guardarDocumento, publicarBorrador, type CambioBorrador } from "@/models/catalogo";
+import { actualizarBorrador, agregarABorrador, descartarTodoElBorrador, guardarDocumento, type CambioBorrador } from "@/models/catalogo";
+import { publicarBorrador } from "@/casos-de-uso/alta-producto";
 import { MAX_BYTES_ARCHIVO, detectarTipo, importarArchivo } from "@/services/ia/importador";
 import { importarPdf, extraerTextoPdf, MIN_TEXTO } from "@/services/ia/importador-pdf";
 import { crearFuente, eliminarFuente, publicarFuente } from "@/models/conocimiento";
@@ -52,19 +53,7 @@ async function guardar(tenantId: string, seccion: string, cambios: { config?: (c
 
 // ---------- Ayudantes compartidos (los usan los formularios Y el chat Configurador) ----------
 
-type DatosNegocio = { nombre?: string; rubro?: string; ciudad?: string; agente?: string; tono?: string; controlaStock?: boolean; agenda?: boolean };
-
-export type DatosEstilo = {
-  nombre?: string;
-  tono?: string;
-  preset?: string;
-  formalidad?: "usted" | "tu";
-  detalle?: "conciso" | "detallado";
-  emojis?: "ninguno" | "moderado" | "frecuente";
-  saludo?: string;
-  instrucciones_extra?: string;
-  respuestas_ejemplo?: Record<string, string>;
-};
+type DatosNegocio = { nombre?: string; rubro?: string; ciudad?: string; controlaStock?: boolean; agenda?: boolean };
 
 async function aplicarNegocio(tenantId: string, d: DatosNegocio): Promise<Resultado> {
   const [actual] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
@@ -72,60 +61,17 @@ async function aplicarNegocio(tenantId: string, d: DatosNegocio): Promise<Result
   const nombre = limpiarTexto(d.nombre ?? actual?.nombre, 80);
   const rubro = limpiarTexto(d.rubro ?? c.negocio?.rubro, 60);
   if (nombre.length < 2 || rubro.length < 2) return { error: "Indique el nombre y a qué se dedica el negocio." };
-  const cAgente = c.agente ?? {};
-  const agente = limpiarTexto(d.agente ?? cAgente.nombre, 30) || "Nova";
-  const tono = limpiarTexto(d.tono ?? cAgente.tono, 300) || "Cercano y respetuoso, trato de usted, mensajes cortos y completos.";
   await guardar(tenantId, "negocio", {
     columnas: { nombre },
     config: (cfg) => ({
       ...cfg,
       negocio: { ...(cfg.negocio ?? {}), nombre, rubro, ciudad: limpiarTexto(d.ciudad ?? cfg.negocio?.ciudad, 60), moneda: "Bs" },
-      agente: { ...cAgente, nombre: agente, tono },
       inventario: { controla_stock: d.controlaStock ?? cfg.inventario?.controla_stock ?? true },
       ...(d.agenda === undefined ? {} : { agenda: { ...(cfg.agenda ?? {}), activa: d.agenda } }),
       destinatarios_validos: Array.from(new Set([nombre, ...((cfg.destinatarios_validos as string[]) ?? [])])).slice(0, 6),
     }),
   });
   return { ok: "Datos del negocio guardados." };
-}
-
-export async function aplicarEstilo(tenantId: string, d: DatosEstilo): Promise<Resultado> {
-  const [actual] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
-  const c = (actual?.config ?? {}) as Config;
-  const cAgente = c.agente ?? {};
-  const cEstilo = cAgente.estilo ?? {};
-
-  const nombre = limpiarTexto(d.nombre ?? cAgente.nombre, 30) || "Nova";
-  const preset = limpiarTexto(d.preset ?? cEstilo.preset, 30) || "personalizado";
-  const formalidad = (d.formalidad === "tu" ? "tu" : "usted") as "usted" | "tu";
-  const detalle = (d.detalle === "conciso" ? "conciso" : "detallado") as "conciso" | "detallado";
-  const emojis = (d.emojis === "ninguno" || d.emojis === "frecuente" ? d.emojis : "moderado") as "ninguno" | "moderado" | "frecuente";
-  const saludo = limpiarTexto(d.saludo ?? cEstilo.saludo, 200);
-  const instrucciones_extra = limpiarTexto(d.instrucciones_extra ?? cEstilo.instrucciones_extra, 400);
-  const tono = limpiarTexto(d.tono ?? cAgente.tono, 400) || "Cercano y respetuoso, trato de usted, mensajes cortos y completos.";
-
-  const respuestas_ejemplo = d.respuestas_ejemplo ?? cEstilo.respuestas_ejemplo ?? {};
-
-  await guardar(tenantId, "estilo", {
-    config: (cfg) => ({
-      ...cfg,
-      agente: {
-        ...(cfg.agente ?? {}),
-        nombre,
-        tono,
-        estilo: {
-          preset,
-          formalidad,
-          detalle,
-          emojis,
-          saludo,
-          instrucciones_extra,
-          respuestas_ejemplo,
-        },
-      },
-    }),
-  });
-  return { ok: "Estilo del agente guardado con éxito." };
 }
 
 async function aplicarHorario(tenantId: string, h: Horario): Promise<Resultado> {
@@ -171,7 +117,7 @@ async function aplicarPagos(tenantId: string, e: { qr?: boolean; titular?: unkno
     } else if (previa?.imagenRef) {
       cuentaQr = { ...cuentaQr, imagenRef: previa.imagenRef, imagenMime: previa.imagenMime, vigenteHasta: previa.vigenteHasta };
     } else {
-      return { error: "Suba la imagen de su QR de cobro (PNG, JPG o WEBP): Nova se la envía al cliente para que pague." };
+      return { error: "Suba la imagen de su QR de cobro (PNG, JPG o WEBP): se muestra al cliente para que pague." };
     }
   }
   await guardar(tenantId, "pagos", { config: (c) => ({ ...c, metodos_pago: v.metodos, destinatarios_validos: v.destinatarios, cuenta_qr: cuentaQr }) });
@@ -198,36 +144,7 @@ export async function guardarNegocio(_: unknown, f: FormData): Promise<Resultado
   const { negocio } = await negocioDeLaSesion();
   return aplicarNegocio(negocio.tenantId, {
     nombre: String(f.get("nombre") ?? ""), rubro: String(f.get("rubro") ?? ""), ciudad: String(f.get("ciudad") ?? ""),
-    agente: String(f.get("agente") ?? ""), tono: String(f.get("tono") ?? ""), controlaStock: f.get("controla_stock") === "on", agenda: f.get("agenda") === "on",
-  });
-}
-
-export async function guardarEstilo(_: unknown, f: FormData): Promise<Resultado> {
-  const { negocio } = await negocioDeLaSesion();
-  const respuestas_ejemplo: Record<string, string> = {};
-  const p1 = String(f.get("p1_saludo") ?? "").trim();
-  const p2 = String(f.get("p2_recomendacion") ?? "").trim();
-  const p3 = String(f.get("p3_rebaja") ?? "").trim();
-  const p4 = String(f.get("p4_agotado") ?? "").trim();
-  const p5 = String(f.get("p5_garantia") ?? "").trim();
-  const p6 = String(f.get("p6_cierre") ?? "").trim();
-  if (p1) respuestas_ejemplo["Hola, ¿hasta qué hora atienden hoy?"] = p1;
-  if (p2) respuestas_ejemplo["Busco un microondas bueno y no muy caro, ¿cuál me recomiendas?"] = p2;
-  if (p3) respuestas_ejemplo["¿Me haces una rebajita si te pago en efectivo ya mismo?"] = p3;
-  if (p4) respuestas_ejemplo["¿Tienes la licuadora Oster roja?"] = p4;
-  if (p5) respuestas_ejemplo["¿Y si me falla el equipo qué respaldo tengo? ¿Tienen garantía de verdad?"] = p5;
-  if (p6) respuestas_ejemplo["Listo amigo, me convence el microondas. ¿Cómo hacemos?"] = p6;
-
-  return aplicarEstilo(negocio.tenantId, {
-    nombre: String(f.get("nombre") ?? ""),
-    tono: String(f.get("tono") ?? ""),
-    preset: String(f.get("preset") ?? ""),
-    formalidad: (String(f.get("formalidad") ?? "") || "usted") as "usted" | "tu",
-    detalle: (String(f.get("detalle") ?? "") || "detallado") as "conciso" | "detallado",
-    emojis: (String(f.get("emojis") ?? "") || "moderado") as "ninguno" | "moderado" | "frecuente",
-    saludo: String(f.get("saludo") ?? ""),
-    instrucciones_extra: String(f.get("instrucciones_extra") ?? ""),
-    respuestas_ejemplo,
+    controlaStock: f.get("controla_stock") === "on", agenda: f.get("agenda") === "on",
   });
 }
 
@@ -293,7 +210,7 @@ export async function interpretarMensaje(texto: string): Promise<RespuestaConfig
 
 /** Se vuelve a validar TODO aquí: lo que llega del navegador no es confiable aunque venga de nuestra propia pantalla. */
 const CambioEntrada = z.discriminatedUnion("tipo", [
-  z.object({ tipo: z.literal("negocio"), datos: z.object({ nombre: z.string().optional(), rubro: z.string().optional(), ciudad: z.string().optional(), agente: z.string().optional(), tono: z.string().optional() }) }),
+  z.object({ tipo: z.literal("negocio"), datos: z.object({ nombre: z.string().optional(), rubro: z.string().optional(), ciudad: z.string().optional() }) }),
   z.object({ tipo: z.literal("horario"), datos: z.record(z.string(), z.array(z.object({ desde: z.string(), hasta: z.string() }))) }),
   z.object({ tipo: z.literal("ubicacion"), datos: z.object({ direccion: z.string(), link: z.string() }) }),
   z.object({ tipo: z.literal("pagos"), datos: z.object({ metodos: z.array(z.object({ tipo: z.string(), nombre: z.string(), detalle: z.string() })), destinatarios: z.array(z.string()) }) }),
@@ -327,7 +244,7 @@ export async function aplicarCambio(entrada: unknown): Promise<Resultado> {
   }
 }
 
-/** Publicar: Nova ya puede atender a los clientes de este negocio. Exige lo mínimo. */
+/** Publicar el negocio. Exige lo mínimo: datos, horario y al menos un producto. */
 export async function publicar(): Promise<void> {
   const { negocio } = await negocioDeLaSesion();
   const ob = (negocio.onboarding ?? {}) as Record<string, boolean>;
@@ -426,7 +343,7 @@ export async function descartarBorrador(_: unknown, __: FormData): Promise<Resul
 
 // ---------- Políticas y preguntas frecuentes (conocimiento del negocio) ----------
 
-/** El dueño pega un texto o sube un PDF. Queda en BORRADOR: Nova no lo usa hasta que el dueño lo publica. */
+/** El dueño pega un texto o sube un PDF. Queda en BORRADOR: no se usa hasta que el dueño lo publica. */
 export async function agregarConocimiento(_: unknown, f: FormData): Promise<Resultado> {
   const { negocio } = await negocioDeLaSesion();
   const titulo = String(f.get("titulo") ?? "");
@@ -452,7 +369,7 @@ export async function agregarConocimiento(_: unknown, f: FormData): Promise<Resu
   const r = await crearFuente(negocio.tenantId, { titulo, texto, tipo });
   if (!r.ok) return { error: r.error };
   revalidatePath("/mi-negocio");
-  return { ok: `Guardado en ${r.fragmentos} partes. Revíselo abajo y pulse Publicar para que Nova lo use.` };
+  return { ok: `Guardado en ${r.fragmentos} partes. Revíselo abajo y pulse Publicar para activarlo.` };
 }
 
 const idDe = (f: FormData) => Number(f.get("id"));

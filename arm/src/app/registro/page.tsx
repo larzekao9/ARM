@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import Formulario from "../../views/registro/formulario";
 
-export const metadata = { title: "Registrar negocio · ARM + Nova" };
+export const metadata = { title: "Registrar negocio · ARM" };
 
 async function Contenido({ searchParams }: { searchParams: Promise<{ plan?: string }> }) {
   const plan = (await searchParams).plan;
@@ -18,7 +18,7 @@ export default function Registro(props: { searchParams: Promise<{ plan?: string 
             <span className="rounded-md bg-[#0b5d4b] px-2.5 py-1 font-mono text-xs font-semibold tracking-tight text-white">
               ARM
             </span>
-            <span className="text-lg font-semibold tracking-tight text-[#111917]">+ Agente Nova</span>
+            <span className="text-lg font-semibold tracking-tight text-[#111917]">Gestión comercial</span>
           </Link>
           <p className="mt-2 text-sm text-[var(--arm-muted)]">
             Cree el espacio de su negocio en un minuto y configure su catálogo real.

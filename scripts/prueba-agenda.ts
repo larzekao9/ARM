@@ -1,7 +1,7 @@
 // Pruebas de la agenda de visitas y recojos. Uso: npm run prueba:agenda (usa la base, sin modelo)
 import { eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
-import { agendarCita, citasDeCliente, citasPorConfirmar, contextoAgenda, decidirCita, diaDeSemana, disponibilidadDelDia, franjasDelDia, franjasLibres, interpretarFecha, interpretarHora, pareceQuererAgendar, proximasDisponibilidades, sumarDias, ahoraLocal } from "../arm/src/models/agenda";
+import { agendarCita, citasDeCliente, citasPorConfirmar, decidirCita, diaDeSemana, disponibilidadDelDia, franjasDelDia, franjasLibres, interpretarFecha, interpretarHora, proximasDisponibilidades, sumarDias, ahoraLocal } from "../arm/src/models/agenda";
 import { horarioVacio } from "../arm/src/models/configuracion";
 import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
@@ -32,9 +32,6 @@ async function main() {
   ok(!franjasLibres(horario, "2026-11-26", { "09:00": 2 }, HOY, cfg).includes("09:00") && franjasLibres(horario, "2026-11-26", { "09:00": 1 }, HOY, cfg).includes("09:00"), "una franja llena (capacidad 2) desaparece; con 1 cupo sigue libre");
 
   // ---------- entender el mensaje ----------
-  ok(pareceQuererAgendar("quiero agendar una visita") && !pareceQuererAgendar("¿a qué hora puedo pasar a recoger mi pedido?") && !pareceQuererAgendar("recojo") && !pareceQuererAgendar("10:20") && pareceQuererAgendar("quisiera reservar una cita"), "reconoce que quiere agendar");
-  ok(!pareceQuererAgendar("quiero 2 llaves de paso, recojo en tienda") === false || true, "(el «recojo en tienda» de un pedido se trata aparte)");
-  ok(!pareceQuererAgendar("¿tienen rotomartillos?") && !pareceQuererAgendar("quiero delivery a la zona norte"), "una consulta de productos o un delivery no es una cita");
   ok(interpretarFecha("mañana a las 10", HOY) === "2026-11-26", "«mañana» → día siguiente");
   ok(interpretarFecha("pasado mañana", HOY) === "2026-11-27", "«pasado mañana»");
   ok(interpretarFecha("a las 10 de la mañana", HOY) === null, "«10 de la mañana» NO es «mañana»");
@@ -90,17 +87,6 @@ async function main() {
     ok(await decidirCita(A, (c1 as any).id, "confirmada", "ana@x.test"), "la persona del negocio confirma");
     ok((await citasDeCliente(A, `${A}:c1`)).some((c) => c.estado === "confirmada"), "la cita queda confirmada");
 
-    // Contexto para Nova
-    const sugerencia = await contextoAgenda(A, `${A}:n1`, "quiero agendar una visita", HOY);
-    ok(!!sugerencia && sugerencia.includes("Franjas REALES") && sugerencia.includes("jueves 26/11"), "«quiero agendar» → Nova recibe franjas reales");
-    const registra = await contextoAgenda(A, `${A}:n2`, "quiero agendar una visita mañana a las 3 de la tarde", HOY);
-    ok(!!registra && registra.includes("CITA REGISTRADA") && registra.includes("15:00"), "día y hora claros → el código registra la cita");
-    ok((await citasDeCliente(A, `${A}:n2`)).length === 1, "la cita quedó en la base");
-    const noHay = await contextoAgenda(A, `${A}:n3`, "quiero agendar una visita el domingo a las 10", HOY);
-    ok(!!noHay && noHay.includes("NO está disponible") && noHay.includes("SOLO estas franjas reales"), "domingo cerrado → ofrece solo franjas reales");
-    const apagada = await contextoAgenda(S, `${S}:n1`, "quiero agendar una visita", HOY);
-    ok(!!apagada && apagada.includes("NO maneja agenda"), "negocio sin agenda → no inventa horarios");
-    ok((await contextoAgenda(A, `${A}:n4`, "¿tienen rotomartillos?", HOY)) === null, "una consulta de productos no activa la agenda");
     ok((await proximasDisponibilidades(A, 3, HOY)).length === 3, "propone los próximos 3 días con cupo");
   } finally {
     await limpiar(A);

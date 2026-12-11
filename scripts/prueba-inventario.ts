@@ -1,13 +1,13 @@
 // Prueba (sin modelo) del INVENTARIO: libro de movimientos, entradas/salidas/conteo, vencimiento de reservas y productos descontinuados.
 // Uso: npm run prueba:inventario
-import "./_arm-local";
-import { RequestContext } from "@mastra/core/request-context";
+import { ContextoTurno as RequestContext, crearPedido } from "./_pedido";
 import { and, eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
 import { leerCatalogo } from "../arm/src/models/datos";
-import { ajustarStock, fijarActivo, leerInventario, leerMovimientos, liberarReservasVencidas } from "../arm/src/models/inventario";
-import { crearPedido } from "../agente/src/mastra/tools/crear-pedido";
+import { ajustarStock, leerInventario, leerMovimientos } from "../arm/src/models/inventario";
+import { liberarReservasVencidas } from "../arm/src/models/pedidos";
+import { fijarActivo } from "../arm/src/models/catalogo";
 
 const TENANT = "demo-inventario";
 const ctx = (resourceId: string) => {
@@ -77,20 +77,20 @@ async function main() {
   const venc = await liberarReservasVencidas(TENANT, 24);
   ok(venc.join() === rep.codigo && (await stockDe(P)) === 10, `pedido de hace 30 h sin pagar: se cancela y el stock vuelve (5 → 10)`);
   const [pe] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, rep.codigo)));
-  ok(pe.estado === "cancelado", "…el pedido queda «cancelado»");
+  ok(pe.pedidoEstado === "cancelado", "…el pedido queda «cancelado»");
   ok((await liberarReservasVencidas(TENANT, 24)).length === 0 && (await stockDe(P)) === 10, "repetirlo no devuelve el stock dos veces");
   h = await movs(P);
   ok(h[0].tipo === "liberacion" && /vencida/.test(h[0].motivo ?? ""), "el movimiento dice que fue por reserva vencida");
 
   // Un pedido con comprobante por validar NO vence aunque sea viejo
   const pv = await pedir("cli-2", [{ productoId: P, cantidad: 2 }]);
-  await db.update(schema.pedidos).set({ estado: "por_validar", creado: new Date(Date.now() - 72 * 3600_000) }).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, pv.codigo)));
+  await db.update(schema.pedidos).set({ pagoEstado: "por_validar", creado: new Date(Date.now() - 72 * 3600_000) }).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, pv.codigo)));
   ok((await liberarReservasVencidas(TENANT, 24)).length === 0 && (await stockDe(P)) === 8, "un pedido «por validar» (una persona lo está revisando) nunca vence");
 
   // ---------- descontinuar ----------
-  ok((await leerCatalogo(TENANT)).some((p) => p.id === "PL-002"), "antes de descontinuar, Nova ve el producto");
+  ok((await leerCatalogo(TENANT)).some((p) => p.id === "PL-002"), "antes de descontinuar, el producto figura en el catálogo");
   ok(await fijarActivo(TENANT, "PL-002", false, "marta@x"), "descontinuar PL-002");
-  ok(!(await leerCatalogo(TENANT)).some((p) => p.id === "PL-002"), "descontinuado: Nova ya no lo ve en el catálogo");
+  ok(!(await leerCatalogo(TENANT)).some((p) => p.id === "PL-002"), "descontinuado: ya no figura en el catálogo");
   ok((await leerInventario(TENANT)).some((f) => f.id === "PL-002" && !f.activo), "…pero el inventario del panel sí lo muestra (como descontinuado)");
   const vendido = await pedir("cli-3", [{ productoId: "PL-002", cantidad: 1 }]);
   ok(vendido.ok === false, "no se puede crear un pedido de un producto descontinuado");
@@ -101,6 +101,15 @@ async function main() {
   await fijarActivo(TENANT, P, false, "marta@x");
   const viejos = await db.select().from(schema.pedidoItems).where(and(eq(schema.pedidoItems.tenantId, TENANT), eq(schema.pedidoItems.productoId, P)));
   ok(viejos.length > 0, "los pedidos viejos siguen mostrando el producto descontinuado");
+
+  // ---------- concurrencia: 6 clientes por la última unidad (nunca bajo 0) ----------
+  await fijarActivo(TENANT, P, true, "marta@x");
+  await ajustarStock(TENANT, P, "ajuste", 1, "marta@x", "última unidad");
+  const carrera = await Promise.all(
+    Array.from({ length: 6 }, (_, i) => pedir(`cli-carrera-${i}`, [{ productoId: P, cantidad: 1 }])),
+  );
+  const ganaron = carrera.filter((r) => r.ok).length;
+  ok(ganaron === 1 && (await stockDe(P)) === 0, `6 clientes por la última unidad: solo gana 1 (ganaron=${ganaron}) y stock queda en 0`);
 
   console.log(fallos ? `\n${fallos} fallo(s)` : "\nTodo OK");
   process.exitCode = fallos ? 1 : 0;

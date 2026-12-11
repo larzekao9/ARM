@@ -2,7 +2,8 @@
 import { eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { SIN_CONTROL_STOCK } from "../arm/src/models/datos";
-import { actualizarBorrador, agregarABorrador, contarBorrador, descartarTodoElBorrador, listarBorrador, publicarBorrador } from "../arm/src/models/catalogo";
+import { actualizarBorrador, agregarABorrador, contarBorrador, descartarTodoElBorrador, listarBorrador } from "../arm/src/models/catalogo";
+import { publicarBorrador } from "../arm/src/casos-de-uso/alta-producto";
 import { importarArchivo } from "../arm/src/services/ia/importador";
 import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 
@@ -84,7 +85,7 @@ async function main() {
     await agregarABorrador(B, null, (await importarArchivo(csv(["Radio;80;7;Audio", "Parlante;120;;Audio"]), "csv")).items);
     const pb = await publicarBorrador(B, 100);
     const psb = await productos(B);
-    ok(pb.ok && psb.every((p) => p.stock === SIN_CONTROL_STOCK), "negocio que no lleva stock → se publica sin cantidades (Nova no dirá 'hay 7')");
+    ok(pb.ok && psb.every((p) => p.stock === SIN_CONTROL_STOCK), "negocio que no lleva stock → se publica sin cantidades (no se dirá 'hay 7')");
     ok((await productos(A)).every((p) => p.stock < SIN_CONTROL_STOCK), "el otro negocio sigue llevando su stock real");
   } finally {
     await limpiar(A);
