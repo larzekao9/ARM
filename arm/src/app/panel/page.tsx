@@ -1,16 +1,15 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { devolucionesAbiertasPanel } from "@/controllers/consultas";
-import { ahoraLocal, citasPorConfirmar, citasProximas, configDeAgenda, nombreDeFecha } from "@/models/agenda";
+import { atencionesAbiertasPanel, devolucionesAbiertasPanel } from "@/controllers/consultas";
 import { cotizacionesPendientes, deliveriesPorPedir, ETIQUETA_ENTREGA, entregasPendientes, leerPedidos, siguienteEntrega, type EntregaEstado } from "@/models/pedidos";
 import { comprobantesPorValidar } from "@/models/pagos";
 import { puede } from "@/controllers/permisos";
 import {
   aprobar,
   aprobarDevolucionPanel,
+  atenderClientePanel,
   avanzarEntregaPanel,
-  cancelarCita,
-  confirmarCita,
+  tomarClientePanel,
   cotizarDeliveryPanel,
   pedirDeliveryPanel,
   rechazar,
@@ -68,30 +67,31 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
   const TENANT = sesion.tenantId;
   const veePagos = puede(sesion.rol, "pagos");
 
-  const [porValidar, pedidos, entregas, porCotizar, porPedir, devoluciones] = await Promise.all([
+  const [porValidar, pedidos, entregas, porCotizar, porPedir, devoluciones, atenciones] = await Promise.all([
     veePagos ? comprobantesPorValidar(TENANT) : Promise.resolve([]),
     leerPedidos(TENANT),
     entregasPendientes(TENANT),
     cotizacionesPendientes(TENANT),
     deliveriesPorPedir(TENANT),
     devolucionesAbiertasPanel(TENANT),
+    atencionesAbiertasPanel(TENANT),
   ]);
-  const { cfg: agenda } = await configDeAgenda(TENANT);
-  const [citasPendientes, citasConfirmadas] = agenda.activa
-    ? await Promise.all([citasPorConfirmar(TENANT), citasProximas(TENANT, ahoraLocal(agenda.zona).fecha)])
-    : [[], []];
-
   const recientes = [...pedidos].reverse().slice(0, 8);
   const totalPendientes =
-    porValidar.length + porCotizar.length + porPedir.length + devoluciones.length + entregas.length + citasPendientes.length;
+    porValidar.length +
+    porCotizar.length +
+    porPedir.length +
+    devoluciones.length +
+    entregas.length +
+    atenciones.length;
 
   const colas = [
+    { id: "atencion-cliente", etiqueta: "Clientes por atender", n: atenciones.length, urgente: atenciones.length > 0 },
     { id: "pagos", etiqueta: "Pagos por validar", n: porValidar.length, urgente: porValidar.length > 0 },
     { id: "cotizaciones", etiqueta: "Envíos por cotizar", n: porCotizar.length, urgente: porCotizar.length > 0 },
     { id: "pedir-delivery", etiqueta: "Deliveries por pedir", n: porPedir.length, urgente: porPedir.length > 0 },
     { id: "devoluciones", etiqueta: "Devoluciones", n: devoluciones.length, urgente: devoluciones.length > 0 },
     { id: "entregas", etiqueta: "Entregas en curso", n: entregas.length, urgente: false },
-    ...(agenda.activa ? [{ id: "citas", etiqueta: "Citas por confirmar", n: citasPendientes.length, urgente: citasPendientes.length > 0 }] : []),
   ];
 
   const campo = "rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] placeholder:text-neutral-400 focus:border-[#0b5d4b] focus:outline-none";
@@ -141,7 +141,6 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
           <h2 className="text-base font-semibold text-emerald-950">Todo está al día</h2>
           <p className="mt-1 text-sm text-emerald-900/80">
             No hay comprobantes, cotizaciones de envío, devoluciones, entregas ni clientes esperando respuesta humana en este momento.
-            {citasConfirmadas.length > 0 ? ` Tiene ${citasConfirmadas.length} cita(s) confirmada(s) en agenda.` : ""}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <Link href="/panel/resumen" className="rounded-lg bg-[#0b5d4b] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#084739]">
@@ -150,6 +149,61 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
             <Link href="/panel/inventario" className="rounded-lg border border-emerald-300 bg-white px-3.5 py-2 text-xs font-medium text-emerald-950 hover:bg-emerald-50">
               Revisar stock
             </Link>
+          </div>
+        </section>
+      )}
+
+      {/* 0. Clientes esperando respuesta humana */}
+      {atenciones.length > 0 && (
+        <section id="atencion-cliente" className="scroll-mt-6 space-y-3">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-base font-semibold">Clientes esperando atención humana ({atenciones.length})</h2>
+            <span className="text-xs text-[var(--arm-muted)]">Al marcar &ldquo;Atendido&rdquo;, el asistente volverá a responder al cliente.</span>
+          </div>
+          <div className="space-y-2.5">
+            {atenciones.map((a) => (
+              <article
+                key={a.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-4 text-sm"
+              >
+                <div className="space-y-1">
+                  <p className="font-medium text-[#111917]">
+                    {a.resumen}
+                    {a.pedidoCodigo && (
+                      <>
+                        {" · "}
+                        <Link href={`/panel/pedidos/${a.pedidoCodigo}`} className="font-mono text-[#0b5d4b] hover:underline">
+                          {a.pedidoCodigo}
+                        </Link>
+                      </>
+                    )}
+                  </p>
+                  {a.detalle && <p className="text-xs text-[var(--arm-muted)]">{a.detalle}</p>}
+                  <p className="text-xs text-[var(--arm-muted)]">
+                    Cliente: <span className="font-mono">{a.resourceId}</span> · {fechaCorta(a.creado.toISOString())}
+                    {a.atendidoPor && (
+                      <span className="ml-2 rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-900 ring-1 ring-sky-200">
+                        En atención: {a.atendidoPor}
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  {!a.atendidoPor && (
+                    <form action={tomarClientePanel.bind(null, a.id)}>
+                      <BotonSubmit variante="secundario" chico cargandoTexto="Tomando…">
+                        Tomar
+                      </BotonSubmit>
+                    </form>
+                  )}
+                  <form action={atenderClientePanel.bind(null, a.id)}>
+                    <BotonSubmit variante="exito" chico cargandoTexto="Marcando…">
+                      Atendido
+                    </BotonSubmit>
+                  </form>
+                </div>
+              </article>
+            ))}
           </div>
         </section>
       )}
@@ -467,52 +521,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
         </section>
       )}
 
-      {/* 6. Visitas y recojos agendados */}
-      {agenda.activa && citasPendientes.length > 0 && (
-        <section id="citas" className="scroll-mt-6 space-y-3">
-          <h2 className="text-base font-semibold">Visitas y recojos por confirmar ({citasPendientes.length})</h2>
-          <div className="space-y-2.5">
-            {citasPendientes.map((c) => (
-              <article
-                key={c.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm"
-              >
-                <div>
-                  <p className="font-medium">
-                    <span className="rounded bg-[#e6f3ef] px-2 py-0.5 text-xs font-semibold text-[#0b5d4b]">
-                      {c.tipo === "recojo" ? "Recojo" : "Visita"}
-                    </span>{" "}
-                    <span className="ml-1">{nombreDeFecha(c.fecha)} a las {c.hora}</span>
-                    {c.pedidoCodigo && (
-                      <>
-                        {" · "}
-                        <Link href={`/panel/pedidos/${c.pedidoCodigo}`} className="font-mono text-[#0b5d4b] hover:underline">
-                          {c.pedidoCodigo}
-                        </Link>
-                      </>
-                    )}
-                  </p>
-                  <p className="mt-0.5 text-xs text-[var(--arm-muted)]">Cliente: {c.resourceId}</p>
-                </div>
-                <div className="flex gap-2">
-                  <form action={confirmarCita.bind(null, c.id)}>
-                    <BotonSubmit variante="exito" chico cargandoTexto="Confirmando…">
-                      Confirmar
-                    </BotonSubmit>
-                  </form>
-                  <form action={cancelarCita.bind(null, c.id)}>
-                    <BotonSubmit variante="peligro" chico confirmar="¿Cancelar esta cita?" cargandoTexto="Cancelando…">
-                      Cancelar
-                    </BotonSubmit>
-                  </form>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 7. Actividad reciente */}
+      {/* 6. Actividad reciente */}
       <section className="space-y-3 pt-2">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold">Últimos pedidos</h2>

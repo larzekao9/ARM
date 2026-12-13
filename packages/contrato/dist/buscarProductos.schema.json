@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARM API v1 · buscarProductos",
+  "escritura": false,
+  "entrada": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "texto": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "salida": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "productos": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "nombre": {
+              "type": "string"
+            },
+            "categoria": {
+              "type": "string"
+            },
+            "marca": {
+              "type": "string"
+            },
+            "descripcion": {
+              "type": "string"
+            },
+            "precio_bs": {
+              "type": "number"
+            },
+            "stock": {
+              "type": "number"
+            },
+            "precio_mayoreo_desde_unidades": {
+              "type": "number"
+            },
+            "atributos": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "nombre",
+            "categoria",
+            "marca",
+            "descripcion",
+            "precio_bs",
+            "stock",
+            "precio_mayoreo_desde_unidades",
+            "atributos"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "productos"
+    ],
+    "additionalProperties": false
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "codigo": {
+        "type": "string",
+        "enum": [
+          "no_autorizado",
+          "credencial_no_corresponde",
+          "operacion_no_encontrada",
+          "tenant_invalido",
+          "json_invalido",
+          "entrada_invalida",
+          "idempotency_key_requerida",
+          "idempotency_conflicto_parametros",
+          "idempotency_en_curso",
+          "limite_tasa_excedido",
+          "stock_insuficiente",
+          "pedido_invalido",
+          "pedido_no_existe",
+          "pedido_no_elegible",
+          "ya_pagado",
+          "ya_despachado",
+          "ya_cancelado",
+          "ya_registrado",
+          "sin_pedido_por_pagar",
+          "demasiados_comprobantes",
+          "imagen_invalida",
+          "sin_pedido_pagado",
+          "ya_cotizado",
+          "sin_datos",
+          "sin_cotizacion",
+          "no_cotizada",
+          "items_invalidos",
+          "cantidad_excedida",
+          "error_interno"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "detalles": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "codigo",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

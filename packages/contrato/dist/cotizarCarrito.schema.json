@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARM API v1 · cotizarCarrito",
+  "escritura": false,
+  "entrada": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "items": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "productoId": {
+              "type": "string"
+            },
+            "cantidad": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "productoId",
+            "cantidad"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "entrega": {
+        "type": "string",
+        "enum": [
+          "recojo",
+          "delivery"
+        ]
+      },
+      "zona": {
+        "type": "string"
+      },
+      "deliveryExterno": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "items",
+      "entrega"
+    ],
+    "additionalProperties": false
+  },
+  "salida": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "subtotal_bs": {
+            "type": "number"
+          },
+          "envio_bs": {
+            "type": "number"
+          },
+          "total_bs": {
+            "type": "number"
+          },
+          "zona": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "moneda": {
+            "type": "string"
+          },
+          "envioPorCotizar": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "ok",
+          "subtotal_bs",
+          "envio_bs",
+          "total_bs",
+          "zona",
+          "moneda",
+          "envioPorCotizar"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "subtotal_bs": {
+            "type": "number"
+          },
+          "envio_bs": {
+            "type": "null"
+          },
+          "total_bs": {
+            "type": "number"
+          },
+          "zona": {
+            "type": "null"
+          },
+          "moneda": {
+            "type": "string"
+          },
+          "envioPorCotizar": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "subtotal_bs",
+          "envio_bs",
+          "total_bs",
+          "zona",
+          "moneda",
+          "envioPorCotizar"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "codigo": {
+        "type": "string",
+        "enum": [
+          "no_autorizado",
+          "credencial_no_corresponde",
+          "operacion_no_encontrada",
+          "tenant_invalido",
+          "json_invalido",
+          "entrada_invalida",
+          "idempotency_key_requerida",
+          "idempotency_conflicto_parametros",
+          "idempotency_en_curso",
+          "limite_tasa_excedido",
+          "stock_insuficiente",
+          "pedido_invalido",
+          "pedido_no_existe",
+          "pedido_no_elegible",
+          "ya_pagado",
+          "ya_despachado",
+          "ya_cancelado",
+          "ya_registrado",
+          "sin_pedido_por_pagar",
+          "demasiados_comprobantes",
+          "imagen_invalida",
+          "sin_pedido_pagado",
+          "ya_cotizado",
+          "sin_datos",
+          "sin_cotizacion",
+          "no_cotizada",
+          "items_invalidos",
+          "cantidad_excedida",
+          "error_interno"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "detalles": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "codigo",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARM API v1 · cancelarPedido",
+  "escritura": true,
+  "entrada": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "resourceId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "codigo": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 30
+      }
+    },
+    "required": [
+      "resourceId",
+      "codigo"
+    ],
+    "additionalProperties": false
+  },
+  "salida": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      },
+      "codigo": {
+        "type": "string"
+      },
+      "stockRestaurado": {
+        "type": "boolean"
+      },
+      "pagoPendienteDeRevision": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "ok",
+      "codigo",
+      "stockRestaurado"
+    ],
+    "additionalProperties": false
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "codigo": {
+        "type": "string",
+        "enum": [
+          "no_autorizado",
+          "credencial_no_corresponde",
+          "operacion_no_encontrada",
+          "tenant_invalido",
+          "json_invalido",
+          "entrada_invalida",
+          "idempotency_key_requerida",
+          "idempotency_conflicto_parametros",
+          "idempotency_en_curso",
+          "limite_tasa_excedido",
+          "stock_insuficiente",
+          "pedido_invalido",
+          "pedido_no_existe",
+          "pedido_no_elegible",
+          "ya_pagado",
+          "ya_despachado",
+          "ya_cancelado",
+          "ya_registrado",
+          "sin_pedido_por_pagar",
+          "demasiados_comprobantes",
+          "imagen_invalida",
+          "sin_pedido_pagado",
+          "ya_cotizado",
+          "sin_datos",
+          "sin_cotizacion",
+          "no_cotizada",
+          "items_invalidos",
+          "cantidad_excedida",
+          "error_interno"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "detalles": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "codigo",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

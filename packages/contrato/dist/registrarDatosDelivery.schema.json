@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARM API v1 · registrarDatosDelivery",
+  "escritura": true,
+  "entrada": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "resourceId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "texto": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "pedidoCodigo": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 30
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "resourceId",
+      "texto"
+    ],
+    "additionalProperties": false
+  },
+  "salida": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      },
+      "pedidoCodigo": {
+        "type": "string"
+      },
+      "estado": {
+        "type": "string"
+      },
+      "faltan": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "recibido": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "ok",
+      "pedidoCodigo",
+      "estado",
+      "faltan",
+      "recibido"
+    ],
+    "additionalProperties": false
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "codigo": {
+        "type": "string",
+        "enum": [
+          "no_autorizado",
+          "credencial_no_corresponde",
+          "operacion_no_encontrada",
+          "tenant_invalido",
+          "json_invalido",
+          "entrada_invalida",
+          "idempotency_key_requerida",
+          "idempotency_conflicto_parametros",
+          "idempotency_en_curso",
+          "limite_tasa_excedido",
+          "stock_insuficiente",
+          "pedido_invalido",
+          "pedido_no_existe",
+          "pedido_no_elegible",
+          "ya_pagado",
+          "ya_despachado",
+          "ya_cancelado",
+          "ya_registrado",
+          "sin_pedido_por_pagar",
+          "demasiados_comprobantes",
+          "imagen_invalida",
+          "sin_pedido_pagado",
+          "ya_cotizado",
+          "sin_datos",
+          "sin_cotizacion",
+          "no_cotizada",
+          "items_invalidos",
+          "cantidad_excedida",
+          "error_interno"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "detalles": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "codigo",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

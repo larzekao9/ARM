@@ -21,7 +21,7 @@ export const UbicacionSchema = z.object({ direccion: z.string(), link: z.string(
 
 export const NegocioSchema = z.object({
   tenantId: z.string(),
-  negocio: z.object({ nombre: z.string(), rubro: z.string(), ciudad: z.string(), moneda: z.string() }),
+  negocio: z.object({ nombre: z.string(), rubro: z.string(), ciudad: z.string(), pais: z.string().optional(), moneda: z.string() }),
   horario_atencion: z.object({ texto: z.string(), fuera_de_horario: z.string() }),
   metodos_pago: z.array(MetodoPagoSchema),
   /** Nombres a los que se acepta el pago. El destinatario del comprobante debe coincidir con alguno. */
@@ -153,6 +153,7 @@ export const MotivoTareaSchema = z.enum([
   "devolucion",
   "confirmar_cita",
   "pedir_delivery",
+  "atencion_cliente",
 ]);
 
 export const TareaHumanaSchema = z.object({
@@ -167,7 +168,7 @@ export const TareaHumanaSchema = z.object({
   creado: z.string(),
 });
 
-// ---------- Cliente, políticas, agenda ----------
+// ---------- Cliente y políticas ----------
 
 export const NegocioDisponibleSchema = z.object({ tenantId: z.string(), nombre: z.string(), rubro: z.string().nullable() });
 /** Alta de un cliente que entra por el chat: el servidor fija `resourceId` desde el teléfono. */
@@ -186,10 +187,6 @@ export const HallazgoPoliticaSchema = z.object({
   texto: z.string(),
   puntaje: z.number(),
 });
-
-export const DisponibilidadSchema = z.object({ fecha: z.string(), nombre: z.string(), horas: z.array(z.string()) });
-
-export const MotivoCitaFallidaSchema = z.enum(["agenda_apagada", "fecha_invalida", "hora_invalida", "sin_cupo", "demasiadas_citas", "pedido_ajeno"]);
 
 // ---------- Entradas de las operaciones (sin tenantId: lo pone el servidor) ----------
 
@@ -247,14 +244,6 @@ export const EntradaCrearPedidoSchema = z.object({
 
 export const EntradaEstadoPedidoSchema = z.object({ resourceId: z.string(), codigo: z.string().nullable().optional() });
 export const EntradaConsultarPoliticasSchema = z.object({ texto: z.string(), k: z.number().int().positive().optional() });
-export const EntradaAgendaDisponibleSchema = z.object({ fecha: z.string().optional(), max: z.number().int().positive().optional() });
-export const EntradaReservarCitaSchema = z.object({
-  resourceId: z.string(),
-  tipo: z.enum(["visita", "recojo"]),
-  fecha: z.string(),
-  hora: z.string(),
-  pedidoCodigo: z.string().nullable().optional(),
-});
 export const EntradaGuardarDatoClienteSchema = z.object({ resourceId: z.string(), texto: z.string() });
 export const EntradaCrearTareaHumanaSchema = z.object({
   resourceId: z.string(),
@@ -320,16 +309,12 @@ export type NegocioDisponible = z.infer<typeof NegocioDisponibleSchema>;
 export type EntradaRegistrarCliente = z.infer<typeof EntradaRegistrarClienteSchema>;
 export type DatosCliente = z.infer<typeof DatosClienteSchema>;
 export type HallazgoPolitica = z.infer<typeof HallazgoPoliticaSchema>;
-export type Disponibilidad = z.infer<typeof DisponibilidadSchema>;
-export type MotivoCitaFallida = z.infer<typeof MotivoCitaFallidaSchema>;
 
 export type EntradaBuscarProductos = z.infer<typeof EntradaBuscarProductosSchema>;
 export type EntradaCotizarCarrito = z.infer<typeof EntradaCotizarCarritoSchema>;
 export type EntradaCrearPedido = z.infer<typeof EntradaCrearPedidoSchema>;
 export type EntradaEstadoPedido = z.infer<typeof EntradaEstadoPedidoSchema>;
 export type EntradaConsultarPoliticas = z.infer<typeof EntradaConsultarPoliticasSchema>;
-export type EntradaAgendaDisponible = z.infer<typeof EntradaAgendaDisponibleSchema>;
-export type EntradaReservarCita = z.infer<typeof EntradaReservarCitaSchema>;
 export type EntradaGuardarDatoCliente = z.infer<typeof EntradaGuardarDatoClienteSchema>;
 export type EntradaCrearTareaHumana = z.infer<typeof EntradaCrearTareaHumanaSchema>;
 export type EntradaSolicitarDevolucion = z.infer<typeof EntradaSolicitarDevolucionSchema>;
@@ -367,10 +352,6 @@ export type ResultadoDatosDelivery =
 export type ResultadoPagoEnvio =
   | { ok: true; pedidoCodigo: string; estado: "aceptada" | "por_pagar"; modalidad: "directo" | "tienda"; montoBs: number; transportista: string | null }
   | { ok: false; motivo: "sin_cotizacion" | "no_cotizada" };
-
-export type ResultadoCita =
-  | { ok: true; id: number; fecha: string; hora: string; tipo: "visita" | "recojo"; nombre: string }
-  | { ok: false; motivo: MotivoCitaFallida; alternativas?: Disponibilidad[] };
 
 /** Otro cliente se llevó el stock entre la consulta y la creación del pedido. */
 export class StockInsuficiente extends Error {

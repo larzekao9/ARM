@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARM API v1 · estadoDePedido",
+  "escritura": false,
+  "entrada": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "resourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "codigo": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "resourceId"
+    ],
+    "additionalProperties": false
+  },
+  "salida": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "pedidos": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "codigo": {
+              "type": "string"
+            },
+            "estado": {
+              "type": "string"
+            },
+            "pedidoEstado": {
+              "type": "string",
+              "enum": [
+                "creado",
+                "confirmado",
+                "completado",
+                "cancelado"
+              ]
+            },
+            "pagoEstado": {
+              "type": "string",
+              "enum": [
+                "pendiente",
+                "por_validar",
+                "pagado",
+                "rechazado",
+                "reembolsado"
+              ]
+            },
+            "situacion": {
+              "type": "string"
+            },
+            "tipoEntrega": {
+              "type": "string"
+            },
+            "zona": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "entrega": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "productoId": {
+                    "type": "string"
+                  },
+                  "nombre": {
+                    "type": "string"
+                  },
+                  "cantidad": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "nombre",
+                  "cantidad"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total_bs": {
+              "type": "number"
+            },
+            "delivery": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "estado": {
+                      "type": "string",
+                      "enum": [
+                        "pendiente_datos",
+                        "pendiente",
+                        "cotizada",
+                        "por_pagar",
+                        "por_validar",
+                        "aceptada",
+                        "pedida"
+                      ]
+                    },
+                    "faltan": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "costoEnvioBs": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "transportista": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "modalidadPago": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "directo",
+                            "tienda"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "estado",
+                    "faltan",
+                    "costoEnvioBs",
+                    "transportista",
+                    "modalidadPago"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "codigo",
+            "estado",
+            "situacion",
+            "tipoEntrega",
+            "zona",
+            "entrega",
+            "items",
+            "total_bs"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "pedidos"
+    ],
+    "additionalProperties": false
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "codigo": {
+        "type": "string",
+        "enum": [
+          "no_autorizado",
+          "credencial_no_corresponde",
+          "operacion_no_encontrada",
+          "tenant_invalido",
+          "json_invalido",
+          "entrada_invalida",
+          "idempotency_key_requerida",
+          "idempotency_conflicto_parametros",
+          "idempotency_en_curso",
+          "limite_tasa_excedido",
+          "stock_insuficiente",
+          "pedido_invalido",
+          "pedido_no_existe",
+          "pedido_no_elegible",
+          "ya_pagado",
+          "ya_despachado",
+          "ya_cancelado",
+          "ya_registrado",
+          "sin_pedido_por_pagar",
+          "demasiados_comprobantes",
+          "imagen_invalida",
+          "sin_pedido_pagado",
+          "ya_cotizado",
+          "sin_datos",
+          "sin_cotizacion",
+          "no_cotizada",
+          "items_invalidos",
+          "cantidad_excedida",
+          "error_interno"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "detalles": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "codigo",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

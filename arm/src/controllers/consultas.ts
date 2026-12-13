@@ -20,16 +20,6 @@ export async function fotoProductoRegistrada(tenantId: string, archivo: string):
   return !!reg;
 }
 
-export async function datosMiNegocio(tenantId: string) {
-  const [negocio] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId));
-  if (!negocio) return null;
-  const [[{ productos }], zonas] = await Promise.all([
-    db.select({ productos: count() }).from(schema.productos).where(eq(schema.productos.tenantId, tenantId)),
-    db.select().from(schema.zonasEnvio).where(eq(schema.zonasEnvio.tenantId, tenantId)),
-  ]);
-  return { negocio, productos, zonas };
-}
-
 export async function productosActivosCatalogo(tenantId: string) {
   return db
     .select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre })
@@ -37,6 +27,20 @@ export async function productosActivosCatalogo(tenantId: string) {
     .innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId))
     .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true)))
     .orderBy(asc(schema.categorias.nombre), asc(schema.productos.nombre));
+}
+
+export async function atencionesAbiertasPanel(tenantId: string) {
+  return db
+    .select()
+    .from(schema.tareasHumanas)
+    .where(
+      and(
+        eq(schema.tareasHumanas.tenantId, tenantId),
+        eq(schema.tareasHumanas.motivo, "atencion_cliente"),
+        eq(schema.tareasHumanas.estado, "abierto"),
+      ),
+    )
+    .orderBy(asc(schema.tareasHumanas.id));
 }
 
 export async function devolucionesAbiertasPanel(tenantId: string) {
@@ -85,12 +89,11 @@ export async function extrasDetallePedido(tenantId: string, codigo: string, devo
 }
 
 export async function resumenBarraPanel(tenantId: string) {
-  const [neg, [comps], [cots], [devs], [citas], [ents], prods] = await Promise.all([
+  const [neg, [comps], [cots], [devs], [ents], [atencs], prods] = await Promise.all([
     db.select({ nombre: schema.negocios.nombre, estado: schema.negocios.estado }).from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId)),
     db.select({ n: sql<number>`count(*)::int` }).from(schema.comprobantes).where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.estado, "por_validar"))),
     db.select({ n: sql<number>`count(*)::int` }).from(schema.cotizacionesEnvio).where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.estado, "pendiente"))),
     db.select({ n: sql<number>`count(*)::int` }).from(schema.devoluciones).where(and(eq(schema.devoluciones.tenantId, tenantId), inArray(schema.devoluciones.estado, ["solicitada", "aprobada"]))),
-    db.select({ n: sql<number>`count(*)::int` }).from(schema.citas).where(and(eq(schema.citas.tenantId, tenantId), eq(schema.citas.estado, "por_confirmar"))),
     db
       .select({ n: sql<number>`count(*)::int` })
       .from(schema.pedidos)
@@ -102,17 +105,26 @@ export async function resumenBarraPanel(tenantId: string) {
           sql`${schema.pedidos.entregaEstado} <> 'entregado'`,
         ),
       ),
+    db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.tareasHumanas)
+      .where(
+        and(
+          eq(schema.tareasHumanas.tenantId, tenantId),
+          eq(schema.tareasHumanas.motivo, "atencion_cliente"),
+          eq(schema.tareasHumanas.estado, "abierto"),
+        ),
+      ),
     db.select({ stock: schema.productos.stock, stockMinimo: schema.productos.stockMinimo }).from(schema.productos).where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true))),
   ]);
 
   const alertasStock = prods.filter(
     (p) => hayControlDeStock(p.stock) && (p.stock === 0 || (p.stockMinimo > 0 ? p.stock <= p.stockMinimo : p.stock <= 3)),
   ).length;
-  const totalPendientes = (comps?.n ?? 0) + (cots?.n ?? 0) + (devs?.n ?? 0) + (citas?.n ?? 0) + (ents?.n ?? 0);
+  const totalPendientes = (comps?.n ?? 0) + (cots?.n ?? 0) + (devs?.n ?? 0) + (ents?.n ?? 0) + (atencs?.n ?? 0);
 
   return {
     nombreNegocio: neg[0]?.nombre ?? tenantId,
-    publicado: neg[0]?.estado === "publicado",
     totalPendientes,
     entregasActivas: ents?.n ?? 0,
     alertasStock,

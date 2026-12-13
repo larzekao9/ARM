@@ -77,3 +77,5 @@ export {
   type ResultadoDevolucion,
   type ResultadoReembolso,
 } from "./postventa";
+
+export { estadoDePedidosCliente } from "./estado";

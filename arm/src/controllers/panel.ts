@@ -4,7 +4,6 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { decidirCita } from "@/models/agenda";
 import { preguntarAlAsistente } from "@/services/ia/consultas";
 import {
   aprobarDevolucion,
@@ -21,12 +20,14 @@ import {
   registrarReembolso,
 } from "@/models/pedidos";
 import { db, schema } from "@/models/db";
-import { editarProducto, fijarActivo, quitarFotoProducto, subirFotoProducto } from "@/models/catalogo";
+import { editarProducto, fijarActivo, fijarVisibleClientes, quitarFotoProducto, subirFotoProducto } from "@/models/catalogo";
 import { crearProducto } from "@/casos-de-uso/alta-producto";
 import { ajustarStock, fijarStockMinimo } from "@/models/inventario";
 import { aprobarComprobante, rechazarComprobante } from "@/models/pagos";
 import { anularVenta, registrarVentaMostrador, type MetodoPagoVenta } from "@/models/ventas";
 import { verificarCuenta } from "@/models/cuentas";
+import { reintentarEvento } from "@/models/eventos-salida";
+import { marcarAtencionAtendida, marcarAtencionTomada } from "@/models/api-arm";
 import { esRol, puede, type Accion } from "@/controllers/permisos";
 import { COOKIE, TENANT_DEL_PANEL, crearToken, credencialesValidas, opcionesCookie, sesionActual, type Sesion } from "@/controllers/sesion";
 
@@ -54,12 +55,7 @@ export async function entrar(_: unknown, datos: FormData) {
   }
   (await cookies()).set(COOKIE, crearToken(sesion), opcionesCookie);
 
-  if (sesion.rol === "admin") redirect("/panel");
-  const [neg] = await db
-    .select({ estado: schema.negocios.estado })
-    .from(schema.negocios)
-    .where(eq(schema.negocios.tenantId, sesion.tenantId));
-  redirect(neg?.estado === "publicado" ? "/panel" : "/mi-negocio");
+  redirect("/panel");
 }
 
 export async function salir() {
@@ -109,17 +105,15 @@ export async function rechazar(id: number, datos: FormData) {
   if (volver !== "/panel") revalidatePath(volver);
 }
 
-// ---------- Agenda ----------
-
-export async function confirmarCita(id: number) {
-  const s = await personaConSesion("citas");
-  await decidirCita(s.tenantId, id, "confirmada", s.usuario);
+export async function tomarClientePanel(tareaId: number) {
+  const s = await personaConSesion("casos");
+  await marcarAtencionTomada(s.tenantId, tareaId, s.usuario);
   revalidatePath("/panel");
 }
 
-export async function cancelarCita(id: number) {
-  const s = await personaConSesion("citas");
-  await decidirCita(s.tenantId, id, "cancelada", s.usuario);
+export async function atenderClientePanel(tareaId: number) {
+  const s = await personaConSesion("casos");
+  await marcarAtencionAtendida(s.tenantId, tareaId, s.usuario);
   revalidatePath("/panel");
 }
 
@@ -154,6 +148,13 @@ export async function descontinuar(productoId: string) {
 export async function reactivar(productoId: string) {
   const s = await personaConSesion("inventario");
   await fijarActivo(s.tenantId, productoId, true, s.usuario);
+  revalidatePath("/panel/inventario");
+  revalidatePath("/panel/catalogo");
+}
+
+export async function mostrarAClientes(productoId: string, visible: boolean) {
+  const s = await personaConSesion("inventario");
+  await fijarVisibleClientes(s.tenantId, productoId, visible, s.usuario);
   revalidatePath("/panel/inventario");
   revalidatePath("/panel/catalogo");
 }
@@ -308,6 +309,7 @@ export async function crearProductoPanel(datos: FormData) {
       stock: Math.floor(num("stock", 0)),
       stockMinimo: Math.floor(num("stock_minimo", 0)),
       mayoreoDesdeUnidades: Math.floor(num("mayoreo", 10)),
+      visibleClientes: datos.get("visible") === "on",
     },
     s.usuario,
   );
@@ -446,4 +448,12 @@ export async function anularVentaPanel(codigo: string, datos: FormData) {
 export async function preguntar(texto: string): Promise<{ texto: string; origen: string }> {
   const s = await personaConSesion("ver_panel");
   return preguntarAlAsistente(s.tenantId, String(texto ?? ""));
+}
+
+// ---------- Avisos al agente (cola de eventos) ----------
+
+export async function reintentarEventoPanel(eventoId: string) {
+  const s = await personaConSesion("eventos");
+  await reintentarEvento(s.tenantId, eventoId, s.usuario);
+  revalidatePath("/panel/eventos");
 }

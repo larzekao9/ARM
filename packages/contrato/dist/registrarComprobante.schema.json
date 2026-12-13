@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARM API v1 · registrarComprobante",
+  "escritura": true,
+  "entrada": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "resourceId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "imagenBase64": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 12000000
+      },
+      "datosLeidos": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "montoBs": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fechaOperacion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nroOperacion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "destinatario": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "resourceId",
+      "imagenBase64"
+    ],
+    "additionalProperties": false
+  },
+  "salida": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      },
+      "comprobanteId": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "pedidoCodigo": {
+        "type": "string"
+      },
+      "totalBs": {
+        "type": "number"
+      },
+      "montoLeidoBs": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "validaciones": {
+        "type": "object",
+        "properties": {
+          "legible": {
+            "type": "boolean"
+          },
+          "monto_ok": {
+            "type": "boolean"
+          },
+          "destinatario_ok": {
+            "type": "boolean"
+          },
+          "operacion_nueva": {
+            "type": "boolean"
+          },
+          "fecha_ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "legible",
+          "monto_ok",
+          "destinatario_ok",
+          "operacion_nueva",
+          "fecha_ok"
+        ],
+        "additionalProperties": false
+      },
+      "concepto": {
+        "type": "string",
+        "enum": [
+          "pedido",
+          "envio"
+        ]
+      },
+      "estado": {
+        "type": "string",
+        "const": "por_validar"
+      }
+    },
+    "required": [
+      "ok",
+      "comprobanteId",
+      "pedidoCodigo",
+      "totalBs",
+      "montoLeidoBs",
+      "validaciones",
+      "concepto",
+      "estado"
+    ],
+    "additionalProperties": false
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "codigo": {
+        "type": "string",
+        "enum": [
+          "no_autorizado",
+          "credencial_no_corresponde",
+          "operacion_no_encontrada",
+          "tenant_invalido",
+          "json_invalido",
+          "entrada_invalida",
+          "idempotency_key_requerida",
+          "idempotency_conflicto_parametros",
+          "idempotency_en_curso",
+          "limite_tasa_excedido",
+          "stock_insuficiente",
+          "pedido_invalido",
+          "pedido_no_existe",
+          "pedido_no_elegible",
+          "ya_pagado",
+          "ya_despachado",
+          "ya_cancelado",
+          "ya_registrado",
+          "sin_pedido_por_pagar",
+          "demasiados_comprobantes",
+          "imagen_invalida",
+          "sin_pedido_pagado",
+          "ya_cotizado",
+          "sin_datos",
+          "sin_cotizacion",
+          "no_cotizada",
+          "items_invalidos",
+          "cantidad_excedida",
+          "error_interno"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "detalles": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "codigo",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}
