@@ -11,6 +11,18 @@ Efecto: hoy no hay canal de entrada para pedidos, comprobantes, citas ni devoluc
 Quedan `arm/`, `packages/contrato`, `packages/comun`, `pruebas/data` y los scripts puros del ARM. `npm run dev` levanta solo el ARM (puerto 3000).
 Las secciones de abajo que hablan de Nova, Mastra, evals, Kapso o `agente/` son HISTORIAL y ya no existen en el código. Copia de seguridad del código borrado (sin commit previo): `respaldo-agente.tgz` en el scratchpad de la sesión (temporal).
 
+## DECISIÓN 2026-12-13: SE BORRÓ «CONFIGURAR MI NEGOCIO»
+El dueño decidió borrar `/mi-negocio` con todo lo que hacía: datos, horario, ubicación, formas de pago y QR, entrega, carga masiva de catálogo (Excel/CSV/PDF) y borrador, gestión de políticas, asistente Configurador y publicar/pausar. Se fueron también `services/ia/{configurador,importador,importador-pdf}`, `models/catalogo/borrador`, `/api/panel/qr`, el permiso `config` y sus pruebas.
+NO se tocó la base: los datos ya guardados siguen y la API v1 los sigue leyendo. Hoy NO hay pantalla para cambiarlos, y un negocio recién registrado no tiene cómo configurar horario, QR ni entrega (los productos se cargan uno a uno en `/panel/catalogo`). Lo que abajo hable de esas funciones es historial.
+
+## HECHO 2026-12-13: `/panel/configuracion` (reemplaza a «Mi negocio»)
+Cuatro bloques: Negocio (nombre, rubro, ciudad, horario, dirección), Cobro (QR/efectivo), Entrega (delivery sí/no, sin zonas) y Políticas (solo texto; borrador → publicar).
+Escritor único: `models/negocio.ts` (configuración) y `models/conocimiento.ts` (políticas); acciones en `controllers/configuracion.ts`. Sin carga masiva, citas, asistente ni publicar.
+`informacionNegocio` manda `rubro` y `delivery`; el agente (repo aparte) los usa. ARM y agente deben actualizarse juntos (el agente rechaza campos desconocidos).
+
+## DECISIÓN 2026-12-13: SE BORRÓ LA AGENDA
+Sin `models/agenda.ts`, `prueba:agenda` ni la cola de citas del panel. La base no se tocó (tabla `citas` y motivo `confirmar_cita` siguen). Lo que abajo hable de citas es historial.
+
 ## ESTADO ACTUAL DEL ARM — Módulos F0–F5 completados (2026-12-10)
 Plan completo: `docs/plan-modulos-arm.md`. Arquitectura MVC con 4 módulos de dominio en `arm/src/models/`:
 - `models/catalogo/` (puerta única `index.ts`): definiciones de productos, categorías, variantes, fotos, borrador y validaciones unificadas; nunca escribe stock.
@@ -20,6 +32,17 @@ Plan completo: `docs/plan-modulos-arm.md`. Arquitectura MVC con 4 módulos de do
 - `casos-de-uso/alta-producto.ts`: orquesta alta y publicación de borrador entre Catálogo e Inventario.
 - `controllers/consultas.ts` y `controllers/panel.ts`: todas las páginas (`app/`) y vistas (`views/`) pasan por `controllers/` sin importar `drizzle-orm` ni `models/db`. Pantallas nuevas: `/panel/ventas` y «+ Nuevo pedido» en `/panel/pedidos`.
 - Verificación estricta: `npm run prueba:modulos` exige las 7 reglas (dependencias `ventas → pedidos → inventario → catalogo`, puerta única, 4 escritores únicos y presentación sin BD), `npm run pruebas` corre 23 suites, `npx tsc --noEmit` y `npm run build` en verde.
+
+## DECISIÓN 2026-12-10: INTEGRACIÓN CON AGENTE PYTHON (`larzekao9/Agente`)
+- Plan completo: `docs/plan-integracion-agente-arm.md`.
+- El agente de WhatsApp es el repo independiente `larzekao9/Agente` (Python, FastAPI + LangGraph + Kapso, base propia `nova_whatsapp` con pgvector). El Nova en TypeScript borrado el 2026-12-09 no se recupera.
+- La comunicación será exclusivamente por API HTTP v1 del ARM (contrato generado con JSON Schema desde zod, idempotencia obligatoria en escrituras, credenciales por negocio, eventos firmados por outbox). El ARM sigue sin importar nada del agente.
+- Fase 0 completada (2026-12-10): diagnóstico en verde (`ruff`, `mypy`, 104/104 `pytest`, `verify_phase0.py` OK, sin secretos expuestos en el repo público) y lista de huecos levantada; D1 y D3–D6 aprobadas.
+- Fase 1 completada (2026-12-10): API HTTP v1 del ARM (`/api/arm/v1/[operacion]` → `controllers/api-arm.ts`, `models/api-arm.ts`, `models/pedidos/estado.ts`), 11 operaciones permitidas y 404 para prohibidas, credenciales por negocio (`credenciales_api_arm`), idempotencia 24 h en escrituras (`idempotencia_arm`), motivo `atencion_cliente` + `detalle` en `tareas_humanas` (migración `0024_api_arm_v1.sql`), límite de tasa por credencial, auditoría sin PII, JSON Schema exportado (`npm run contrato:schema` → `packages/contrato/dist/`), `prueba:api-arm` y `prueba:frontera` en verde.
+- Fase 2 completada (2026-12-10, en repo `larzekao9/Agente`): modelos Pydantic v2 generados desde `contracts/arm-api-v1.schema.json` (`src/nova/arm/schemas.py`), adaptador HTTP `ArmOrderSystem` (`src/nova/arm/client.py`, timeouts, reintentos solo en lecturas, `Idempotency-Key` derivada del ID de mensaje de Kapso + paso), herramientas conectadas al ARM (`src/nova/execution/arm_tools.py`), retiro de tablas locales de comercio (`009_retire_local_commerce.py`), retiro de `orders_service`, `payments_service`, `panel_router` y `calcular_envio`, `output_verifier` adaptado a Bs y códigos `P-XXXX`, mensaje neutro ante ARM caído, `ruff`/`mypy` + 110/110 `pytest` + E2E en vivo contra ARM real en verde.
+- Corrección (2026-12-10): la Fase 2 solo estaba completa a nivel de herramientas; los especialistas del grafo no las usaban. Se cerró con el nodo `commerce` (flujo determinista por código: `src/nova/execution/commerce_flow.py` y `postsale_flow.py`), porque el modelo local (Qwen3 8B) no hace tool-calling.
+- Fase 3 completada (2026-12-10): ARM emite eventos firmados (`eventos_salida`, `models/eventos-salida.ts`, `/panel/eventos`, `npm run eventos:destino` / `eventos:enviar`); el agente los recibe en `POST /arm/events`. Probado en vivo ARM→agente. Envío real a WhatsApp pendiente (Fase 5).
+- Fase 4 parcial (2026-12-10): cancelar, devolver, delivery tras el pago, políticas y escalamiento por código, probados en vivo. Faltan audio/imágenes en el grafo, silencio tras escalar, 64 evals contra el ARM real y el bucle real de Kapso (Fase 5). Todo sin commit en ambos repos.
 
 ## Qué es
 Nova es un agente de IA que atiende y vende por WhatsApp para negocios (canal: Kapso).

@@ -12,13 +12,13 @@ ventas ──► pedidos ──► inventario ──► catalogo
               └──► pagos, clientes (apoyo)
 ```
 
-- **`arm/src/models/catalogo/`**: productos, categorías, variantes, fotos, importación (Excel/CSV/PDF) y borrador de catálogo. Nunca modifica stock.
+- **`arm/src/models/catalogo/`**: productos, categorías, variantes, y fotos. Nunca modifica stock.
 - **`arm/src/models/inventario/`**: único dueño de `productos.stock`, `productos.stock_minimo` y `movimientos_stock` (`reservar`, `liberar`, `descontar`, `reponer`, `ajustar`, `cargarInicial`, `fijarMinimo`, alertas de stock bajo). Respeta la configuración de cada negocio sobre si lleva o no control de stock.
 - **`arm/src/models/pedidos/`**: único dueño de pedidos, tres carriles de estado (`pedido_estado`, `pago_estado`, `entrega_estado`), `transicionarPedido`, cotizaciones de delivery, envíos parciales, devoluciones, reembolsos e historial. Soporta creación manual desde el panel y cliente genérico «mostrador».
 - **`arm/src/models/ventas/`**: único libro de ventas (`ventas`, `venta_items`, `contadores_venta`). Cubre ventas de mostrador (`efectivo`, `qr`, `transferencia`), descuentos con motivo obligatorio y auditoría, registro automático al aprobar el pago de un pedido, anulación con reposición de stock y reportes (vendido, reembolsado y neto) con zona horaria por negocio.
-- **`arm/src/casos-de-uso/`**: flujos que coordinan varios módulos (p. ej. alta de producto y publicación de borrador con carga inicial de stock).
+- **`arm/src/casos-de-uso/`**: flujos que coordinan varios módulos (p. ej. alta de producto con carga inicial de stock).
 - **`arm/src/controllers/`**: sesión firmada, permisos por rol (`dueno`, `admin`, `vendedor`), consultas y acciones del panel. Las vistas y páginas no consultan la base de datos directamente.
-- **`arm/src/services/ia/`**: asistentes opcionales del panel (consultas, configurador de negocio e importador de PDF) usando Ollama local.
+- **`arm/src/services/ia/`**: asistente opcional de consultas del panel, usando Ollama local.
 
 Las reglas de dependencia, puerta única (`index.ts`), escritores únicos por tabla y separación de vistas se verifican automáticamente con `npm run prueba:modulos`.
 
@@ -33,20 +33,20 @@ Más detalle técnico y diagramas en:
 arm/
   drizzle/              migraciones SQL (PostgreSQL)
   src/
-    app/                rutas de Next.js (panel, alta, configuración y API interna)
+    app/                rutas de Next.js (panel, alta y API interna)
     casos-de-uso/       orquestación entre módulos
     controllers/        sesión, permisos, consultas y acciones del panel
     models/
-      catalogo/         catálogo, categorías, variantes, fotos e importación
+      catalogo/         catálogo, categorías, variantes y fotos
       inventario/       stock, reservas y movimientos
       pedidos/          pedidos, estados, entregas, envíos y devoluciones
       ventas/           libro de ventas, mostrador y reportes
       db/               esquema Drizzle, conexión y seed
-      (apoyo)           pagos, clientes, cuentas, negocio, configuración, agenda, conocimiento
-    services/ia/        asistentes del panel (configurador, consultas, importador PDF)
+      (apoyo)           pagos, clientes, cuentas, negocio, configuración, conocimiento
+    services/ia/        asistente de consultas del panel
     views/              componentes de interfaz del panel
 packages/
-  comun/                utilidades puras compartidas (fechas, imágenes, PDF, rubros, ubicación)
+  comun/                utilidades puras compartidas (fechas, imágenes, rubros, ubicación)
   contrato/             tipos y esquemas Zod compartidos
 docs/                   documentación de arquitectura, planes y diagramas SVG
 pruebas/data/           datos de arranque de ejemplo (ferretería y electro)
@@ -59,9 +59,9 @@ scripts/                suites de prueba y scripts de utilidad
 |---|---|---|
 | `/` | Público | Página de inicio y planes |
 | `/registro` | Público | Alta de un nuevo negocio y cuenta de dueño |
-| `/mi-negocio` | Dueño | Configuración del negocio: datos, horario, ubicación, catálogo, pagos y entrega |
 | `/panel` | Dueño / equipo | Bandeja principal: comprobantes por validar, tareas humanas y actividad en vivo |
-| `/panel/catalogo` | Dueño / equipo | Gestión de productos, categorías, variantes, fotos e importación |
+| `/panel/configuracion` | Dueño | Negocio, cobro, entrega y políticas |
+| `/panel/catalogo` | Dueño / equipo | Gestión de productos, categorías, variantes y fotos |
 | `/panel/inventario` | Dueño / equipo | Stock actual, ajustes, mínimos, alertas y libro de movimientos |
 | `/panel/pedidos` | Dueño / equipo | Listado de pedidos y creación manual («+ Nuevo pedido») |
 | `/panel/pedidos/[codigo]` | Dueño / equipo | Detalle del pedido, pagos, envíos, delivery y devoluciones |
@@ -86,7 +86,7 @@ scripts/                suites de prueba y scripts de utilidad
 
 Todas las tablas de negocio llevan `tenant_id` y las migraciones están en `arm/drizzle/`:
 
-- **Negocio y acceso**: `negocios`, `cuentas`, `auditoria`, `documentos`, `fuentes_conocimiento`, `fragmentos`, `tareas_humanas`, `citas`.
+- **Negocio y acceso**: `negocios`, `cuentas`, `auditoria`, `documentos`, `fuentes_conocimiento`, `fragmentos`, `tareas_humanas`, `citas` (sin uso).
 - **Catálogo e inventario**: `categorias`, `productos`, `variantes`, `imagenes_producto`, `catalogo_borrador`, `movimientos_stock`.
 - **Clientes y pedidos**: `clientes`, `direcciones`, `zonas_envio`, `contadores_pedido`, `pedidos`, `pedido_items`, `historial_pedido`, `cotizaciones_envio`, `envios`, `envio_lineas`, `comprobantes`, `devoluciones`, `devolucion_lineas`, `reembolsos`.
 - **Ventas**: `contadores_venta`, `ventas`, `venta_items`.
@@ -122,6 +122,6 @@ Los secretos van únicamente en `.env.local` (ignorado por git).
 |---|---|
 | `npm run verificar` | Verificación completa (tipos TypeScript + suites de prueba) |
 | `npm run verificar:rapido` | Tipos y suites sin modelo |
-| `npm run pruebas` | Las 23 suites del ARM (arquitectura de módulos, catálogo, inventario, pedidos, ventas, pagos, entregas, delivery, fotos, cuentas, roles, importador, PDF, agenda, etc.) |
+| `npm run pruebas` | Las suites del ARM (arquitectura de módulos, catálogo, inventario, pedidos, ventas, pagos, entregas, delivery, fotos, cuentas, roles, etc.) |
 | `npm run prueba:modulos` | Reglas de arquitectura (dependencias, puerta única, escritores únicos y separación de vistas) |
 | `npm run build` | Compilación de producción de Next.js |
