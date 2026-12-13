@@ -21,9 +21,9 @@ export async function sesionConPermiso(accion: Accion): Promise<Sesion> {
   return s;
 }
 
-export type Seccion = "pendientes" | "pedidos" | "ventas" | "catalogo" | "inventario" | "clientes" | "resumen" | "asistente";
+export type Seccion = "pendientes" | "pedidos" | "ventas" | "catalogo" | "inventario" | "clientes" | "resumen" | "asistente" | "eventos" | "configuracion";
 
-function Icono({ nombre }: { nombre: Seccion | "config" | "probar" | "salir" }) {
+function Icono({ nombre }: { nombre: Seccion | "probar" | "salir" }) {
   const cls = "h-4 w-4 shrink-0";
   switch (nombre) {
     case "pendientes":
@@ -62,6 +62,13 @@ function Icono({ nombre }: { nombre: Seccion | "config" | "probar" | "salir" }) 
           <path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12" />
         </svg>
       );
+    case "eventos":
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M22 2L11 13" />
+          <path d="M22 2l-7 20-4-9-9-4 20-7z" />
+        </svg>
+      );
     case "clientes":
       return (
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -82,11 +89,13 @@ function Icono({ nombre }: { nombre: Seccion | "config" | "probar" | "salir" }) 
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         </svg>
       );
-    case "config":
+    case "configuracion":
       return (
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          <path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0" />
+          <circle cx="16" cy="6" r="2" />
+          <circle cx="8" cy="12" r="2" />
+          <circle cx="18" cy="18" r="2" />
         </svg>
       );
     case "probar":
@@ -131,11 +140,6 @@ export function MenuPanel({ activa, rol }: { activa: Seccion; rol: string }) {
           {s.texto}
         </Link>
       ))}
-      {puede(rol, "config") && (
-        <Link href="/mi-negocio" className="ml-auto rounded-lg border border-[var(--arm-border)] bg-white px-3 py-1.5 text-[#111917] hover:bg-[#eef1ef]">
-          Configurar negocio
-        </Link>
-      )}
     </nav>
   );
 }
@@ -186,8 +190,12 @@ export async function MarcoPanel({
       items: [
         { clave: "resumen", href: "/panel/resumen", texto: "Resumen de ventas" },
         { clave: "asistente", href: "/panel/asistente", texto: "Consultar datos" },
+        { clave: "eventos", href: "/panel/eventos", texto: "Avisos al agente" },
       ],
     },
+    ...(puede(sesion.rol, "config")
+      ? [{ etiqueta: "Mi negocio", items: [{ clave: "configuracion" as const, href: "/panel/configuracion", texto: "Configuración" }] }]
+      : []),
   ];
 
   const todosItems = grupos.flatMap((g) => g.items);
@@ -199,14 +207,6 @@ export async function MarcoPanel({
         <div className="border-b border-[var(--arm-border)] px-5 py-4">
           <div className="flex items-center justify-between gap-2">
             <span className="rounded bg-[#0b5d4b] px-2 py-0.5 font-mono text-[11px] font-semibold tracking-tight text-white">ARM</span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                info.publicado ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${info.publicado ? "bg-emerald-600" : "bg-amber-500"}`} />
-              {info.publicado ? "Negocio publicado" : "En preparación"}
-            </span>
           </div>
           <p className="mt-2 truncate text-base font-semibold text-[#111917]" title={info.nombreNegocio}>
             {info.nombreNegocio}
@@ -258,17 +258,6 @@ export async function MarcoPanel({
         </nav>
 
         <div className="space-y-1 border-t border-[var(--arm-border)] p-3 text-sm">
-          {puede(sesion.rol, "config") && (
-            <>
-              <Link
-                href="/mi-negocio"
-                className="flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 font-medium text-[#2c3834] transition-colors hover:bg-[#f2f5f3]"
-              >
-                <Icono nombre="config" />
-                <span>Configurar negocio</span>
-              </Link>
-            </>
-          )}
           <form action={salir}>
             <button
               type="submit"
@@ -292,11 +281,6 @@ export async function MarcoPanel({
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {puede(sesion.rol, "config") && (
-                <Link href="/mi-negocio" className="rounded-lg border border-[var(--arm-border)] px-2.5 py-1.5 text-xs font-medium">
-                  Configurar
-                </Link>
-              )}
               <form action={salir}>
                 <button type="submit" className="rounded-lg border border-[var(--arm-border)] px-2.5 py-1.5 text-xs font-medium text-red-700">
                   Salir

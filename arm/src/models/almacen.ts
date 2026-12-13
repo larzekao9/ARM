@@ -36,16 +36,6 @@ export function leerImagenPrivada(ref: string): Buffer {
   return readFileSync(destino);
 }
 
-/** Guarda un archivo cualquiera (ya validado por quien llama) en local/storage/<carpeta>/<tenant>/ con nombre aleatorio. */
-export function guardarArchivoPrivado(tenantId: string, carpeta: "catalogos" | "conocimiento" | "audios", bytes: Buffer, ext: "csv" | "xlsx" | "pdf" | "ogg" | "mp3" | "m4a" | "wav" | "webm"): string {
-  if (!/^[a-z0-9_-]+$/i.test(tenantId)) throw new ImagenInvalida("tenantId inválido");
-  const ref = `${carpeta}/${tenantId}/${randomUUID()}.${ext}`;
-  const destino = path.join(raizStorage(), ref);
-  mkdirSync(path.dirname(destino), { recursive: true });
-  writeFileSync(destino, bytes, { mode: 0o600 });
-  return ref;
-}
-
 // ---------- Fotos de producto (se muestran al público, a diferencia de los comprobantes) ----------
 
 const MAX_BYTES_FOTO = 5 * 1024 * 1024;

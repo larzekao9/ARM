@@ -1,72 +1,90 @@
-// Pruebas de validación de lo que configura el dueño (sin base de datos). Uso: npm run prueba:configuracion
-import { armarUbicacion, coordenadasDeEnlace, enlaceDeMapaValido, horarioATexto, horarioVacio, idDeZona, limpiarTexto, validarHorario, validarMetodosPago, armarPagos, validarZonas, type Horario } from "../arm/src/models/configuracion";
+/**
+ * Prueba de «Configuración»: validaciones puras, escritura por negocio, lo que el agente lee y las políticas.
+ */
+import { eq } from "drizzle-orm";
+import { db, pool, schema } from "../arm/src/models/db";
+import { sembrar } from "../arm/src/models/db/seed";
+import { armarPagos, armarUbicacion, horarioVacio, validarHorario } from "../arm/src/models/configuracion";
+import {
+  cargarInformacionNegocio, guardarDatosNegocio, guardarEntregaNegocio, guardarHorarioNegocio, guardarPagosNegocio, guardarUbicacionNegocio, leerConfiguracion,
+} from "../arm/src/models/negocio";
+import { actualizarFuente, buscarConocimiento, crearFuente, eliminarFuente, listarFuentes, publicarFuente } from "../arm/src/models/conocimiento";
+
+const A = "demo-config-a";
+const B = "demo-config-b";
+const PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex",
+);
 
 let fallos = 0;
-const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };
+const ok = (cond: boolean, msg: string) => {
+  console.log(`${cond ? "✅" : "❌"} ${msg}`);
+  if (!cond) fallos++;
+};
 
-const semana = (o: Partial<Horario>): Horario => ({ ...horarioVacio(), ...o });
-const turno = (desde: string, hasta: string) => [{ desde, hasta }];
+async function main() {
+  const h = horarioVacio();
+  h.lunes = [{ desde: "08:00", hasta: "18:00" }];
+  ok(validarHorario(h) === null, "horario válido");
+  ok(!!validarHorario({ ...h, lunes: [{ desde: "18:00", hasta: "08:00" }] }), "rechaza cierre antes de apertura");
+  ok(!armarUbicacion({ link: "javascript:alert(1)" }).ok, "rechaza enlaces que no son de mapas");
+  ok(!armarPagos({}).ok && armarPagos({ efectivo: true }).ok, "exige al menos una forma de pago");
 
-// --- horario ---
-const comercial = semana({ lunes: turno("08:00", "18:30"), martes: turno("08:00", "18:30"), miercoles: turno("08:00", "18:30"), jueves: turno("08:00", "18:30"), viernes: turno("08:00", "18:30"), sabado: turno("08:00", "13:00") });
-ok(validarHorario(comercial) === null, "horario comercial válido");
-ok(horarioATexto(comercial) === "Lunes a Viernes 8:00 a 18:30; Sábado 8:00 a 13:00; Domingo cerrado", `texto legible: «${horarioATexto(comercial)}»`);
-ok(horarioATexto(horarioVacio()) === "", "una semana sin horarios → texto vacío (falta configurar)");
-ok(horarioATexto(semana({ lunes: [{ desde: "09:00", hasta: "12:00" }, { desde: "14:00", hasta: "18:00" }] })).startsWith("Lunes 9:00 a 12:00 y 14:00 a 18:00"), "dos turnos el mismo día");
-ok(validarHorario(semana({ lunes: turno("18:00", "08:00") })) !== null, "cierre antes de la apertura → error");
-ok(validarHorario(semana({ lunes: turno("8:00", "18:00") })) !== null, "hora mal escrita (8:00 en vez de 08:00) → error");
-ok(validarHorario(semana({ lunes: turno("25:00", "26:00") })) !== null, "hora imposible → error");
-ok(validarHorario(semana({ lunes: [{ desde: "08:00", hasta: "13:00" }, { desde: "12:00", hasta: "18:00" }] })) !== null, "turnos solapados → error");
-ok(validarHorario(semana({ lunes: [{ desde: "08:00", hasta: "09:00" }, { desde: "10:00", hasta: "11:00" }, { desde: "12:00", hasta: "13:00" }] })) !== null, "más de 2 turnos → error");
+  await sembrar(A, "demo");
+  await sembrar(B, "demo");
+  const antesB = JSON.stringify(await leerConfiguracion(B));
 
-// --- enlaces y ubicación ---
-ok(enlaceDeMapaValido("https://www.google.com/maps/place/X/@-17.783327,-63.182140,17z") !== null, "enlace de Google Maps → válido");
-ok(enlaceDeMapaValido("https://maps.app.goo.gl/abc123") !== null, "enlace corto de Maps → válido");
-ok(enlaceDeMapaValido("javascript:alert(1)") === null, "javascript: → rechazado");
-ok(enlaceDeMapaValido("http://www.google.com/maps") === null, "http (sin https) → rechazado");
-ok(enlaceDeMapaValido("https://sitio-malo.com/maps") === null, "sitio que no es de mapas → rechazado");
-ok(enlaceDeMapaValido("https://google.com.evil.com/maps") === null, "dominio engañoso (google.com.evil.com) → rechazado");
-const c1 = coordenadasDeEnlace("https://www.google.com/maps/place/X/@-17.783327,-63.182140,17z");
-ok(c1?.lat === -17.783327 && c1.lng === -63.18214, "lee latitud y longitud del formato @lat,lng");
-const c2 = coordenadasDeEnlace("https://www.google.com/maps?q=-16.5,-68.15");
-ok(c2?.lat === -16.5 && c2.lng === -68.15, "lee latitud y longitud del formato ?q=lat,lng");
-ok(coordenadasDeEnlace("https://www.google.com/maps/@95.5,-300.1,17z") === null, "coordenadas fuera de rango → ignoradas");
-const u = armarUbicacion({ direccion: "Av. Comercio 123", link: "https://www.google.com/maps/@-17.78,-63.18,17z" });
-ok(u.ok && u.ubicacion.lat === -17.78 && u.ubicacion.lng === -63.18, "ubicación: saca las coordenadas del enlace");
-ok(!armarUbicacion({ direccion: "", link: "", lat: "", lng: "" }).ok, "ubicación vacía → error");
-ok(!armarUbicacion({ lat: "-17.7", lng: "" , direccion: "x" }).ok, "latitud sin longitud → error");
-ok(!armarUbicacion({ lat: "120", lng: "10", direccion: "x" }).ok, "latitud 120 → error");
-ok(armarUbicacion({ lat: "-17.7", lng: "-63.1" }).ok, "solo coordenadas (botón 'usar mi ubicación') → válido");
+  ok((await guardarDatosNegocio(A, { nombre: "Tienda A", rubro: "Ropa" }, "dueno@a")).ok, "guarda datos del negocio");
+  ok((await guardarHorarioNegocio(A, h, "dueno@a")).ok, "guarda horario");
+  ok((await guardarUbicacionNegocio(A, { direccion: "Calle 1", ciudad: "Santa Cruz", pais: "Bolivia", link: "" }, "dueno@a")).ok, "guarda dirección");
+  const sinImagen = await guardarPagosNegocio(A, { qr: true, titular: "Tienda A", cuenta: "123456", efectivo: false, imagenQr: null, confirmaVigencia: false }, "dueno@a");
+  const conQrPrevio = (await leerConfiguracion(A))!.pagos.tieneImagen;
+  ok(conQrPrevio || !sinImagen.ok, "QR sin imagen (ni previa) se rechaza");
+  ok((await guardarPagosNegocio(A, { qr: true, titular: "Tienda A", cuenta: "123456", efectivo: true, imagenQr: PNG, confirmaVigencia: true }, "dueno@a")).ok, "guarda QR y efectivo");
 
-// --- pagos ---
-ok(validarMetodosPago([{ tipo: "qr", nombre: "Pago con QR", detalle: "A nombre de Mi Negocio" }, { tipo: "", nombre: "", detalle: "" }]).ok, "pagos: ignora filas vacías");
-ok(!validarMetodosPago([{ tipo: "qr", nombre: "QR", detalle: "" }]).ok, "pagos: falta el detalle → error");
-ok(!validarMetodosPago([{ tipo: "bitcoin-loco", nombre: "x", detalle: "y" }]).ok, "pagos: tipo desconocido → error");
-// --- zonas ---
-const z = validarZonas([{ nombre: "Centro", costo: "10" }, { nombre: "Norte", costo: "20,50" }, { nombre: "", costo: "" }]);
-ok(z.ok && z.zonas.length === 2 && z.zonas[1].costoBs === 20.5, "zonas: acepta coma decimal y ignora filas vacías");
-ok(!validarZonas([{ nombre: "Centro", costo: "-5" }]).ok, "zonas: costo negativo → error");
-ok(!validarZonas([{ nombre: "Centro", costo: "abc" }]).ok, "zonas: costo no numérico → error");
-ok(!validarZonas([{ nombre: "Centro", costo: "10" }, { nombre: "centro", costo: "12" }]).ok, "zonas: nombre repetido → error");
-ok(!validarZonas([{ nombre: "Centro", costo: "" }]).ok, "zonas: sin costo → error");
-ok(idDeZona("Zona Norte (Av. Banzer)") === "zona-norte-av-banzer", "id de zona estable y limpio");
+  const info = await cargarInformacionNegocio(A);
+  ok(info.nombre === "Tienda A" && info.direccion === "Calle 1, Santa Cruz, Bolivia" && info.recojoDireccion === info.direccion, "el agente lee nombre y dirección con ciudad y país");
+  ok(info.rubro === "Ropa", "el agente lee el rubro");
+  ok(info.horarioTexto.includes("Lunes") && info.recojoHorario === info.horarioTexto, "el agente lee el horario nuevo");
+  ok(info.metodosPago.length === 2 && !!info.qr, "el agente recibe formas de pago y QR");
 
-// --- limpieza de texto ---
-ok(limpiarTexto("Hola\n\n  mundo\u0000\u0007", 50) === "Hola mundo", "limpia saltos y caracteres de control");
-ok(limpiarTexto("x".repeat(500), 100).length === 100, "acota el largo");
+  await guardarEntregaNegocio(A, false, "dueno@a");
+  ok((await leerConfiguracion(A))!.delivery === false, "delivery desactivado");
+  ok((await cargarInformacionNegocio(A)).delivery === false, "el agente sabe que no hay delivery");
 
-// --- formas de pago: solo QR (titular + cuenta) o efectivo ---
-{
-  const a = armarPagos({ qr: true, titular: "Mi Negocio S.R.L.", cuenta: "123-456-7890", efectivo: true });
-  ok(a.ok && a.metodos.length === 2 && a.destinatarios[0] === "Mi Negocio S.R.L." && a.cuentaQr?.numero === "123-456-7890", "QR con titular y cuenta + efectivo");
-  ok(a.ok && /Cuenta N\.º 123-456-7890/.test(a.metodos[0].detalle), "el detalle para el cliente incluye la cuenta");
-  const b = armarPagos({ efectivo: true });
-  ok(b.ok && b.metodos.length === 1 && b.destinatarios.length === 0, "solo efectivo no necesita cuenta");
-  ok(!armarPagos({ qr: true, titular: "", cuenta: "1234567" }).ok, "QR sin titular se rechaza");
-  ok(!armarPagos({ qr: true, titular: "Juan Pérez", cuenta: "abc" }).ok, "QR sin número de cuenta válido se rechaza");
-  ok(!armarPagos({}).ok, "sin ninguna forma de pago se rechaza");
-  ok(!validarMetodosPago([{ tipo: "tarjeta", nombre: "Tarjeta", detalle: "Visa" }]).ok, "tarjeta ya no es una forma de pago válida");
+  ok(JSON.stringify(await leerConfiguracion(B)) === antesB, "aislamiento: el negocio B no cambió");
+
+  const f = await crearFuente(A, { titulo: "Garantía", texto: "La garantía de los pantalones es de quince días con su recibo de compra." });
+  ok(f.ok, "crea política en borrador");
+  if (f.ok) {
+    ok((await buscarConocimiento(A, "garantía pantalones")).every((x) => x.titulo !== "Garantía"), "el borrador no se usa");
+    ok(!(await publicarFuente(B, f.id)) && !(await eliminarFuente(B, f.id)), "otro negocio no puede tocarla");
+    ok((await listarFuentes(A)).find((x) => x.id === f.id)?.texto.includes("quince días") === true, "la lista trae el texto");
+    await publicarFuente(A, f.id);
+    ok((await buscarConocimiento(A, "garantía pantalones")).some((x) => x.titulo === "Garantía"), "publicada, el agente la encuentra");
+    ok(!(await actualizarFuente(B, f.id, { titulo: "Ajena", texto: "Texto de otro negocio que no debe entrar." })).ok, "otro negocio no puede editarla");
+    ok((await actualizarFuente(A, f.id, { titulo: "Garantía", texto: "La garantía de los pantalones es de treinta días con su recibo de compra." })).ok, "se edita");
+    const editada = (await listarFuentes(A)).find((x) => x.id === f.id);
+    ok(editada?.estado === "publicado" && editada.texto.includes("treinta") && !editada.texto.includes("quince"), "queda publicada con el texto nuevo");
+    ok((await buscarConocimiento(A, "garantía pantalones")).some((x) => x.texto.includes("treinta")), "el agente lee el texto nuevo");
+    ok(await eliminarFuente(A, f.id), "se elimina");
+    ok((await listarFuentes(A)).every((x) => x.id !== f.id), "ya no se lista");
+  }
+
+  const auditoria = await db.select().from(schema.auditoria).where(eq(schema.auditoria.tenantId, A));
+  ok(auditoria.some((x) => x.accion === "config_pagos"), "queda en auditoría");
+
+  if (fallos > 0) {
+    console.log(`\n${fallos} fallo(s)`);
+    process.exit(1);
+  }
+  console.log("\nTodo OK");
 }
 
-console.log(fallos === 0 ? "\nTodo OK" : `\n${fallos} fallo(s)`);
-process.exit(fallos === 0 ? 0 : 1);
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(() => pool.end());

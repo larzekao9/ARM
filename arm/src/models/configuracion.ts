@@ -1,5 +1,5 @@
 /**
- * Validación y conversión de lo que el dueño configura (horario, ubicación, pagos, envíos).
+ * Validación y conversión de lo que el dueño configura (horario, ubicación y pagos).
  * Funciones PURAS, sin base de datos: así se prueban solas. Todo texto del dueño se limpia y se acota, porque
  * se usa como DATO del negocio (nunca como reglas).
  */
@@ -114,26 +114,10 @@ export function armarUbicacion(e: { direccion?: unknown; link?: unknown; lat?: u
   return { ok: true, ubicacion: { direccion, link, lat, lng } };
 }
 
-// ---------- pagos y envíos ----------
+// ---------- pagos ----------
 
 export type MetodoPago = { tipo: string; nombre: string; detalle: string };
-/** Solo se aceptan dos formas de pago: QR (se valida con titular y número de cuenta) y efectivo. */
-const TIPOS_PAGO = new Set(["qr", "efectivo"]);
-
-export function validarMetodosPago(entrada: Array<{ tipo?: unknown; nombre?: unknown; detalle?: unknown }>): { ok: true; metodos: MetodoPago[] } | { ok: false; error: string } {
-  const metodos: MetodoPago[] = [];
-  for (const e of entrada) {
-    const nombre = limpiarTexto(e.nombre, 60);
-    const detalle = limpiarTexto(e.detalle, 300);
-    if (!nombre && !detalle) continue; // fila vacía
-    const tipo = String(e.tipo ?? "otro");
-    if (!TIPOS_PAGO.has(tipo)) return { ok: false, error: "Tipo de pago no válido." };
-    if (!nombre || !detalle) return { ok: false, error: "Cada forma de pago necesita un nombre y los datos para pagar." };
-    metodos.push({ tipo, nombre, detalle });
-  }
-  if (metodos.length > 5) return { ok: false, error: "Máximo 5 formas de pago." };
-  return { ok: true, metodos };
-}
+// Formas de pago admitidas: QR (se valida con titular y número de cuenta) y efectivo.
 
 /**
  * Formas de pago del formulario: QR (con titular y número de cuenta, que sirven para validar los comprobantes) y/o efectivo.
@@ -155,30 +139,4 @@ export function armarPagos(e: { qr?: boolean; titular?: unknown; cuenta?: unknow
   if (e.efectivo) metodos.push({ tipo: "efectivo", nombre: "Efectivo", detalle: "Pago en efectivo en la tienda" });
   if (metodos.length === 0) return { ok: false, error: "Elija al menos una forma de pago: QR o efectivo." };
   return { ok: true, metodos, destinatarios: cuentaQr ? [cuentaQr.titular] : [], cuentaQr };
-}
-
-export type ZonaEntrada = { nombre: string; costoBs: number };
-
-export function validarZonas(entrada: Array<{ nombre?: unknown; costo?: unknown }>): { ok: true; zonas: ZonaEntrada[] } | { ok: false; error: string } {
-  const zonas: ZonaEntrada[] = [];
-  const vistos = new Set<string>();
-  for (const e of entrada) {
-    const nombre = limpiarTexto(e.nombre, 60);
-    const costoTxt = String(e.costo ?? "").trim().replace(",", ".");
-    if (!nombre && !costoTxt) continue;
-    const costoBs = Number(costoTxt);
-    if (nombre.length < 2) return { ok: false, error: "Cada zona necesita un nombre." };
-    if (costoTxt === "" || !Number.isFinite(costoBs) || costoBs < 0 || costoBs > 10000) return { ok: false, error: `El costo de "${nombre}" debe ser un número entre 0 y 10000.` };
-    const clave = nombre.toLowerCase();
-    if (vistos.has(clave)) return { ok: false, error: `La zona "${nombre}" está repetida.` };
-    vistos.add(clave);
-    zonas.push({ nombre, costoBs: Math.round(costoBs * 100) / 100 });
-  }
-  if (zonas.length > 20) return { ok: false, error: "Máximo 20 zonas." };
-  return { ok: true, zonas };
-}
-
-/** Identificador estable de una zona a partir de su nombre. */
-export function idDeZona(nombre: string): string {
-  return nombre.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-").slice(0, 40) || "zona";
 }

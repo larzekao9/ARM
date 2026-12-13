@@ -107,12 +107,6 @@ export function buscarEnFragmentos(fragmentos: FragmentoBuscable[], consulta: st
 
 type FuenteFila = typeof schema.fuentesConocimiento.$inferSelect;
 
-export async function listarFuentes(tenantId: string): Promise<Array<FuenteFila & { fragmentos: number }>> {
-  const fuentes = await db.select().from(schema.fuentesConocimiento).where(eq(schema.fuentesConocimiento.tenantId, tenantId)).orderBy(asc(schema.fuentesConocimiento.id));
-  const frag = await db.select({ fuenteId: schema.fragmentos.fuenteId }).from(schema.fragmentos).where(eq(schema.fragmentos.tenantId, tenantId));
-  return fuentes.map((f) => ({ ...f, fragmentos: frag.filter((x) => x.fuenteId === f.id).length }));
-}
-
 export async function crearFuente(tenantId: string, p: { titulo: string; texto: string; tipo?: "texto" | "pdf"; documentoId?: number | null }): Promise<{ ok: true; id: number; fragmentos: number } | { ok: false; error: string }> {
   const titulo = limpiarTexto(p.titulo, 80);
   if (titulo.length < 2) return { ok: false, error: "Póngale un título corto (por ejemplo «Garantías y devoluciones»)." };
@@ -132,15 +126,45 @@ export async function crearFuente(tenantId: string, p: { titulo: string; texto: 
   return { ok: true, id, fragmentos: partes.length };
 }
 
+/** Cambia título y texto. Conserva el estado: si estaba publicada, el agente usa el texto nuevo desde ya. */
+export async function actualizarFuente(tenantId: string, id: number, p: { titulo: string; texto: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const titulo = limpiarTexto(p.titulo, 80);
+  if (titulo.length < 2) return { ok: false, error: "Póngale un título corto (por ejemplo «Garantías y devoluciones»)." };
+  if (p.texto.length > MAX_CARACTERES_FUENTE) return { ok: false, error: `El texto es demasiado largo (máximo ${MAX_CARACTERES_FUENTE} caracteres). Divídalo en varios.` };
+  const partes = partirEnFragmentos(p.texto).slice(0, 200);
+  if (partes.length === 0) return { ok: false, error: "No encontré texto para guardar." };
+
+  const existe = await db.transaction(async (tx) => {
+    const r = await tx
+      .update(schema.fuentesConocimiento)
+      .set({ titulo })
+      .where(and(eq(schema.fuentesConocimiento.tenantId, tenantId), eq(schema.fuentesConocimiento.id, id)))
+      .returning({ id: schema.fuentesConocimiento.id });
+    if (r.length === 0) return false;
+    await tx.delete(schema.fragmentos).where(and(eq(schema.fragmentos.tenantId, tenantId), eq(schema.fragmentos.fuenteId, id)));
+    await tx.insert(schema.fragmentos).values(partes.map((texto, i) => ({ tenantId, fuenteId: id, orden: i, texto })));
+    await tx.insert(schema.auditoria).values({ tenantId, quien: "dueno", accion: "conocimiento_editado", entidad: "fuente", entidadId: String(id), detalle: { titulo, fragmentos: partes.length } });
+    return true;
+  });
+  return existe ? { ok: true } : { ok: false, error: "Esa política ya no existe." };
+}
+
+export async function listarFuentes(tenantId: string): Promise<Array<FuenteFila & { fragmentos: number; texto: string }>> {
+  const fuentes = await db.select().from(schema.fuentesConocimiento).where(eq(schema.fuentesConocimiento.tenantId, tenantId)).orderBy(asc(schema.fuentesConocimiento.id));
+  const frag = await db
+    .select({ fuenteId: schema.fragmentos.fuenteId, texto: schema.fragmentos.texto })
+    .from(schema.fragmentos)
+    .where(eq(schema.fragmentos.tenantId, tenantId))
+    .orderBy(asc(schema.fragmentos.orden));
+  return fuentes.map((f) => {
+    const propios = frag.filter((x) => x.fuenteId === f.id);
+    return { ...f, fragmentos: propios.length, texto: propios.map((x) => x.texto).join("\n\n") };
+  });
+}
+
 export async function publicarFuente(tenantId: string, id: number): Promise<boolean> {
   const r = await db.update(schema.fuentesConocimiento).set({ estado: "publicado" }).where(and(eq(schema.fuentesConocimiento.tenantId, tenantId), eq(schema.fuentesConocimiento.id, id))).returning({ id: schema.fuentesConocimiento.id });
   if (r.length) await db.insert(schema.auditoria).values({ tenantId, quien: "dueno", accion: "conocimiento_publicado", entidad: "fuente", entidadId: String(id) });
-  return r.length > 0;
-}
-
-export async function eliminarFuente(tenantId: string, id: number): Promise<boolean> {
-  const r = await db.delete(schema.fuentesConocimiento).where(and(eq(schema.fuentesConocimiento.tenantId, tenantId), eq(schema.fuentesConocimiento.id, id))).returning({ id: schema.fuentesConocimiento.id });
-  if (r.length) await db.insert(schema.auditoria).values({ tenantId, quien: "dueno", accion: "conocimiento_eliminado", entidad: "fuente", entidadId: String(id) });
   return r.length > 0;
 }
 
@@ -153,6 +177,12 @@ async function fragmentosPublicados(tenantId: string): Promise<FragmentoBuscable
     .where(and(eq(schema.fragmentos.tenantId, tenantId), eq(schema.fuentesConocimiento.tenantId, tenantId), eq(schema.fuentesConocimiento.estado, "publicado")))
     .orderBy(asc(schema.fragmentos.fuenteId), asc(schema.fragmentos.orden));
   return filas;
+}
+
+export async function eliminarFuente(tenantId: string, id: number): Promise<boolean> {
+  const r = await db.delete(schema.fuentesConocimiento).where(and(eq(schema.fuentesConocimiento.tenantId, tenantId), eq(schema.fuentesConocimiento.id, id))).returning({ id: schema.fuentesConocimiento.id });
+  if (r.length) await db.insert(schema.auditoria).values({ tenantId, quien: "dueno", accion: "conocimiento_eliminado", entidad: "fuente", entidadId: String(id) });
+  return r.length > 0;
 }
 
 export async function buscarConocimiento(tenantId: string, consulta: string, k = 3): Promise<Hallazgo[]> {
