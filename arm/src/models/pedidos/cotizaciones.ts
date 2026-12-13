@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { redondear } from "@nova/contrato";
 import { ubicacionDeTexto } from "@nova/comun/ubicacion";
 import { db, schema } from "../db";
+import { emitirEvento } from "../eventos-salida";
 import { extraerDatosDelCliente } from "../clientes";
 import type { TxPedido } from "./historial";
 
@@ -223,6 +224,12 @@ export async function cotizarEnvioDePedido(
       entidad: "pedido",
       entidadId: codigo,
       detalle: { transportista, costoClienteBs: costoCliente, costoRealBs: costoReal },
+    });
+    await emitirEvento(tx, tenantId, {
+      tipo: "envio_cotizado",
+      pedidoCodigo: codigo,
+      resourceId: ped.resourceId,
+      datos: { transportista, costoEnvioBs: costoCliente },
     });
     return { ok: true as const, pedidoCodigo: codigo, subtotalBs: ped.subtotalBs, envioBs: costoCliente, totalBs: redondear(ped.subtotalBs + costoCliente), transportista };
   });

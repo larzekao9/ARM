@@ -10,6 +10,7 @@ import {
 } from "./pedidos";
 import { registrarVentaDePedido } from "./ventas";
 import { cargarNegocio } from "./negocio";
+import { emitirEvento } from "./eventos-salida";
 
 /**
  * Pagos. REGLA CENTRAL: un comprobante solo se REGISTRA (`registrarComprobante`).
@@ -239,6 +240,7 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
           .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, c.pedidoCodigo), eq(schema.tareasHumanas.motivo, "validar_pago"), eq(schema.tareasHumanas.estado, "abierto")));
         await abrirTareaPedirDelivery(tx, tenantId, c.resourceId, c.pedidoCodigo, "El cliente ya pagó el envío a la tienda; la tienda paga a la empresa");
         await auditar(tx, tenantId, usuario, "comprobante_envio_aprobado", id, { pedido: c.pedidoCodigo });
+        await emitirEvento(tx, tenantId, { tipo: "pago_envio_aprobado", pedidoCodigo: c.pedidoCodigo, resourceId: c.resourceId });
         return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
       }
       const nuevaEntrega = ped?.entregaEstado === "cotizado" ? ("por_preparar" as const) : undefined;
@@ -309,6 +311,12 @@ export async function rechazarComprobante(tenantId: string, id: number, usuario:
         .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
         .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, c.pedidoCodigo), eq(schema.tareasHumanas.motivo, "validar_pago"), eq(schema.tareasHumanas.estado, "abierto")));
       await auditar(tx, tenantId, usuario, "comprobante_envio_rechazado", id, { pedido: c.pedidoCodigo, motivo: motivoLimpio });
+      await emitirEvento(tx, tenantId, {
+        tipo: "pago_envio_rechazado",
+        pedidoCodigo: c.pedidoCodigo,
+        resourceId: c.resourceId,
+        datos: { motivo: motivoLimpio.slice(0, 200) },
+      });
       return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
     }
     // Si no queda otro comprobante por validar de ese pedido, pagoEstado pasa a rechazado (puede reenviar comprobante).

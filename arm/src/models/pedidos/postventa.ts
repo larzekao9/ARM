@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { redondear, type ResultadoSolicitudDevolucion } from "@nova/contrato";
 import { db, schema } from "../db";
+import { emitirEvento } from "../eventos-salida";
 import { reponer } from "../inventario";
 import { transicionarPedido } from "./estados";
 
@@ -160,6 +161,16 @@ export async function aprobarDevolucion(tenantId: string, devolucionId: number, 
       entidadId: String(devolucionId),
       detalle: { pedidoCodigo: d.pedidoCodigo },
     });
+    const [ped] = await tx
+      .select({ resourceId: schema.pedidos.resourceId })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, d.pedidoCodigo)));
+    await emitirEvento(tx, tenantId, {
+      tipo: "devolucion_aprobada",
+      pedidoCodigo: d.pedidoCodigo,
+      resourceId: ped?.resourceId ?? null,
+      datos: { devolucionId },
+    });
     return { ok: true as const, devolucionId, estado: "aprobada" };
   });
 }
@@ -200,6 +211,16 @@ export async function rechazarDevolucion(tenantId: string, devolucionId: number,
       entidad: "devolucion",
       entidadId: String(devolucionId),
       detalle: { pedidoCodigo: d.pedidoCodigo, motivo: motivoLimpio },
+    });
+    const [ped] = await tx
+      .select({ resourceId: schema.pedidos.resourceId })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, d.pedidoCodigo)));
+    await emitirEvento(tx, tenantId, {
+      tipo: "devolucion_rechazada",
+      pedidoCodigo: d.pedidoCodigo,
+      resourceId: ped?.resourceId ?? null,
+      datos: { devolucionId, motivo: motivoLimpio.slice(0, 200) },
     });
     return { ok: true as const, devolucionId, estado: "rechazada" };
   });

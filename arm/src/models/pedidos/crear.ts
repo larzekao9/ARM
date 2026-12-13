@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { emitirEvento } from "../eventos-salida";
 import {
   PedidoInvalido,
   hayControlDeStock,
@@ -34,8 +35,8 @@ type EntradaCalculo = {
   deliveryExterno?: boolean;
 };
 
-async function calcular(tenantId: string, entrada: EntradaCalculo) {
-  const [catalogo, tarifas, negocio] = await Promise.all([leerCatalogo(tenantId), leerTarifas(tenantId), cargarNegocio(tenantId)]);
+async function calcular(tenantId: string, entrada: EntradaCalculo, opciones: { soloVisibles?: boolean } = {}) {
+  const [catalogo, tarifas, negocio] = await Promise.all([leerCatalogo(tenantId, opciones), leerTarifas(tenantId), cargarNegocio(tenantId)]);
   const errores: string[] = [];
   const lineas: ItemPedido[] = [];
   if (!entrada.items.length) {
@@ -79,7 +80,7 @@ async function calcular(tenantId: string, entrada: EntradaCalculo) {
 }
 
 export async function cotizarCarritoDe(tenantId: string, entrada: EntradaCotizarCarrito): Promise<Cotizacion> {
-  const r = await calcular(tenantId, entrada);
+  const r = await calcular(tenantId, entrada, { soloVisibles: true });
   if (r.errores.length) return { ok: false, errores: r.errores };
   if (r.envioPorCotizar) {
     return { ok: true, subtotal_bs: r.subtotal, envio_bs: null, total_bs: r.subtotal, zona: null, moneda: r.moneda, envioPorCotizar: true };
@@ -254,7 +255,7 @@ export async function crearPedidoDe(tenantId: string, entrada: EntradaCrearPedid
     entrega: entrada.tipoEntrega,
     zona: entrada.zona,
     deliveryExterno: entrada.deliveryExterno,
-  });
+  }, { soloVisibles: true });
   if (r.errores.length) throw new PedidoInvalido(r.errores);
   return guardarPedido(tenantId, {
     resourceId: entrada.resourceId,
@@ -392,7 +393,17 @@ export async function cancelarPedido(
         resourceId: ped.resourceId ?? "sin-cliente",
         motivo: "devolucion",
         pedidoCodigo: codigo,
-        resumen: `Pedido ${codigo} cancelado por el cliente con un comprobante por validar: revisar si hubo un pago que reembolsar.`,
+        resumen: `Pedido ${codigo} cancelado ${p.resourceId ? "por el cliente" : "por el negocio"} con un comprobante por validar: revisar si hubo un pago que reembolsar.`,
+      });
+    }
+
+    // Solo si lo canceló el negocio: el cliente que cancela ya recibe la respuesta en el chat.
+    if (!p.resourceId) {
+      await emitirEvento(tx, tenantId, {
+        tipo: "pedido_cancelado",
+        pedidoCodigo: codigo,
+        resourceId: ped.resourceId,
+        datos: { motivo: motivo.slice(0, 200), hayPago: pagoPendienteDeRevision || ped.pagoEstado === "pagado" },
       });
     }
 

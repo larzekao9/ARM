@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import type { PagoEstado, PedidoEstado } from "@nova/contrato";
 import type { EntregaEstado } from "./entregas";
 import { schema } from "../db";
+import { emitirEvento, tipoDeTransicion } from "../eventos-salida";
 import { registrarHistorial, type TxPedido } from "./historial";
 
 /**
@@ -185,6 +186,19 @@ export async function transicionarPedido(
       usuario,
       nota: h.nota,
     });
+    const tipoEvento = tipoDeTransicion(h.carril, h.estadoNuevo);
+    if (tipoEvento) {
+      await emitirEvento(tx, tenantId, {
+        tipo: tipoEvento,
+        pedidoCodigo: codigo,
+        resourceId: ped.resourceId,
+        datos: {
+          totalBs: ped.totalBs,
+          tipoEntrega: ped.tipoEntrega,
+          ...(tipoEvento === "pago_rechazado" && h.nota ? { motivo: h.nota.slice(0, 200) } : {}),
+        },
+      });
+    }
   }
 
   const despues = {
