@@ -44,6 +44,14 @@ Plan completo: `docs/plan-modulos-arm.md`. Arquitectura MVC con 4 módulos de do
 - Fase 3 completada (2026-12-10): ARM emite eventos firmados (`eventos_salida`, `models/eventos-salida.ts`, `/panel/eventos`, `npm run eventos:destino` / `eventos:enviar`); el agente los recibe en `POST /arm/events`. Probado en vivo ARM→agente. Envío real a WhatsApp pendiente (Fase 5).
 - Fase 4 parcial (2026-12-10): cancelar, devolver, delivery tras el pago, políticas y escalamiento por código, probados en vivo. Faltan audio/imágenes en el grafo, silencio tras escalar, 64 evals contra el ARM real y el bucle real de Kapso (Fase 5). Todo sin commit en ambos repos.
 
+## 2026-12-13: endurecimiento previo a producción (ver `docs/salida-a-produccion.md`)
+Agente: corrección de errores de tipeo contra el catálogo, preguntas del negocio que ya no se buscan como productos, proveedor de modelo en la nube (`MODEL_PROVIDER=hosted`), no arranca en producción sin claves, simulador solo local. ARM: cabeceras de seguridad, freno de clave por usuario, registro cerrado en producción (`REGISTRO_ABIERTO=1` lo abre).
+NO está listo para clientes reales: faltan servidor, modelo en la nube, número de Kapso, datos reales y copias de seguridad.
+
+## 2026-12-13: memoria del agente, fase 1 (ver `docs/propuesta-memoria-conversacional.md`)
+Repo del agente, rama `memoria-fase-1`: `src/nova/memory/` + migración `012` (temas, decisiones, preguntas pendientes, eventos). La memoria del tema manda sobre el estado del grafo y se guarda en la misma transacción que la respuesta.
+«No, finalmente la de 3» cambia el producto por código. Fase 2 (`topics.py`, `replies.py`): hasta 3 pedidos en pausa, se retoman con «volvamos a …», con dos candidatos pregunta, y los avisos del ARM actualizan el tema. Fase 3 (`long_term.py`, migración `013`): resumen por pedido escrito por código, al que vuelve se le recuerda lo pendiente o lo último, «lo mismo de la otra vez» lo rearma con precios de hoy, «borra mis datos» pide confirmación y la memoria vence a los 90 días (`MEMORY_RETENTION_DAYS`). Cancelar un pedido sin carrito abierto se decide por código. Fase 4: `scripts/eval_memory.py` (conversaciones etiquetadas, comparar modelos), métricas en `/ops/metrics`, tokens en las trazas; un 429 del ARM (120 consultas por minuto) ya no se toma como «no hay el producto». Pendiente: medir con el modelo de producción (métricas y modelo de producción).
+
 ## Qué es
 Nova es un agente de IA que atiende y vende por WhatsApp para negocios (canal: Kapso).
 El objetivo final es una plataforma SaaS multi-cliente: cada negocio (tenant) tiene su agente,
