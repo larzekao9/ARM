@@ -1,7 +1,7 @@
 /**
  * Prueba del módulo CATÁLOGO y casos de uso de alta/publicación (Fase 1 · plan-modulos-arm.md).
  * Comprueba:
- *  - Mismas reglas de validación (nombre, precio, categoría, mayoreo) en alta suelta, edición y borrador.
+ *  - Mismas reglas de validación (nombre, precio, categoría, mayoreo) en alta suelta y edición.
  *  - Carga inicial de stock delegada al inventario (movimiento `carga`; negocio sin stock → SIN_CONTROL_STOCK sin movimientos).
  *  - `descontinuarProducto` y `reactivarProducto` en catálogo.
  *  - Aislamiento estricto: otro negocio no ve, no edita, no descontinúa ni sube fotos sobre productos ajenos.
@@ -10,7 +10,6 @@ import { and, eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
 import {
-  agregarABorrador,
   descontinuarProducto,
   editarProducto,
   fotosDeProductos,
@@ -22,7 +21,7 @@ import {
   validarNombreProducto,
   validarPrecioBs,
 } from "../arm/src/models/catalogo";
-import { altaProducto, publicarBorrador } from "../arm/src/casos-de-uso/alta-producto";
+import { altaProducto } from "../arm/src/casos-de-uso/alta-producto";
 import { leerCatalogo, SIN_CONTROL_STOCK } from "../arm/src/models/datos";
 import { leerMovimientos } from "../arm/src/models/inventario";
 
@@ -67,15 +66,6 @@ async function main() {
 
   const movsAlta = await leerMovimientos(TA, { productoId: "CM-01" });
   ok(movsAlta.length === 1 && movsAlta[0].tipo === "carga" && movsAlta[0].cantidad === 8 && movsAlta[0].stockDespues === 8, "alta suelta registra movimiento inicial 'carga' vía inventario");
-
-  // 3) Borrador aplica las MISMAS validaciones (omite nombre <2, precio <=0 o mayoreo inválido)
-  await agregarABorrador(TA, null, [
-    { nombre: "X", categoria: "Medición", marca: "", descripcion: "", precioBs: 20, stock: 3, mayoreoDesdeUnidades: 5, avisos: [] },
-    { nombre: "Cinta métrica 5m", categoria: "Medición", marca: "Stanley", descripcion: "", precioBs: 45, stock: 12, mayoreoDesdeUnidades: 0, avisos: [] },
-    { nombre: "Escuadra metálica 30cm", categoria: "Medición", marca: "Truper", descripcion: "", precioBs: 38.5, stock: 6, mayoreoDesdeUnidades: 4, avisos: [] },
-  ]);
-  const pub = await publicarBorrador(TA, 200);
-  ok(pub.ok && pub.nuevos === 1 && pub.omitidos === 2, `publicarBorrador aplica mismas reglas: 1 válido, 2 omitidos (${JSON.stringify(pub)})`);
 
   // 4) Editar solo la categoría (antes fallaba por comprobar Object.keys antes de categoriaId)
   const edCat = await editarProducto(TA, "CM-01", { categoria: "Instrumentos Pro" }, "dueno@a");

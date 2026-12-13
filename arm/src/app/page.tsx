@@ -7,7 +7,7 @@ const PILARES = [
   [
     "1",
     "Catálogo e inventario bajo llave",
-    "Suba su lista en Excel, CSV o PDF o cargue ítems sueltos. El ARM calcula montos, reserva stock y registra cada movimiento en kardex.",
+    "Cargue sus productos en el catálogo. El ARM calcula montos, reserva stock y registra cada movimiento en kardex.",
   ],
   [
     "2",
@@ -71,7 +71,7 @@ export default function Inicio() {
               href="/registro"
               className="min-h-11 inline-flex items-center rounded-xl bg-[#0b5d4b] px-6 py-3 text-sm font-medium text-white hover:bg-[#084739]"
             >
-              Configurar mi negocio gratis
+              Crear mi negocio gratis
             </Link>
             <Link
               href="/panel/login"

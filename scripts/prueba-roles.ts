@@ -9,7 +9,7 @@ let fallos = 0;
 const ok = (c: boolean, m: string) => { console.log(`${c ? "✅" : "❌"} ${m}`); if (!c) fallos++; };
 
 async function main() {
-  const acciones: Accion[] = ["ver_panel", "pagos", "casos", "citas", "config", "inventario", "entregas", "catalogo", "pedidos"];
+  const acciones: Accion[] = ["ver_panel", "pagos", "casos", "config", "inventario", "entregas", "catalogo", "pedidos"];
   ok(acciones.every((a) => puede("dueno", a) && puede("admin", a)), "el dueño y el administrador pueden todo en el panel");
   ok(!puede("vendedor", "pagos") && !puede("vendedor", "ver_panel"), "el rol «vendedor» ya no existe: no puede nada");
   ok(!puede("hacker", "pagos") && !puede(undefined, "ver_panel") && !puede("", "casos") && !puede(null, "pagos"), "un rol desconocido o vacío no puede nada");

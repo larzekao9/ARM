@@ -30,5 +30,5 @@ export async function registrar(_: unknown, datos: FormData) {
   if (!r.ok) return { error: r.error };
 
   (await cookies()).set(COOKIE, crearToken({ usuario: String(datos.get("email")).trim().toLowerCase(), tenantId: r.tenantId, rol: "dueno" }), opcionesCookie);
-  redirect("/mi-negocio");
+  redirect("/panel");
 }

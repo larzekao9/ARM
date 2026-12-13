@@ -6,13 +6,12 @@
  * Cada acción del servidor vuelve a comprobarlo: ocultar un botón NO es seguridad.
  */
 export type Rol = "dueno" | "admin";
-export type Accion = "ver_panel" | "pagos" | "casos" | "citas" | "config" | "inventario" | "entregas" | "catalogo" | "pedidos" | "ventas";
+export type Accion = "ver_panel" | "pagos" | "casos" | "config" | "inventario" | "entregas" | "catalogo" | "pedidos" | "ventas" | "eventos";
 
 const TODO: Rol[] = ["dueno", "admin"];
 const PERMISOS: Record<Accion, Rol[]> = {
   ver_panel: TODO,
   casos: TODO,
-  citas: TODO,
   pagos: TODO,
   config: TODO,
   inventario: TODO,
@@ -20,6 +19,7 @@ const PERMISOS: Record<Accion, Rol[]> = {
   catalogo: TODO,
   pedidos: TODO,
   ventas: TODO,
+  eventos: TODO,
 };
 
 export const ROLES: Rol[] = ["dueno", "admin"];

@@ -21,7 +21,7 @@ export default function Registro(props: { searchParams: Promise<{ plan?: string 
             <span className="text-lg font-semibold tracking-tight text-[#111917]">Gestión comercial</span>
           </Link>
           <p className="mt-2 text-sm text-[var(--arm-muted)]">
-            Cree el espacio de su negocio en un minuto y configure su catálogo real.
+            Cree el espacio de su negocio en un minuto y cargue su catálogo real.
           </p>
         </div>
 
