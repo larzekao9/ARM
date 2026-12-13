@@ -1,5 +1,5 @@
 // Carga el negocio de PRUEBA «Ferretería El Tornillo Feliz» (pequeño: 20 productos, 3 zonas) con datos en TODAS las tablas
-// del ARM: cuenta del dueño, políticas, clientes, pedidos en distintos estados, pagos, envíos, devolución, cita, tarea humana, inventario.
+// del ARM: cuenta del dueño, políticas, clientes, pedidos en distintos estados, pagos, envíos, devolución, tarea humana, inventario.
 // Uso: npm run db:ferreteria-prueba   (borra y recarga los datos de ESE negocio; no toca los demás)
 import { eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
@@ -19,7 +19,6 @@ import {
   solicitarDevolucion,
 } from "../arm/src/models/pedidos";
 import { aprobarComprobante, registrarComprobante } from "../arm/src/models/pagos";
-import { agendarCita, proximasDisponibilidades } from "../arm/src/models/agenda";
 import { ajustarStock, fijarStockMinimo } from "../arm/src/models/inventario";
 import { agregarImagenProducto, crearVariante } from "../arm/src/models/catalogo";
 
@@ -36,7 +35,7 @@ async function main() {
   await db.delete(schema.documentos).where(eq(schema.documentos.tenantId, TENANT));
   await sembrar(TENANT, "demo");
 
-  // 2. Plan, horario semanal y agenda.
+  // 2. Plan, y horario semanal.
   const tramo = (d: string, h: string) => [{ desde: d, hasta: h }];
   const semana = ["lunes", "martes", "miercoles", "jueves", "viernes"].map((d) => [d, tramo("08:00", "18:30")] as const);
   const [n] = await db.select().from(schema.negocios).where(eq(schema.negocios.tenantId, TENANT));
@@ -45,7 +44,7 @@ async function main() {
     .set({
       plan: "basico",
       horario: { ...Object.fromEntries(semana), sabado: tramo("08:00", "13:00"), domingo: [] },
-      config: { ...(n.config as object), agenda: { activa: true, duracionMin: 30, capacidad: 2, anticipacionMin: 30 }, inventario: { controla_stock: true }, entrega: { delivery: true } },
+      config: { ...(n.config as object), inventario: { controla_stock: true }, entrega: { delivery: true } },
     })
     .where(eq(schema.negocios.tenantId, TENANT));
 
@@ -56,7 +55,7 @@ async function main() {
   // 4. Políticas publicadas (fuentes_conocimiento + fragmentos).
   for (const p of [
     { titulo: "Cambios y devoluciones", texto: "Se aceptan cambios dentro de los 7 días corridos desde la compra, con el producto sin uso y el comprobante. Los cortes a medida (cable, tubería, madera) no tienen cambio. Si el producto llegó dañado, avise dentro de las 48 horas y una persona del equipo resuelve." },
-    { titulo: "Envíos y recojo", texto: "Hacemos delivery en Centro (Bs 10), Zona Norte (Bs 20) y Zona Sur (Bs 20). También puede recoger en tienda sin costo. El pedido se prepara una vez validado el pago." },
+    { titulo: "Envíos y recojo", texto: "Hacemos delivery con una empresa externa. El costo se cotiza después de confirmar el pago del pedido, según la dirección; puedes pagarlo directo al repartidor o con nosotros. También puedes recoger en tienda sin costo. El pedido se prepara una vez validado el pago." },
   ]) {
     const r = await crearFuente(TENANT, p);
     if (!r.ok) throw new Error(`${p.titulo}: ${r.error}`);
@@ -129,9 +128,7 @@ async function main() {
     await registrarReembolso(TENANT, { pedidoCodigo: p6.codigo, devolucionId: sol.devolucionId, montoBs: 75, metodo: "transferencia", referencia: "REF-FT-1", usuario: DUENO });
   }
 
-  // 8. Tarea humana (mayoreo) y cita de visita.
-  const [libre] = await proximasDisponibilidades(TENANT, 1);
-  if (libre) await agendarCita(TENANT, { resourceId: cli.rosa, tipo: "visita", fecha: libre.fecha, hora: libre.horas[0] });
+  // 8. Tarea humana (mayoreo).
 
   // 9. Documento y borrador de catálogo (importador).
   const [doc] = await db.insert(schema.documentos).values({ tenantId: TENANT, nombre: "lista-precios-proveedor.xlsx", tipo: "excel", ref: "documentos/lista-precios-proveedor.xlsx", estado: "procesado", resumen: "2 productos detectados" }).returning();
