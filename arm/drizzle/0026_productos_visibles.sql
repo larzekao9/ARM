@@ -1,0 +1,1 @@
+ALTER TABLE "productos" ADD COLUMN "visible_clientes" boolean DEFAULT true NOT NULL;

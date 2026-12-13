@@ -169,6 +169,27 @@
       "when": 1796916470669,
       "tag": "0023_ventas_libro",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796948936649,
+      "tag": "0024_api_arm_v1",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796952407560,
+      "tag": "0025_eventos_salida",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797181859651,
+      "tag": "0026_productos_visibles",
+      "breakpoints": true
     }
   ]
 }

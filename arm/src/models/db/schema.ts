@@ -76,6 +76,8 @@ export const productos = pgTable(
     atributos: jsonb("atributos").notNull().default({}),
     /** false = descontinuado: ya no se ofrece ni se vende, pero los pedidos viejos que lo incluyen siguen intactos. */
     activo: boolean("activo").notNull().default(true),
+    /** false = no se muestra al cliente (agente), pero el negocio lo cuenta y lo vende en mostrador. */
+    visibleClientes: boolean("visible_clientes").notNull().default(true),
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.id] }),
@@ -275,12 +277,14 @@ export const tareasHumanas = pgTable(
     tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
     /** Cliente: en WhatsApp será el número; en el chat de prueba, la sesión. */
     resourceId: text("resource_id").notNull(),
-    /** Tipo de tarea: validar_pago, cotizar_delivery, pedir_delivery, devolucion, confirmar_cita. */
+    /** Tipo de tarea: validar_pago, cotizar_delivery, pedir_delivery, devolucion, confirmar_cita, atencion_cliente. */
     motivo: text("motivo").notNull(),
     /** Pedido asociado, si corresponde (validar_pago, cotizar_delivery, devolucion...). */
     pedidoCodigo: text("pedido_codigo"),
     /** Resumen para la persona: qué quiere el cliente y qué falta decidir. */
     resumen: text("resumen").notNull(),
+    /** Detalle adicional estructurado o extendido (p. ej. contexto en `atencion_cliente`). */
+    detalle: text("detalle"),
     estado: text("estado").notNull().default("abierto"),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
     atendidoEn: timestamp("atendido_en", { withTimezone: true }),
@@ -289,7 +293,7 @@ export const tareasHumanas = pgTable(
   (t) => [
     check(
       "tareas_humanas_motivo_valido",
-      sql`${t.motivo} in ('validar_pago','cotizar_delivery','devolucion','confirmar_cita','pedir_delivery')`,
+      sql`${t.motivo} in ('validar_pago','cotizar_delivery','devolucion','confirmar_cita','pedir_delivery','atencion_cliente')`,
     ),
     check("tareas_humanas_estado_valido", sql`${t.estado} in ('abierto','atendido')`),
     index("tareas_humanas_tenant_estado").on(t.tenantId, t.estado),
@@ -713,5 +717,106 @@ export const ventaItems = pgTable(
     foreignKey({ columns: [t.tenantId, t.ventaCodigo], foreignColumns: [ventas.tenantId, ventas.codigo] }).onDelete("cascade"),
     check("venta_items_cantidad_positiva", sql`${t.cantidad} > 0`),
     index("venta_items_venta").on(t.tenantId, t.ventaCodigo),
+  ],
+);
+
+// ---------- API del ARM v1: credenciales por negocio e idempotencia ----------
+
+/**
+ * Credenciales de servicio para clientes de la API v1 (p. ej. el agente de WhatsApp).
+ * La clave real nunca se guarda en claro: solo su hash SHA-256. Revocable por negocio.
+ */
+export const credencialesApiArm = pgTable(
+  "credenciales_api_arm",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
+    nombre: text("nombre").notNull(),
+    /** Primeros caracteres visibles de la clave (para identificarla sin exponer el secreto). */
+    prefijo: text("prefijo").notNull(),
+    claveHash: text("clave_hash").notNull(),
+    /** Alcance de la credencial (v1: `agente_v1`). */
+    alcance: text("alcance").notNull().default("agente_v1"),
+    /** Límite de llamadas por minuto para esta credencial. */
+    limitePorMinuto: integer("limite_por_minuto").notNull().default(120),
+    revocadaEn: timestamp("revocada_en", { withTimezone: true }),
+    ultimoUsoEn: timestamp("ultimo_uso_en", { withTimezone: true }),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("credenciales_api_arm_hash_unico").on(t.claveHash),
+    check("credenciales_api_arm_limite_positivo", sql`${t.limitePorMinuto} > 0`),
+    index("credenciales_api_arm_tenant").on(t.tenantId, t.revocadaEn),
+  ],
+);
+
+/**
+ * Registro de idempotencia para escrituras de la API v1 (`Idempotency-Key` obligatorio).
+ * Retención de 24 h. Misma clave + mismos parámetros → misma respuesta; distintos → 422; en curso → 409.
+ */
+export const idempotenciaArm = pgTable(
+  "idempotencia_arm",
+  {
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
+    clave: text("clave").notNull(),
+    operacion: text("operacion").notNull(),
+    hashParametros: text("hash_parametros").notNull(),
+    estado: text("estado").notNull().default("en_curso"),
+    statusHttp: integer("status_http"),
+    respuesta: jsonb("respuesta"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    expiraEn: timestamp("expira_en", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.clave, t.operacion] }),
+    check("idempotencia_arm_estado_valido", sql`${t.estado} in ('en_curso','completado')`),
+    index("idempotencia_arm_expira").on(t.expiraEn),
+  ],
+);
+
+/**
+ * Destino de los eventos firmados del ARM hacia el agente (uno por negocio).
+ * `secreto` es el secreto compartido con el receptor para firmar (HMAC-SHA256); nunca se muestra en el panel.
+ */
+export const destinosEventosArm = pgTable(
+  "destinos_eventos_arm",
+  {
+    tenantId: text("tenant_id")
+      .primaryKey()
+      .references(() => negocios.tenantId, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    secreto: text("secreto").notNull(),
+    activo: boolean("activo").notNull().default(true),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
+/**
+ * Cola de salida (outbox): cada evento se escribe en la MISMA transacción que el cambio de negocio
+ * y un proceso aparte lo entrega con reintentos. Entrega al menos una vez: el receptor deduplica por `id`
+ * (se envía como `X-Arm-Delivery-Id`).
+ */
+export const eventosSalida = pgTable(
+  "eventos_salida",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => negocios.tenantId, { onDelete: "cascade" }),
+    tipo: text("tipo").notNull(),
+    pedidoCodigo: text("pedido_codigo"),
+    resourceId: text("resource_id"),
+    datos: jsonb("datos").notNull(),
+    estado: text("estado").notNull().default("pendiente"),
+    intentos: integer("intentos").notNull().default(0),
+    proximoIntentoEn: timestamp("proximo_intento_en", { withTimezone: true }).notNull().defaultNow(),
+    ultimoError: text("ultimo_error"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    entregadoEn: timestamp("entregado_en", { withTimezone: true }),
+  },
+  (t) => [
+    check("eventos_salida_estado_valido", sql`${t.estado} in ('pendiente','entregado','fallido')`),
+    index("eventos_salida_cola").on(t.estado, t.proximoIntentoEn),
+    index("eventos_salida_tenant").on(t.tenantId, t.estado, t.creado),
   ],
 );
