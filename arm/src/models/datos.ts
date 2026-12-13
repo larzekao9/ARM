@@ -19,12 +19,13 @@ export type { ItemPedido, Pedido, Producto, Tarifas, Zona } from "@nova/contrato
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-export async function leerCatalogo(tenantId: string): Promise<Producto[]> {
+/** `soloVisibles`: lo que puede ver el cliente (agente). Sin él, todo lo que el negocio vende. */
+export async function leerCatalogo(tenantId: string, opciones: { soloVisibles?: boolean } = {}): Promise<Producto[]> {
   const filas = await db
     .select({ ...getTableColumns(schema.productos), categoria: schema.categorias.nombre })
     .from(schema.productos)
     .innerJoin(schema.categorias, eq(schema.categorias.id, schema.productos.categoriaId))
-    .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true)))
+    .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true), opciones.soloVisibles ? eq(schema.productos.visibleClientes, true) : undefined))
     .orderBy(asc(schema.productos.id));
   return filas.map((p) => ({
     id: p.id,

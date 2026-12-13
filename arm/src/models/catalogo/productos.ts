@@ -30,6 +30,7 @@ export type DatosProductoCatalogo = {
   atributos?: Record<string, string>;
   marcaPorDefecto?: string;
   permitirCategoriaPorDefecto?: boolean;
+  visibleClientes?: boolean;
 };
 
 export type CambiosProducto = {
@@ -86,6 +87,7 @@ export async function definirProducto(
     mayoreoDesdeUnidades: vMay.valor,
     atributos: datos.atributos ?? {},
     activo: true,
+    visibleClientes: datos.visibleClientes ?? true,
   });
 
   if (opciones.auditar !== false) {
@@ -99,35 +101,6 @@ export async function definirProducto(
     });
   }
   return { ok: true, id: vId.valor };
-}
-
-/** Actualiza los datos maestros de un producto existente al republicar un borrador (conserva el nombre y reactiva; NO toca stock). */
-export async function actualizarProductoDesdeBorrador(
-  tx: Ejecutor,
-  tenantId: string,
-  productoId: string,
-  datos: { categoria: string; marca?: string; descripcion?: string; precioBs: number; mayoreoDesdeUnidades: number },
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const vCat = validarCategoriaProducto(datos.categoria, { permitirPorDefecto: true });
-  if (!vCat.ok) return vCat;
-  const vPre = validarPrecioBs(datos.precioBs);
-  if (!vPre.ok) return vPre;
-  const vMay = validarMayoreo(datos.mayoreoDesdeUnidades);
-  if (!vMay.ok) return vMay;
-
-  const categoriaId = await asegurarCategoria(tx, tenantId, vCat.valor);
-  await tx
-    .update(schema.productos)
-    .set({
-      categoriaId,
-      marca: limpiarMarcaProducto(datos.marca),
-      descripcion: limpiarDescripcionProducto(datos.descripcion),
-      precioBs: vPre.valor,
-      mayoreoDesdeUnidades: vMay.valor,
-      activo: true,
-    })
-    .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, productoId)));
-  return { ok: true };
 }
 
 /**
@@ -207,6 +180,27 @@ export async function fijarActivo(tenantId: string, productoId: string, activo: 
       tenantId,
       quien: usuario,
       accion: activo ? "producto_reactivado" : "producto_descontinuado",
+      entidad: "producto",
+      entidadId: productoId,
+    });
+    return true;
+  });
+}
+
+/** Mostrar u ocultar un producto a los clientes. No toca el stock ni las ventas de mostrador. */
+export async function fijarVisibleClientes(tenantId: string, productoId: string, visible: boolean, usuario: string): Promise<boolean> {
+  if (!usuario.trim()) throw new Error("Cambiar un producto requiere una persona identificada");
+  return db.transaction(async (tx) => {
+    const r = await tx
+      .update(schema.productos)
+      .set({ visibleClientes: visible })
+      .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, productoId)))
+      .returning({ id: schema.productos.id });
+    if (r.length === 0) return false;
+    await tx.insert(schema.auditoria).values({
+      tenantId,
+      quien: usuario,
+      accion: visible ? "producto_mostrado" : "producto_ocultado",
       entidad: "producto",
       entidadId: productoId,
     });

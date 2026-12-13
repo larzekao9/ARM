@@ -19,11 +19,11 @@ export {
 export { asegurarCategoria, limpiarCategoria, listarCategorias, slugCategoria } from "./categorias";
 
 export {
-  actualizarProductoDesdeBorrador,
   definirProducto,
   descontinuarProducto,
   editarProducto,
   fijarActivo,
+  fijarVisibleClientes,
   reactivarProducto,
   type CambiosProducto,
   type DatosProductoCatalogo,
@@ -42,14 +42,3 @@ export {
   subirFotoProducto,
 } from "./extra";
 
-export {
-  actualizarBorrador,
-  agregarABorrador,
-  contarBorrador,
-  descartarTodoElBorrador,
-  guardarDocumento,
-  leerPendientesBorrador,
-  listarBorrador,
-  marcarBorradorPublicado,
-  type CambioBorrador,
-} from "./borrador";

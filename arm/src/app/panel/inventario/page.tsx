@@ -2,9 +2,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { leerMovimientos, leerInventario, horasDeReserva, type FilaInventario } from "@/models/inventario";
 import { liberarReservasVencidas } from "@/models/pedidos";
-import { descontinuar, guardarStockMinimoPanel, moverStock, reactivar } from "../../../controllers/panel";
-import { BotonSubmit } from "../../../views/panel/controles";
-import { AvisoBanner, MarcoPanel, Tarjeta, fechaCorta, sesionConPermiso } from "../../../views/panel/ui";
+import { ExcelInventario } from "../../../views/panel/excel-inventario";
+import { FilaProducto } from "../../../views/panel/inventario";
+import { AvisoBanner, MarcoPanel, fechaCorta, sesionConPermiso } from "../../../views/panel/ui";
 
 export const metadata = { title: "Inventario · ARM" };
 
@@ -50,7 +50,6 @@ async function Contenido({ searchParams }: Props) {
   const agotados = activos.filter((p) => p.controlado && p.stock === 0);
   const porReponer = activos.filter(estaBajoMinimo);
   const descontinuados = todo.filter((p) => !p.activo);
-  const totalApartado = activos.reduce((acc, p) => acc + p.apartado, 0);
 
   const palabras = norm(q).split(/\s+/).filter(Boolean);
   const filas = todo.filter((p) => {
@@ -62,18 +61,18 @@ async function Contenido({ searchParams }: Props) {
   });
 
   const pestanas: Array<{ clave: string; etiqueta: string; cantidad: number }> = [
-    { clave: "activos", etiqueta: "Activos", cantidad: activos.length },
+    { clave: "activos", etiqueta: "Todos", cantidad: activos.length },
     { clave: "reponer", etiqueta: "Por reponer", cantidad: agotados.length + porReponer.length },
     { clave: "agotados", etiqueta: "Agotados", cantidad: agotados.length },
-    { clave: "descontinuados", etiqueta: "Descontinuados", cantidad: descontinuados.length },
+    { clave: "descontinuados", etiqueta: "Ya no se venden", cantidad: descontinuados.length },
   ];
 
   return (
     <MarcoPanel
       activa="inventario"
       sesion={s}
-      titulo="Inventario y kardex"
-      subtitulo={`Todo movimiento queda auditado con fecha, responsable y motivo. El stock reservado en pedidos sin pagar se libera solo tras ${horasDeReserva()} h.`}
+      titulo="Inventario"
+      subtitulo={`Cuánto hay de cada producto. Lo apartado en pedidos sin pagar vuelve solo después de ${horasDeReserva()} horas.`}
     >
       {error && <AvisoBanner tipo="error" texto={error} />}
       {liberados.length > 0 && (
@@ -83,30 +82,7 @@ async function Contenido({ searchParams }: Props) {
         />
       )}
 
-      {/* Resumen rápido de existencias */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Tarjeta titulo="Productos activos" valor={String(activos.length)} nota={`${descontinuados.length} descontinuados`} href="/panel/inventario?ver=activos" />
-        <Tarjeta
-          titulo="Agotados (stock 0)"
-          valor={String(agotados.length)}
-          tono={agotados.length > 0 ? "alerta" : "ok"}
-          nota="Los productos en 0 no se pueden vender"
-          href="/panel/inventario?ver=agotados"
-        />
-        <Tarjeta
-          titulo="Stock bajo alerta"
-          valor={String(porReponer.length)}
-          tono={porReponer.length > 0 ? "aviso" : "ok"}
-          nota="En o debajo de su mínimo"
-          href="/panel/inventario?ver=reponer"
-        />
-        <Tarjeta
-          titulo="Unidades apartadas"
-          valor={String(totalApartado)}
-          nota="En pedidos pendientes o por validar"
-          href="/panel/pedidos?estado=pendiente"
-        />
-      </section>
+      <ExcelInventario />
 
       {/* Filtros rápidos + búsqueda */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -152,148 +128,21 @@ async function Contenido({ searchParams }: Props) {
         </form>
       </div>
 
-      {/* Tabla principal de existencias */}
-      <section className="overflow-x-auto rounded-xl border border-[var(--arm-border)] bg-white">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-[var(--arm-border)] bg-[#f8faf9] text-xs font-medium text-[var(--arm-muted)]">
-            <tr>
-              <th className="px-4 py-3">Producto</th>
-              <th className="px-3 py-3">Disponible</th>
-              <th className="px-3 py-3">Apartado</th>
-              <th className="px-3 py-3">Alerta mín.</th>
-              <th className="px-4 py-3">Registrar movimiento</th>
-              <th className="px-3 py-3 text-right">Estado</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--arm-border)]">
-            {filas.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-sm text-[var(--arm-muted)]">
-                  No hay productos que coincidan con este filtro.
-                </td>
-              </tr>
-            )}
-            {filas.slice(0, 80).map((p) => {
-              const bajo = estaBajoMinimo(p);
-              return (
-                <tr key={p.id} className="align-top hover:bg-[#fbfcfb]">
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-[#111917]">{p.nombre}</span>
-                      <span className="rounded bg-[#f0f3f1] px-1.5 py-0.5 font-mono text-[11px] text-[#2c3834]">{p.id}</span>
-                    </div>
-                    <p className="mt-0.5 text-xs text-[var(--arm-muted)]">
-                      {p.categoria} · {p.marca || "Sin marca"}
-                    </p>
-                  </td>
-
-                  <td className="px-3 py-3">
-                    {p.controlado ? (
-                      <span
-                        className={`tabular-nums inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          p.stock === 0
-                            ? "bg-red-100 text-red-800"
-                            : bajo
-                            ? "bg-amber-100 text-amber-900"
-                            : "bg-emerald-100 text-emerald-800"
-                        }`}
-                      >
-                        {p.stock} unid.
-                      </span>
-                    ) : (
-                      <span className="text-xs text-[var(--arm-muted)]">Sin control</span>
-                    )}
-                  </td>
-
-                  <td className="tabular-nums px-3 py-3 text-xs text-[var(--arm-muted)]">
-                    {p.apartado > 0 ? <span className="font-medium text-amber-800">{p.apartado} en espera</span> : "—"}
-                  </td>
-
-                  <td className="px-3 py-3">
-                    {p.controlado && p.activo ? (
-                      <form action={guardarStockMinimoPanel.bind(null, p.id)} className="flex items-center gap-1">
-                        <input
-                          name="stock_minimo"
-                          type="number"
-                          min={0}
-                          step={1}
-                          defaultValue={p.stockMinimo}
-                          aria-label={`Stock mínimo de ${p.nombre}`}
-                          className="tabular-nums w-14 rounded-lg border border-[var(--arm-border)] bg-white px-2 py-1 text-xs text-[#111917]"
-                        />
-                        <BotonSubmit chico variante="secundario" cargandoTexto="…">
-                          Fijar
-                        </BotonSubmit>
-                      </form>
-                    ) : (
-                      <span className="text-xs text-[var(--arm-muted)]">—</span>
-                    )}
-                  </td>
-
-                  <td className="px-4 py-3">
-                    {p.controlado && p.activo ? (
-                      <form action={moverStock.bind(null, p.id)} className="flex flex-wrap items-center gap-1.5">
-                        <select
-                          name="tipo"
-                          aria-label={`Tipo de movimiento para ${p.nombre}`}
-                          className="min-h-8 rounded-lg border border-[var(--arm-border)] bg-white px-2 py-1 text-xs text-[#111917]"
-                        >
-                          <option value="entrada">Entrada (+)</option>
-                          <option value="salida">Salida (−)</option>
-                          <option value="ajuste">Fijar conteo (=)</option>
-                        </select>
-                        <input
-                          name="cantidad"
-                          type="number"
-                          min={0}
-                          required
-                          placeholder="Cant."
-                          aria-label="Cantidad"
-                          className="tabular-nums min-h-8 w-16 rounded-lg border border-[var(--arm-border)] bg-white px-2 py-1 text-xs text-[#111917]"
-                        />
-                        <input
-                          name="motivo"
-                          placeholder="Motivo (req. en salida/conteo)"
-                          aria-label="Motivo del movimiento"
-                          className="min-h-8 w-44 rounded-lg border border-[var(--arm-border)] bg-white px-2.5 py-1 text-xs text-[#111917]"
-                        />
-                        <BotonSubmit chico cargandoTexto="Aplicando…">
-                          Aplicar
-                        </BotonSubmit>
-                      </form>
-                    ) : (
-                      <span className="text-xs text-[var(--arm-muted)]">
-                        {p.activo ? "Control de stock desactivado" : "Producto descontinuado"}
-                      </span>
-                    )}
-                  </td>
-
-                  <td className="px-3 py-3 text-right">
-                    {p.activo ? (
-                      <form action={descontinuar.bind(null, p.id)}>
-                        <BotonSubmit
-                          chico
-                          variante="fantasma"
-                          confirmar={`¿Descontinuar "${p.nombre}"? Dejará de ofrecerse a clientes nuevos, pero los pedidos anteriores se conservan.`}
-                          className="text-red-700 hover:bg-red-50 hover:text-red-800"
-                          cargandoTexto="…"
-                        >
-                          Descontinuar
-                        </BotonSubmit>
-                      </form>
-                    ) : (
-                      <form action={reactivar.bind(null, p.id)}>
-                        <BotonSubmit chico variante="secundario" cargandoTexto="…">
-                          Reactivar
-                        </BotonSubmit>
-                      </form>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      {/* Productos */}
+      <section className="rounded-xl border border-[var(--arm-border)] bg-white">
+        {filas.length === 0 ? (
+          <p className="px-4 py-8 text-center text-sm text-[var(--arm-muted)]">No hay productos que coincidan con este filtro.</p>
+        ) : (
+          <ul className="divide-y divide-[var(--arm-border)]">
+            {filas.slice(0, 80).map((p) => (
+              <FilaProducto
+                key={`${p.id}-${p.stock}-${p.stockMinimo}-${p.activo}-${p.visible}`}
+                p={{ id: p.id, nombre: p.nombre, categoria: p.categoria, marca: p.marca, stock: p.stock, stockMinimo: p.stockMinimo, apartado: p.apartado, activo: p.activo, visible: p.visible, controlado: p.controlado }}
+                pocos={estaBajoMinimo(p)}
+              />
+            ))}
+          </ul>
+        )}
         {filas.length > 80 && (
           <p className="border-t border-[var(--arm-border)] bg-[#f8faf9] px-4 py-2.5 text-xs text-[var(--arm-muted)]">
             Mostrando 80 de {filas.length} productos. Use el buscador para ir directo a un ítem.
@@ -302,11 +151,8 @@ async function Contenido({ searchParams }: Props) {
       </section>
 
       {/* Kardex reciente */}
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-base font-semibold text-[#111917]">Últimos movimientos de stock (kardex)</h2>
-          <p className="text-xs text-[var(--arm-muted)]">Registro inmutable de reservas, liberaciones, recepciones y ajustes manuales.</p>
-        </div>
+      <details className="space-y-3">
+        <summary className="cursor-pointer text-sm font-semibold text-[#111917]">Ver historial de movimientos</summary>
         <div className="overflow-x-auto rounded-xl border border-[var(--arm-border)] bg-white">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-[var(--arm-border)] bg-[#f8faf9] text-xs font-medium text-[var(--arm-muted)]">
@@ -347,7 +193,7 @@ async function Contenido({ searchParams }: Props) {
             </tbody>
           </table>
         </div>
-      </section>
+      </details>
     </MarcoPanel>
   );
 }

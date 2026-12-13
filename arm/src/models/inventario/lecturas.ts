@@ -8,6 +8,7 @@ export type FilaInventario = {
   categoria: string;
   marca: string;
   activo: boolean;
+  visible: boolean;
   stock: number;
   stockMinimo: number;
   controlado: boolean;
@@ -44,6 +45,7 @@ export async function leerInventario(tenantId: string): Promise<FilaInventario[]
     categoria: p.categoria,
     marca: p.marca,
     activo: p.activo,
+    visible: p.visibleClientes,
     stock: p.stock,
     stockMinimo: p.stockMinimo,
     controlado: hayControlDeStock(p.stock),

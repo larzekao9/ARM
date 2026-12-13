@@ -1,14 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "../models/db";
 import {
-  actualizarProductoDesdeBorrador,
   definirProducto,
-  leerPendientesBorrador,
-  marcarBorradorPublicado,
-  normNombreProducto,
-  validarMayoreo,
-  validarNombreProducto,
-  validarPrecioBs,
 } from "../models/catalogo";
 import { cargarStockInicial } from "../models/inventario";
 
@@ -28,11 +21,8 @@ export type NuevoProducto = {
   stockMinimo?: number;
   mayoreoDesdeUnidades?: number;
   atributos?: Record<string, string>;
+  visibleClientes?: boolean;
 };
-
-export type ResultadoPublicacion =
-  | { ok: true; nuevos: number; actualizados: number; omitidos: number }
-  | { ok: false; error: string };
 
 /** Alta de producto suelto desde el panel del dueño: crea en catálogo y carga stock inicial en inventario dentro de una transacción. */
 export async function crearProducto(
@@ -66,6 +56,7 @@ export async function crearProducto(
         precioBs: datos.precioBs,
         mayoreoDesdeUnidades: datos.mayoreoDesdeUnidades ?? 10,
         atributos: datos.atributos,
+        visibleClientes: datos.visibleClientes,
         marcaPorDefecto: "Genérico",
       },
       usuario,
@@ -86,121 +77,3 @@ export async function crearProducto(
 }
 
 export const altaProducto = crearProducto;
-
-/**
- * Publica el borrador del catálogo hacia `productos` usando las mismas validaciones unificadas que el alta suelta
- * y delegando la carga inicial/actualización de stock al módulo de inventario.
- */
-export async function publicarBorrador(tenantId: string, maxProductos: number): Promise<ResultadoPublicacion> {
-  return db.transaction(async (tx) => {
-    const [negocio] = await tx.select().from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId)).for("update");
-    const config = (negocio?.config ?? {}) as Record<string, any>;
-    const controlaStock = config.inventario?.controla_stock !== false;
-    const umbralMayoreo = Number(config.politicas?.mayoreo_desde_unidades_default) || 5;
-
-    const filas = await leerPendientesBorrador(tx, tenantId);
-    const listas = filas.filter((f) => {
-      const vNom = validarNombreProducto(f.nombre);
-      const vPre = validarPrecioBs(f.precioBs);
-      const vMay = validarMayoreo(f.mayoreoDesdeUnidades, umbralMayoreo);
-      return vNom.ok && vPre.ok && vMay.ok;
-    });
-    const omitidos = filas.length - listas.length;
-    if (listas.length === 0) {
-      return { ok: false as const, error: "Ningún producto tiene precio todavía. Complete los precios y vuelva a publicar." };
-    }
-
-    const existentes = await tx
-      .select({ id: schema.productos.id, nombre: schema.productos.nombre, stock: schema.productos.stock })
-      .from(schema.productos)
-      .where(eq(schema.productos.tenantId, tenantId));
-    const porNombre = new Map(existentes.map((e) => [normNombreProducto(e.nombre), e.id]));
-    const stockActual = new Map(existentes.map((e) => [e.id, e.stock]));
-    let siguiente = existentes.reduce((m, e) => Math.max(m, Number(/^P-(\d+)$/.exec(e.id)?.[1] ?? 0)), 0) + 1;
-
-    const nombresNuevos = new Set(listas.map((l) => normNombreProducto(l.nombre)).filter((n) => !porNombre.has(n)));
-    if (existentes.length + nombresNuevos.size > maxProductos) {
-      return {
-        ok: false as const,
-        error: `Su plan permite hasta ${maxProductos} productos y esto sumaría ${existentes.length + nombresNuevos.size}. Quite productos o cambie de plan.`,
-      };
-    }
-
-    let nuevos = 0;
-    let actualizados = 0;
-    const publicadas: number[] = [];
-    const vistosEnEstaTanda = new Set<string>();
-
-    for (const f of listas) {
-      const clave = normNombreProducto(f.nombre);
-      const mayoreo = f.mayoreoDesdeUnidades ?? umbralMayoreo;
-      const precioBs = f.precioBs as number;
-      const idExistente = porNombre.get(clave);
-
-      if (idExistente) {
-        const upd = await actualizarProductoDesdeBorrador(tx, tenantId, idExistente, {
-          categoria: f.categoria,
-          marca: f.marca ?? "",
-          descripcion: f.descripcion ?? "",
-          precioBs,
-          mayoreoDesdeUnidades: mayoreo,
-        });
-        if (!upd.ok) continue;
-
-        const nuevoStock = await cargarStockInicial(tx, tenantId, idExistente, {
-          stock: f.stock ?? 0,
-          stockAntes: stockActual.get(idExistente) ?? 0,
-          controlaStock,
-          motivo: "catálogo publicado",
-          usuario: "dueno",
-        });
-        stockActual.set(idExistente, nuevoStock);
-        if (!vistosEnEstaTanda.has(clave)) actualizados++;
-      } else {
-        const id = `P-${String(siguiente++).padStart(4, "0")}`;
-        const creado = await definirProducto(
-          tx,
-          tenantId,
-          {
-            id,
-            nombre: f.nombre,
-            categoria: f.categoria,
-            marca: f.marca ?? "",
-            descripcion: f.descripcion ?? "",
-            precioBs,
-            mayoreoDesdeUnidades: mayoreo,
-            permitirCategoriaPorDefecto: true,
-          },
-          "dueno",
-          { auditar: false },
-        );
-        if (!creado.ok) continue;
-
-        const nuevoStock = await cargarStockInicial(tx, tenantId, id, {
-          stock: f.stock ?? 0,
-          stockAntes: 0,
-          controlaStock,
-          motivo: "producto nuevo",
-          usuario: "dueno",
-        });
-        porNombre.set(clave, id);
-        stockActual.set(id, nuevoStock);
-        nuevos++;
-      }
-
-      vistosEnEstaTanda.add(clave);
-      publicadas.push(f.id);
-    }
-
-    await marcarBorradorPublicado(tx, publicadas);
-    await tx.insert(schema.auditoria).values({
-      tenantId,
-      quien: "dueno",
-      accion: "catalogo_publicado",
-      entidad: "catalogo",
-      entidadId: tenantId,
-      detalle: { nuevos, actualizados, omitidos },
-    });
-    return { ok: true as const, nuevos, actualizados, omitidos };
-  });
-}

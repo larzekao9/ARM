@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { productosActivosCatalogo } from "@/controllers/consultas";
 import { hayControlDeStock } from "@/models/datos";
 import { MAX_FOTOS_POR_PRODUCTO, fotosDeProductos } from "@/models/catalogo";
-import { crearProductoPanel, guardarProducto, quitarFotoProductoPanel, subirFotoProductoPanel } from "../../../controllers/panel";
+import { crearProductoPanel, guardarProducto, mostrarAClientes, quitarFotoProductoPanel, subirFotoProductoPanel } from "../../../controllers/panel";
 import { BotonSubmit } from "../../../views/panel/controles";
 import { AvisoBanner, MarcoPanel, bs, sesionConPermiso } from "../../../views/panel/ui";
 
@@ -52,10 +52,6 @@ async function Contenido({ searchParams }: Props) {
           <Link className="font-medium text-[#0b5d4b] underline" href="/panel/inventario">
             Inventario
           </Link>{" "}
-          y para cargas masivas por archivo a{" "}
-          <Link className="font-medium text-[#0b5d4b] underline" href="/mi-negocio">
-            Configurar negocio
-          </Link>
           .
         </>
       }
@@ -75,7 +71,7 @@ async function Contenido({ searchParams }: Props) {
             <input
               name="id"
               required
-              pattern="[A-Za-z0-9_-]{2,40}"
+              pattern="[A-Za-z0-9_\-]{2,40}"
               placeholder="Ej. TAL-001"
               className={campo}
             />
@@ -116,6 +112,10 @@ async function Contenido({ searchParams }: Props) {
           <label className="text-xs font-medium text-[#2c3834] sm:col-span-2 lg:col-span-3">
             Descripción / especificaciones para el cliente
             <input name="descripcion" maxLength={500} placeholder="Detalles clave del producto" className={campo} />
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#2c3834] sm:col-span-2 lg:col-span-4">
+            <input name="visible" type="checkbox" defaultChecked className="size-4" />
+            Mostrar a los clientes (si lo desmarca, solo queda en su inventario y mostrador)
           </label>
           <div className="flex items-end sm:col-span-2 lg:col-span-4">
             <BotonSubmit cargandoTexto="Creando producto…">Publicar producto</BotonSubmit>
@@ -176,6 +176,7 @@ async function Contenido({ searchParams }: Props) {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-[#111917]">{p.nombre}</span>
                   <span className="rounded bg-[#f0f3f1] px-1.5 py-0.5 font-mono text-xs text-[#2c3834]">{p.id}</span>
+                  {!p.visibleClientes && <span className="rounded-full bg-neutral-200 px-2 py-0.5 text-[11px] font-medium text-neutral-700">Oculto a clientes</span>}
                 </div>
                 <p className="mt-0.5 text-xs text-[var(--arm-muted)]">
                   {p.categoria} · {p.marca || "Sin marca"}
@@ -229,6 +230,11 @@ async function Contenido({ searchParams }: Props) {
                 </form>
               )}
             </div>
+
+            <form action={mostrarAClientes.bind(null, p.id, !p.visibleClientes)} className="flex flex-wrap items-center gap-3 border-t border-[var(--arm-border)] p-4">
+              <p className="text-xs text-[#2c3834]">{p.visibleClientes ? "Los clientes ven este producto." : "Los clientes no ven este producto."}</p>
+              <BotonSubmit chico variante="secundario" cargandoTexto="…">{p.visibleClientes ? "Ocultar a clientes" : "Mostrar a clientes"}</BotonSubmit>
+            </form>
 
             <form action={guardarProducto.bind(null, p.id)} className="grid gap-3 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4 sm:grid-cols-2">
               <input type="hidden" name="volver" value={volver} />
