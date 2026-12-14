@@ -31,15 +31,19 @@ import { marcarAtencionAtendida, marcarAtencionTomada } from "@/models/api-arm";
 import { esRol, puede, type Accion } from "@/controllers/permisos";
 import { COOKIE, TENANT_DEL_PANEL, crearToken, credencialesValidas, opcionesCookie, sesionActual, type Sesion } from "@/controllers/sesion";
 
-/** Freno simple a la fuerza bruta: 5 intentos fallidos por minuto (en memoria; en producción, por IP en el borde). */
-const intentos: number[] = [];
+/**
+ * Freno simple a la fuerza bruta: 5 intentos fallidos por minuto y por usuario (en memoria; en producción, además por IP en el borde).
+ * Por usuario para que quien falle con una cuenta no deje fuera a los demás.
+ */
+const fallos = new Map<string, number[]>();
 
 export async function entrar(_: unknown, datos: FormData) {
   const ahora = Date.now();
-  while (intentos.length && ahora - intentos[0] > 60_000) intentos.shift();
-  if (intentos.length >= 5) return { error: "Demasiados intentos. Espere un minuto." };
-
   const usuario = String(datos.get("usuario") ?? "").trim();
+  const quien = usuario.toLowerCase().slice(0, 100);
+  const recientes = (fallos.get(quien) ?? []).filter((t) => ahora - t <= 60_000);
+  if (recientes.length >= 5) return { error: "Demasiados intentos. Espere un minuto." };
+
   const clave = String(datos.get("clave") ?? "");
 
   let sesion: Sesion | null = null;
@@ -50,7 +54,8 @@ export async function entrar(_: unknown, datos: FormData) {
     if (c && esRol(c.rol)) sesion = { usuario: c.email, tenantId: c.tenantId, rol: c.rol };
   }
   if (!sesion) {
-    intentos.push(ahora);
+    if (fallos.size > 1000) fallos.clear(); // tope de memoria ante usuarios inventados
+    fallos.set(quien, [...recientes, ahora]);
     return { error: "Usuario o clave incorrectos." };
   }
   (await cookies()).set(COOKIE, crearToken(sesion), opcionesCookie);
