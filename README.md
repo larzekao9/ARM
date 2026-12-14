@@ -18,7 +18,7 @@ ventas ──► pedidos ──► inventario ──► catalogo
 - **`arm/src/models/ventas/`**: único libro de ventas (`ventas`, `venta_items`, `contadores_venta`). Cubre ventas de mostrador (`efectivo`, `qr`, `transferencia`), descuentos con motivo obligatorio y auditoría, registro automático al aprobar el pago de un pedido, anulación con reposición de stock y reportes (vendido, reembolsado y neto) con zona horaria por negocio.
 - **`arm/src/casos-de-uso/`**: flujos que coordinan varios módulos (p. ej. alta de producto con carga inicial de stock).
 - **`arm/src/controllers/`**: sesión firmada, permisos por rol (`dueno`, `admin`, `vendedor`), consultas y acciones del panel. Las vistas y páginas no consultan la base de datos directamente.
-- **`arm/src/services/ia/`**: asistente opcional de consultas del panel, usando Ollama local.
+- **`arm/src/services/ia/`**: asistente opcional de consultas del panel, usando Responses API externa.
 
 Las reglas de dependencia, puerta única (`index.ts`), escritores únicos por tabla y separación de vistas se verifican automáticamente con `npm run prueba:modulos`.
 
@@ -80,7 +80,7 @@ scripts/                suites de prueba y scripts de utilidad
 | Base de datos | PostgreSQL + Drizzle ORM |
 | Validación | Zod |
 | Lectura de archivos | `exceljs`, `papaparse`, `unpdf` |
-| IA local (opcional, panel) | Vercel AI SDK (`ai`) + Ollama (`qwen3:8b`) |
+| IA externa (opcional, panel) | Responses API (router configurable) |
 
 ## Base de datos (`arm/src/models/db/schema.ts`)
 
@@ -93,7 +93,7 @@ Todas las tablas de negocio llevan `tenant_id` y las migraciones están en `arm/
 
 ## Puesta en marcha
 
-Requisitos: **Node.js 22+** y **PostgreSQL** local (y opcionalmente [Ollama](https://ollama.com) con `qwen3:8b` para los asistentes de IA del panel).
+Requisitos: **Node.js 22+** y **PostgreSQL** local; no se necesita Ollama para el asistente de consultas.
 
 ```bash
 npm install
@@ -112,7 +112,8 @@ npm run dev                    # levanta el ARM en http://localhost:3000
 | `PANEL_USUARIO` | Usuario administrador del panel |
 | `PANEL_CLAVE` | Clave del administrador del panel |
 | `PANEL_SECRET` | Secreto para firmar las cookies de sesión (32+ caracteres) |
-| `OLLAMA_BASE_URL` | Opcional. URL de Ollama para los asistentes del panel (por defecto `http://localhost:11434/api`) |
+| `ARM_AI_ENABLED` | 0 por defecto; 1 habilita el envío de consultas y datos agregados al router tras revisar privacidad |
+| `HOSTED_BASE_URL`, `HOSTED_MODEL`, `HOSTED_API_KEY`, `HOSTED_TIMEOUT_MS` | Configuración del proveedor externo (clave solo en el servidor) |
 
 Los secretos van únicamente en `.env.local` (ignorado por git).
 
