@@ -31,7 +31,7 @@
     "verificar": "tsx --env-file=.env.local scripts/verificar.ts",
     "verificar:rapido": "tsx --env-file=.env.local scripts/verificar.ts --rapido",
     "verificar:piloto": "tsx --env-file=.env.local scripts/verificar-piloto.ts",
-    "pruebas": "npm run -s prueba:frontera && npm run -s prueba:modulos && npm run -s prueba:api-arm && npm run -s prueba:eventos && npm run -s prueba:catalogo-modulo && npm run -s prueba:inventario-modulo && npm run -s prueba:pedidos-modulo && npm run -s prueba:ventas && npm run -s prueba:f2 && npm run -s prueba:f3 && npm run -s prueba:fotos && npm run -s prueba:delivery && npm run -s prueba:registro-chat && npm run -s prueba:inventario && npm run -s prueba:entregas && npm run -s prueba:gestion && npm run -s prueba:consultas && npm run -s prueba:pagos && npm run -s prueba:cuentas && npm run -s prueba:configuracion && npm run -s prueba:excel && npm run -s prueba:roles",
+    "pruebas": "npm run -s prueba:provider && npm run -s prueba:frontera && npm run -s prueba:modulos && npm run -s prueba:api-arm && npm run -s prueba:eventos && npm run -s prueba:catalogo-modulo && npm run -s prueba:inventario-modulo && npm run -s prueba:pedidos-modulo && npm run -s prueba:ventas && npm run -s prueba:f2 && npm run -s prueba:f3 && npm run -s prueba:fotos && npm run -s prueba:delivery && npm run -s prueba:registro-chat && npm run -s prueba:inventario && npm run -s prueba:entregas && npm run -s prueba:gestion && npm run -s prueba:consultas && npm run -s prueba:pagos && npm run -s prueba:cuentas && npm run -s prueba:configuracion && npm run -s prueba:excel && npm run -s prueba:roles",
     "dev": "npm --prefix arm run dev",
     "dev:arm": "npm --prefix arm run dev",
     "dev:todo": "bash scripts/dev-todo.sh",
@@ -41,7 +41,8 @@
     "prueba:entregas": "tsx --env-file=.env.local scripts/prueba-entregas.ts",
     "prueba:pagos": "tsx --env-file=.env.local scripts/prueba-pagos.ts",
     "prueba:consultas": "tsx --env-file=.env.local scripts/prueba-consultas.ts",
-    "prueba:delivery": "tsx --env-file=.env.local scripts/prueba-delivery.ts"
+    "prueba:delivery": "tsx --env-file=.env.local scripts/prueba-delivery.ts",
+    "prueba:provider": "tsx scripts/prueba-provider.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.186",
