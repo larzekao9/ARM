@@ -7,6 +7,21 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["*.trycloudflare.com"],
   // Los catálogos (Excel/PDF) pesan más que el límite por defecto de 1 MB.
   experimental: { serverActions: { bodySizeLimit: "9mb" } },
+  // Cabeceras de seguridad en todas las respuestas: sin incrustar el panel en otras webs ni adivinar tipos de archivo.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Strict-Transport-Security", value: "max-age=31536000" },
+        ],
+      },
+    ];
+  },
+  poweredByHeader: false,
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
