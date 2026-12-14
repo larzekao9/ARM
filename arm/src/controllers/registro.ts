@@ -9,6 +9,8 @@ import { COOKIE, crearToken, opcionesCookie } from "@/controllers/sesion";
 const altas: number[] = [];
 
 export async function registrar(_: unknown, datos: FormData) {
+  // En producción nadie crea negocios solo, salvo que se abra a propósito (el pago de los planes es simulado).
+  if (process.env.NODE_ENV === "production" && process.env.REGISTRO_ABIERTO !== "1") return { error: "El registro está cerrado. Escríbanos para crear su cuenta." };
   const ahora = Date.now();
   while (altas.length && ahora - altas[0] > 60_000) altas.shift();
   if (altas.length >= 5) return { error: "Demasiados registros seguidos. Espere un minuto." };
