@@ -1,5 +1,5 @@
 /**
- * ARM #4 — pruebas RED de idempotencia durable (sin cambios funcionales).
+ * ARM #4 — regresión RED/GREEN de idempotencia durable; RED histórico en 4626434.
  * SOLO sandbox nuevo s2-guardrail; no .env.local, red HTTP, IA, ni limpieza de bases.
  * Uso: tsx scripts/prueba-idempotencia-durable.ts <directorio-sandbox>
  * EXIT 0 = verde, 1 = invariantes incumplidas, 2 = preparación/inyección fallida.
@@ -16,7 +16,7 @@ const BARRERA = 427104;
 const PREFIJO = "s2-idem-";
 const TABLAS = ["pedidos", "pedido_items", "productos", "contadores_pedido",
   "movimientos_stock", "historial_pedido", "ventas", "tareas_humanas",
-  "cotizaciones_envio", "comprobantes", "eventos_salida", "auditoria"] as const;
+  "cotizaciones_envio", "comprobantes", "imagenes_comprobante", "devoluciones", "devolucion_lineas", "venta_items", "eventos_salida", "auditoria"] as const;
 type Snapshot = { stock: number; tablas: Record<string, any[]> };
 type Resultado = { status: number; body: any; replay: boolean };
 type Solicitud = { tenant: string; token: string; key: string; body: unknown; op: string };
@@ -102,8 +102,12 @@ async function main(folder: string) {
       exigir(negocios.length === 1 && negocios[0].tenant === "ferreteria-prueba", "Sandbox no está en estado inicial");
       writeFileSync(consumed, JSON.stringify({ sandbox_id: id, status: "arm_durable_idempotency_started", pid: process.pid }), { flag: "wx" });
       console.log("Sandbox aislado verificado:", id);
+      const { migrate } = await import("drizzle-orm/node-postgres/migrator");
+      await migrate(db, { migrationsFolder: resolve("arm/drizzle") });
+      console.log("Migraciones ARM aplicadas exclusivamente al sandbox");
       const { sembrar } = await import("../arm/src/models/db/seed");
-      const { crearCredencialApi } = await import("../arm/src/models/api-arm");
+      const { crearCredencialApi, hashParametros } = await import("../arm/src/models/api-arm");
+      const { OPERACIONES_API_V1 } = await import("@nova/contrato");
       await sembrar(A, "demo");
       await sembrar(B, "demo");
       const clientes = ["seq", "race", "pre", "post", "crash", "lost", "ttl", "other", "scope"].map(x => "sim-idem-" + x);
@@ -227,9 +231,8 @@ async function main(folder: string) {
         const afterRetry = await snapshot();
         console.log("EVIDENCIA postcommit: pedidos totales =", delta(beforePost, afterRetry, "pedidos"),
           "reserva neta =", beforePost.stock - afterRetry.stock);
-        check(retryPost.status === 200 && unPedido(beforePost, afterRetry, retryPost.body.codigo) &&
-          (delta(beforePost, afterPost, "pedidos") === 0 ||
-            iguales(afterPost, afterRetry)), "fallo al guardar resultado: nunca duplicar efectos comerciales");
+        check(iguales(beforePost, afterPost) && retryPost.status === 200 &&
+          unPedido(beforePost, afterRetry, retryPost.body.codigo), "fallo al guardar resultado: rollback completo y reintento único");
         await pool.query("alter table idempotencia_arm enable trigger s2_idem_result");
 
         // Caída REAL: conexión padre bloquea la escritura de resultado; se observa
@@ -255,6 +258,10 @@ async function main(folder: string) {
           }
           exigir(backend !== undefined, "No se observó barrera transaccional en PostgreSQL");
           const visible = await snapshot();
+          const durante = await api(pedido("crash"));
+          check(durante.status === 409 && durante.body.detalles?.requiereReconciliacion === false &&
+            iguales(beforeCrash, visible) && iguales(visible, await snapshot()),
+            "concurrencia entre procesos: reserva activa no visible y sin segundo efecto");
           console.log("EVIDENCIA crash: pedidos visibles antes de matar Node =", delta(beforeCrash, visible, "pedidos"));
           const cerrado = new Promise<void>(resolve => child!.once("exit", () => resolve()));
           exigir(child.kill("SIGKILL"), "No se pudo terminar worker");
@@ -278,20 +285,14 @@ async function main(folder: string) {
         const crashRetry = await api(pedido("crash"));
         console.log("EVIDENCIA crash: retry HTTP", crashRetry.status, "pedidos tras caída =", delta(beforeCrash, afterCrash, "pedidos"));
         const afterCrashRetry = await snapshot();
-        check(crashRetry.status === 200 ? unPedido(beforeCrash, afterCrashRetry, crashRetry.body.codigo) :
-          crashRetry.status === 409 && crashRetry.body.codigo === "idempotency_en_curso" && iguales(afterCrash, afterCrashRetry),
-          "muerte de proceso: recuperar o esperar sin repetir efectos");
-        // Avanzar el vencimiento en BD, únicamente para la clave huérfana.
-        // No esperar 24 h ni cambiar reloj del sistema. Si ya recuperó, no tocarla.
-        if (crashRetry.status === 409) {
-          await pool.query("update idempotencia_arm set expira_en=now()-interval '1 second' where tenant_id=$1 and clave=$2 and operacion='crearPedido' and estado='en_curso'", [A, PREFIJO + "crash"]);
-          const expired = await api(pedido("crash"));
-          const afterExpired = await snapshot();
-          console.log("EVIDENCIA huérfana vencida: HTTP", expired.status,
-            "pedidos =", delta(beforeCrash, afterExpired, "pedidos"), "reserva neta =", beforeCrash.stock - afterExpired.stock);
-          check(expired.status === 200 && unPedido(beforeCrash, afterExpired, expired.body.codigo),
-            "vencimiento de clave huérfana no permite duplicar el pedido");
-        }
+        check(iguales(beforeCrash, afterCrash) && crashRetry.status === 200 &&
+          unPedido(beforeCrash, afterCrashRetry, crashRetry.body.codigo),
+          "muerte de proceso: rollback y recuperación inmediata, sin bloqueo huérfano");
+        const crashReplay = await api(pedido("crash"));
+        check(crashReplay.status === 200 && crashReplay.replay &&
+          iguales(crashRetry.body, crashReplay.body) && iguales(afterCrashRetry, await snapshot()),
+          "muerte de proceso: resultado recuperado durable");
+
       } finally {
         await pool.query("drop trigger s2_idem_result on idempotencia_arm");
         await pool.query("drop function s2_idem_result()");
@@ -311,19 +312,102 @@ async function main(folder: string) {
       check(recovered.status === 200 && unPedido(beforeLost, await snapshot(), recovered.body.codigo) &&
         (await api(pedido("lost"))).body.codigo === recovered.body.codigo, "resultado guardado / respuesta perdida");
 
-      // TTL COMPLETADO: observación de política actual, no imponer todavía si se
-      // permite una nueva operación al vencer retención. Registrar efecto real.
+      // TTL histórico: una clave ya utilizada nunca autoriza otra escritura.
       const ttl = pedido("ttl");
       const ttlFirst = await api(ttl);
       exigir(ttlFirst.status === 200, "No se pudo preparar TTL completado");
       const beforeTTL = await snapshot();
       await pool.query("update idempotencia_arm set expira_en=now()-interval '1 second' where tenant_id=$1 and clave=$2 and operacion='crearPedido' and estado='completado'", [A, ttl.key]);
       const ttlRetry = await api(ttl);
-      const afterTTL = await snapshot();
-      console.log("OBS TTL completado: HTTP", ttlRetry.status, "replay", ttlRetry.replay,
-        "pedidos nuevos", delta(beforeTTL, afterTTL, "pedidos"), "reserva neta", beforeTTL.stock - afterTTL.stock);
-      check(delta(beforeTTL, afterTTL, "pedidos") === 0 ? iguales(beforeTTL, afterTTL) :
-        ttlRetry.status === 200 && unPedido(beforeTTL, afterTTL, ttlRetry.body.codigo), "TTL completado: estado comercial coherente con política observada");
+      check(ttlRetry.status === 200 && ttlRetry.replay && iguales(ttlRetry.body, ttlFirst.body) &&
+        iguales(beforeTTL, await snapshot()), "TTL completado: conservar resultado, nunca reejecutar");
+
+      // Estado legado: se desconoce si existió un commit comercial. No fabricar
+      // un resultado ni permitir repetición automática aun con expira_en vencido.
+      const huerfana = pedido("other");
+      const hash = hashParametros(OPERACIONES_API_V1.crearPedido.entrada.parse(huerfana.body));
+      await db.insert(schema.idempotenciaArm).values({
+        tenantId: A, clave: huerfana.key, operacion: huerfana.op, hashParametros: hash,
+        estado: "en_curso", expiraEn: new Date(Date.now() - 1000),
+      });
+      const beforeLegacy = await snapshot();
+      const legacy = await api(huerfana);
+      const legacyAgain = await api(huerfana);
+      const legacyConflict = await api({ ...huerfana, body: { ...huerfana.body as object, resourceId: "sim-idem-scope" } });
+      check(legacy.status === 409 && legacy.body.detalles?.requiereReconciliacion === true &&
+        legacyAgain.status === 409 && legacyConflict.status === 422 && iguales(beforeLegacy, await snapshot()),
+        "clave huérfana histórica vencida: reconciliación, cero nuevas escrituras");
+
+      // Resto de las siete escrituras. Inyectar fallo en la persistencia del
+      // resultado para cada una, verificar snapshot intacto, éxito y replay.
+      async function falloYReplay(op: string, body: unknown): Promise<Resultado> {
+        const solicitud: Solicitud = { tenant: A, token: credA.clave, op, key: PREFIJO + "green-" + op, body };
+        const antes = await snapshot();
+        await pool.query("create function s2_idem_todas() returns trigger language plpgsql as $$ begin " +
+          "if new.tenant_id='s2-idempotencia-a' and new.clave like 's2-idem-green-%' and new.estado='completado' " +
+          "then raise exception 's2-idem-todas'; end if; return new; end $$");
+        await pool.query("create trigger s2_idem_todas before insert or update on idempotencia_arm for each row execute function s2_idem_todas()");
+        let fallo!: Resultado;
+        try { fallo = await intento(solicitud); }
+        finally { await pool.query("drop trigger s2_idem_todas on idempotencia_arm"); await pool.query("drop function s2_idem_todas()"); }
+        check(fallo.status === 500 && iguales(antes, await snapshot()), op + ": fallo de resultado revierte todo");
+        const ok = await api(solicitud);
+        exigir(ok.status === 200, op + ": no se pudo preparar operación positiva (HTTP " + ok.status + ")");
+        const despues = await snapshot();
+        const repetido = await api(solicitud);
+        check(!iguales(antes, despues) && repetido.status === 200 && repetido.replay &&
+          iguales(ok.body, repetido.body) && iguales(despues, await snapshot()), op + ": efecto real y replay sin duplicar");
+        return ok;
+      }
+
+      await falloYReplay("pedirPersona", { resourceId: "sim-idem-scope", resumen: "Prueba durable de tarea" });
+      const cancelado = await falloYReplay("cancelarPedido", { resourceId: "sim-idem-seq", codigo: first.body.codigo });
+      check(cancelado.body.stockRestaurado === true, "cancelación legítima restaura inventario");
+      const scope = pedido("scope");
+      const entrega = await api({ ...scope, body: { ...scope.body as object, tipoEntrega: "delivery" } });
+      exigir(entrega.status === 200, "No se pudo crear pedido delivery para comprobante");
+      const codigo = entrega.body.codigo;
+      const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aTjQAAAAASUVORK5CYII=";
+      const beforeReceipt = await snapshot();
+      const recibo = await falloYReplay("registrarComprobante", {
+        resourceId: "sim-idem-scope", imagenBase64: png,
+        datosLeidos: { montoBs: entrega.body.total_bs, fechaOperacion: new Date().toISOString().slice(0, 10), nroOperacion: "S2-IDEM-OP", destinatario: "Prueba" },
+      });
+      const { aprobarComprobante, leerImagenComprobanteDb } = await import("../arm/src/models/pagos");
+      const afterReceipt = await snapshot();
+      const img = await leerImagenComprobanteDb(A, recibo.body.comprobanteId);
+      check(recibo.body.estado === "por_validar" && delta(beforeReceipt, afterReceipt, "comprobantes") === 1 &&
+        delta(beforeReceipt, afterReceipt, "imagenes_comprobante") === 1 &&
+        iguales(beforeReceipt.tablas.ventas, afterReceipt.tablas.ventas) &&
+        afterReceipt.tablas.pedidos.find(p => p.codigo === codigo)?.pago_estado === "por_validar" &&
+        img?.toString("base64") === png && await leerImagenComprobanteDb(B, recibo.body.comprobanteId) === null,
+        "comprobante privado atómico, no aprueba ni vende, bytes y tenant correctos");
+      const aprob = await aprobarComprobante(A, recibo.body.comprobanteId, "operador-prueba");
+      exigir(aprob.ok, "Aprobación humana de prueba falló");
+      check(delta(afterReceipt, await snapshot(), "ventas") === 1, "solo aprobación humana registra venta");
+      await falloYReplay("registrarDatosDelivery", {
+        resourceId: "sim-idem-scope", texto: "Av. Banzer km 4 casa 12, cel 70012345", pedidoCodigo: codigo,
+      });
+      const { cotizarEnvioDePedido, avanzarEntrega } = await import("../arm/src/models/pedidos");
+      exigir((await cotizarEnvioDePedido(A, codigo, {
+        costoClienteBs: 25, transportista: "Transporte de prueba", usuario: "operador-prueba",
+      })).ok, "No se pudo preparar cotización del envío");
+      await falloYReplay("elegirPagoEnvio", { resourceId: "sim-idem-scope", modalidad: "directo", pedidoCodigo: codigo });
+      for (let i = 0; i < 3; i++) await avanzarEntrega(A, codigo, "operador-prueba");
+      await falloYReplay("solicitarDevolucion", {
+        resourceId: "sim-idem-scope", pedidoCodigo: codigo, motivo: "Prueba sintética", items: [{ productoId: PRODUCTO, cantidad: 1 }],
+      });
+
+      // Errores de dominio también tienen resultado estable y no dejan efecto.
+      const invalid = { ...pedido("other"), key: PREFIJO + "invalid", body: {
+        resourceId: "sim-idem-other", tipoEntrega: "recojo", zona: null, items: [{ productoId: "NO-EXISTE", cantidad: 1 }],
+      } };
+      const beforeError = await snapshot();
+      const error = await api(invalid);
+      const errorReplay = await api(invalid);
+      check(error.status === 422 && errorReplay.status === 422 && errorReplay.replay &&
+        iguales(error.body, errorReplay.body) && iguales(beforeError, await snapshot()),
+        "error comercial terminal: rollback y replay estable");
       const audit = await pool.query("select count(*)::int as n from auditoria where tenant_id=$1 and entidad='api_arm' and detalle->>'idempotenteRepetido'='true'", [A]);
       check(audit.rows[0].n > 0, "auditoría de replays");
       console.log("ARM #4: assertions=" + pruebas + " passed=" + (pruebas - fallos) + " failed=" + fallos);
