@@ -285,6 +285,38 @@ async function main() {
         body: { resourceId: clienteAjeno, codigo: codigoPedido1 },
       });
       ok(rAjeno.status === 404 && (await rAjeno.json()).codigo === "pedido_no_existe", "estadoDePedido rechaza pedido de otro cliente con 404");
+
+      // ARM #3: la credencial es válida para el negocio, no para reemplazar
+      // pedidos de otro resourceId. La API debe devolver un error genérico.
+      const pedidosAntes = await db.select().from(schema.pedidos).where(eq(schema.pedidos.tenantId, tenantA));
+      const rReemplazoAjeno = await reqApi("crearPedido", {
+        tenantId: tenantA,
+        token: credA.clave,
+        idempotencyKey: `idem-reemplazo-ajeno-${suf}`,
+        body: { ...bodyPedido, resourceId: clienteAjeno, reemplazar: [codigoPedido1] },
+      });
+      const errorAjeno = await rReemplazoAjeno.json();
+      const rReemplazoInexistente = await reqApi("crearPedido", {
+        tenantId: tenantA,
+        token: credA.clave,
+        idempotencyKey: `idem-reemplazo-inexistente-${suf}`,
+        body: { ...bodyPedido, resourceId: clienteAjeno, reemplazar: ["P-99999"] },
+      });
+      const errorInexistente = await rReemplazoInexistente.json();
+      const pedidosDespues = await db.select().from(schema.pedidos).where(eq(schema.pedidos.tenantId, tenantA));
+      const [prodTrasRechazo] = await db.select({ stock: schema.productos.stock }).from(schema.productos)
+        .where(and(eq(schema.productos.tenantId, tenantA), eq(schema.productos.id, "MART-01")));
+      ok(
+        rReemplazoAjeno.status === 422 && rReemplazoInexistente.status === 422 &&
+        errorAjeno.codigo === "pedido_invalido" && JSON.stringify(errorAjeno) === JSON.stringify(errorInexistente),
+        "crearPedido rechaza reemplazo ajeno con 422 genérico (sin revelar existencia)",
+      );
+      ok(
+        pedidosDespues.length === pedidosAntes.length &&
+        pedidosDespues.some(p => p.codigo === codigoPedido1 && p.resourceId === cliente1 && p.pedidoEstado === "creado") &&
+        prodTrasRechazo.stock === prodTrasReplay.stock,
+        "reemplazo ajeno rechazado sin cancelar ni crear pedido ni alterar stock",
+      );
     }
 
     console.log("5) Comprobante (por_validar), delivery tras pago, devolución, cancelación, políticas y pedirPersona");

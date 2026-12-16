@@ -19,7 +19,7 @@ import { horasDeReserva, liberar, reservar } from "../inventario";
 import { cargarNegocio } from "../negocio";
 import { estadoResumenPedido, transicionarPedido } from "./estados";
 import { registrarHistorial, type TxPedido } from "./historial";
-import { asegurarClienteMostrador } from "./mostrador";
+import { asegurarClienteMostrador, RESOURCE_MOSTRADOR } from "./mostrador";
 
 export type { ResultadoCancelacion };
 
@@ -139,7 +139,34 @@ export async function guardarPedido(
   datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & { resourceId?: string | null; reemplazar?: string[]; usuario?: string },
 ): Promise<Pedido> {
   return db.transaction(async (tx) => {
-    for (const codigo of datos.reemplazar ?? []) await anularPedidoPendiente(tx, tenantId, codigo);
+    const resourceIdSolicitado = datos.resourceId?.trim();
+    // Un código repetido representa el mismo pedido, no dos cancelaciones.
+    const reemplazos = [...new Set(datos.reemplazar ?? [])].sort();
+    const reemplazoInvalido = () => new PedidoInvalido(["No se pudo reemplazar el pedido indicado."]);
+
+    if (reemplazos.length > 0) {
+      // Mostrador es una identidad compartida, no un cliente identificado.
+      if (!resourceIdSolicitado || resourceIdSolicitado === RESOURCE_MOSTRADOR) {
+        throw reemplazoInvalido();
+      }
+
+      // Validar TODA la lista bajo bloqueo de fila antes de cancelar o liberar stock.
+      // El orden estable evita invertir el orden de los bloqueos entre reemplazos.
+      // No revelar si un código existe, es ajeno o ya dejó de ser elegible.
+      const propios = await tx
+        .select({ codigo: schema.pedidos.codigo })
+        .from(schema.pedidos)
+        .where(and(
+          eq(schema.pedidos.tenantId, tenantId),
+          eq(schema.pedidos.resourceId, resourceIdSolicitado),
+          inArray(schema.pedidos.codigo, reemplazos),
+          inArray(schema.pedidos.pedidoEstado, ["creado", "confirmado"]),
+          inArray(schema.pedidos.pagoEstado, ["pendiente", "rechazado"]),
+        ))
+        .orderBy(asc(schema.pedidos.codigo))
+        .for("update");
+      if (propios.length !== reemplazos.length) throw reemplazoInvalido();
+    }
 
     const [{ ultimo }] = await tx
       .insert(schema.contadoresPedido)
@@ -151,10 +178,16 @@ export async function guardarPedido(
       .returning({ ultimo: schema.contadoresPedido.ultimo });
     const codigo = `P-${String(ultimo).padStart(4, "0")}`;
 
+    // Mantener el orden contador -> inventario también en los reemplazos.
+    // Los pedidos autorizados siguen bloqueados hasta el commit o rollback.
+    for (const codigoAnterior of reemplazos) {
+      if (!(await anularPedidoPendiente(tx, tenantId, codigoAnterior))) throw reemplazoInvalido();
+    }
+
     const usuario = datos.usuario?.trim() || "sistema";
     await reservar(tx, tenantId, datos.items, { referencia: codigo, motivo: "pedido creado", usuario });
 
-    const resourceId = datos.resourceId?.trim() ? datos.resourceId.trim() : await asegurarClienteMostrador(tx, tenantId);
+    const resourceId = resourceIdSolicitado || await asegurarClienteMostrador(tx, tenantId);
 
     let direccion: string | null = datos.direccion?.trim() || null;
     if (!direccion && datos.tipoEntrega === "delivery" && resourceId) {

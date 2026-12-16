@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
-import { PedidoInvalido } from "@nova/contrato";
+import { PedidoInvalido, StockInsuficiente } from "@nova/contrato";
 
 class FalloPrueba extends Error {}
 function verificar(cond: unknown, mensaje: string): asserts cond {
@@ -61,7 +61,7 @@ async function main() {
       console.log("Sandbox aislado verificado:", id);
 
       const { sembrar } = await import("../arm/src/models/db/seed");
-      const { crearPedidoDe, liberarReservasVencidas, transicionarPedido } = await import("../arm/src/models/pedidos");
+      const { crearPedidoDe, guardarPedido, liberarReservasVencidas, transicionarPedido } = await import("../arm/src/models/pedidos");
       const A = "s2-propiedad-a";
       const B = "s2-propiedad-b";
       const clienteA = "sim-cliente-a";
@@ -94,7 +94,7 @@ async function main() {
       // pueden avanzar incluso cuando una transacción revierte.
       async function snapshot() {
         const tablas = ["pedidos", "pedido_items", "productos", "contadores_pedido", "historial_pedido",
-          "auditoria", "movimientos_stock", "cotizaciones_envio", "tareas_humanas", "clientes", "comprobantes"];
+          "auditoria", "movimientos_stock", "cotizaciones_envio", "tareas_humanas", "clientes", "comprobantes", "eventos_salida"];
         const result = [];
         for (const tabla of tablas) {
           const r = await db.execute(sql`select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text), '[]'::jsonb)::text as estado
@@ -130,6 +130,9 @@ async function main() {
       await rechazo("sin identidad", () => crear(A, null, [propio.codigo]));
       await rechazo("identidad en blanco", () => crear(A, "   ", [propio.codigo]));
 
+      const mostrador = await crear(A, null);
+      await rechazo("identidad compartida mostrador", () => crear(A, "mostrador", [mostrador.codigo]));
+
       const antes = await stock(A);
       const nuevo = await crear(A, clienteA, [propio.codigo]);
       verificar((await pedido(A, propio.codigo)).pedidoEstado === "cancelado", "No se canceló el pedido propio.");
@@ -138,6 +141,34 @@ async function main() {
       verificar((await pedido(A, ajeno.codigo)).pedidoEstado === "creado", "Se alteró el pedido ajeno.");
       console.log("OK: reemplazo propio");
       await rechazo("pedido cancelado", () => crear(A, clienteA, [propio.codigo]));
+
+      // Ejercitar un fallo DESPUÉS de la anulación y liberación de la reserva:
+      // guardarPedido evita el prechequeo de catálogo de crearPedidoDe.
+      const antesRollback = await snapshot();
+      const cantidad = await stock(A) + 2; // ni siquiera la unidad liberada alcanza
+      const item = nuevo.items[0];
+      const subtotal = cantidad * item.precio_unitario_bs;
+      let errorStock: unknown;
+      try {
+        await guardarPedido(A, {
+          ...nuevo,
+          resourceId: clienteA,
+          reemplazar: [nuevo.codigo],
+          items: [{ ...item, cantidad, subtotal_bs: subtotal }],
+          subtotal_bs: subtotal,
+          envio_bs: 0,
+          total_bs: subtotal,
+        });
+      } catch (e) { errorStock = e; }
+      verificar(errorStock instanceof StockInsuficiente, "Se esperaba falta de stock dentro de la transacción.");
+      verificar((await snapshot()) === antesRollback, "Rollback por stock: quedaron cambios de pedido, inventario o historial.");
+      console.log("OK: rollback tras anular y liberar stock");
+
+      const stockDuplicado = await stock(A);
+      await crear(A, clienteA, [nuevo.codigo, nuevo.codigo]);
+      verificar((await pedido(A, nuevo.codigo)).pedidoEstado === "cancelado" &&
+        await stock(A) === stockDuplicado, "Un código repetido no debe liberar stock dos veces.");
+      console.log("OK: código de reemplazo duplicado");
 
       const pagado = await crear(A, clienteA);
       const tr = await db.transaction(tx => transicionarPedido(tx, A, pagado.codigo, {
