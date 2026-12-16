@@ -15,10 +15,39 @@ const completed = (text: string) => ({
   ],
 });
 async function main() {
-  assert.equal(responsesConfig({}), null);
-  assert.equal(responsesConfig({ ARM_AI_ENABLED: "0", HOSTED_API_KEY: "key", HOSTED_MODEL: "m" }), null);
-  assert.equal(responsesConfig({ ARM_AI_ENABLED: "1", HOSTED_MODEL: "m" }), null);
-  assert.equal(responsesConfig({ ARM_AI_ENABLED: "1", HOSTED_API_KEY: "key", HOSTED_MODEL: "m" })?.model, "m");
+  assert.equal(
+  responsesConfig({ NODE_ENV: "test" }),
+  null
+);
+
+assert.equal(
+  responsesConfig({
+    NODE_ENV: "test",
+    ARM_AI_ENABLED: "0",
+    HOSTED_API_KEY: "key",
+    HOSTED_MODEL: "m",
+  }),
+  null
+);
+
+assert.equal(
+  responsesConfig({
+    NODE_ENV: "test",
+    ARM_AI_ENABLED: "1",
+    HOSTED_MODEL: "m",
+  }),
+  null
+);
+
+assert.equal(
+  responsesConfig({
+    NODE_ENV: "test",
+    ARM_AI_ENABLED: "1",
+    HOSTED_API_KEY: "key",
+    HOSTED_MODEL: "m",
+  })?.model,
+  "m"
+);
   let calls = 0;
   const mocked: typeof fetch = async (input, init) => {
     calls++;
