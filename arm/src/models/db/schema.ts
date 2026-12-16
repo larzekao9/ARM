@@ -337,11 +337,31 @@ export const comprobantes = pgTable(
   },
   (t) => [
     foreignKey({ columns: [t.tenantId, t.pedidoCodigo], foreignColumns: [pedidos.tenantId, pedidos.codigo] }),
+    unique("comprobantes_tenant_id_id_unique").on(t.tenantId, t.id),
     check("comprobantes_estado_valido", sql`${t.estado} in ('por_validar','aprobado','rechazado')`),
     check("comprobantes_concepto_valido", sql`${t.concepto} in ('pedido','envio')`),
     // Una misma operación bancaria no puede aprobarse dos veces (anti-duplicados, a nivel de base de datos).
     uniqueIndex("comprobantes_operacion_aprobada_unica").on(t.tenantId, t.nroOperacion).where(sql`${t.estado} = 'aprobado' and ${t.nroOperacion} is not null`),
     index("comprobantes_tenant_estado").on(t.tenantId, t.estado),
+  ],
+);
+
+/** Imagen privada API v1, separada del listado de comprobantes. La FK impide cruzar tenants. */
+export const imagenesComprobante = pgTable(
+  "imagenes_comprobante",
+  {
+    tenantId: text("tenant_id").notNull(),
+    comprobanteId: integer("comprobante_id").notNull(),
+    contenidoBase64: text("contenido_base64").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.comprobanteId] }),
+    foreignKey({
+      name: "imagenes_comprobante_comprobante_tenant_fk",
+      columns: [t.tenantId, t.comprobanteId],
+      foreignColumns: [comprobantes.tenantId, comprobantes.id],
+    }).onDelete("cascade"),
+    check("imagenes_comprobante_tamano", sql`length(${t.contenidoBase64}) between 1 and 11184812`),
   ],
 );
 

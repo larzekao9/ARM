@@ -108,7 +108,7 @@ export type ResultadoRegistro =
 /** Registra el comprobante como `por_validar`. NO confirma nada: una persona decide en el panel. */
 export async function registrarComprobante(
   tenantId: string,
-  p: { resourceId: string; imagenRef: string; imagenMime: string; extraido?: DatosExtraidos | null; ahora?: Date },
+  p: { resourceId: string; imagenRef: string; imagenMime: string; imagenBytes?: Buffer; extraido?: DatosExtraidos | null; ahora?: Date },
 ): Promise<ResultadoRegistro> {
   // ¿Paga los productos de un pedido o el delivery (cuando pidió que lo pague la tienda)? Si hay las dos cosas, manda el monto de la imagen.
   const pedidoPago = await pedidoPorPagarDe(tenantId, p.resourceId);
@@ -175,6 +175,15 @@ export async function registrarComprobante(
         validaciones,
       })
       .returning({ id: schema.comprobantes.id });
+    // Las imágenes de API v1 se confirman junto con el comprobante, no en disco.
+    if (p.imagenRef === "db:comprobante") {
+      if (!p.imagenBytes?.length) throw new Error("Imagen de comprobante ausente");
+      await tx.insert(schema.imagenesComprobante).values({
+        tenantId, comprobanteId: c.id, contenidoBase64: p.imagenBytes.toString("base64"),
+      });
+    } else if (p.imagenBytes) {
+      throw new Error("Referencia de imagen inconsistente");
+    }
     if (concepto === "pedido") {
       if (pedido.pagoEstado === "pendiente" || pedido.pagoEstado === "rechazado") {
         await transicionarPedido(tx, tenantId, pedido.codigo, {
@@ -365,4 +374,13 @@ export async function leerComprobanteDe(tenantId: string, id: number) {
     .from(schema.comprobantes)
     .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.id, id)));
   return c ?? null;
+}
+
+/** Solo para el endpoint privado del panel, después de autenticar y verificar tenant. */
+export async function leerImagenComprobanteDb(tenantId: string, comprobanteId: number): Promise<Buffer | null> {
+  const [fila] = await db.select({ contenido: schema.imagenesComprobante.contenidoBase64 })
+    .from(schema.imagenesComprobante)
+    .where(and(eq(schema.imagenesComprobante.tenantId, tenantId),
+      eq(schema.imagenesComprobante.comprobanteId, comprobanteId)));
+  return fila ? Buffer.from(fila.contenido, "base64") : null;
 }

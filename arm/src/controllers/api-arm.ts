@@ -7,17 +7,16 @@ import {
   type NombreOperacionApiV1,
   type Producto,
 } from "@nova/contrato";
-import { ImagenInvalida, guardarImagenPrivada } from "@/models/almacen";
+import { ImagenInvalida, validarImagenPrivada } from "@/models/almacen";
 import {
-  abortarIdempotencia,
   autenticarCredencialApi,
-  completarIdempotencia,
   consumirLimiteTasa,
   crearTareaAtencionCliente,
   hashParametros,
-  iniciarIdempotencia,
+  ejecutarIdempotente,
   registrarAuditoriaApi,
 } from "@/models/api-arm";
+import { transaccionApi } from "@/models/db";
 import { buscarConocimiento } from "@/models/conocimiento";
 import { leerCatalogo } from "@/models/datos";
 import { cargarInformacionNegocio } from "@/models/negocio";
@@ -35,7 +34,7 @@ import {
 /**
  * Controlador de la API HTTP v1 del ARM (`/api/arm/v1/<operacion>`).
  * - Autenticación por credencial revocable ligada a un negocio (`Authorization: Bearer <clave>` + `X-Tenant-Id`).
- * - Idempotencia obligatoria en escrituras (`Idempotency-Key`, retención 24 h).
+ * - Idempotencia obligatoria en escrituras (`Idempotency-Key`, resultado durable).
  * - Límite de tasa por credencial y auditoría sin PII.
  * - Operaciones prohibidas (`confirmarPago`, `editarPrecio`, `ajustarStock`, `aplicarDescuento`, reembolsos) → 404.
  */
@@ -144,10 +143,10 @@ async function ejecutarOperacion(
           destinatario?: string | null;
         } | null;
       };
-      let img: { ref: string; mime: string };
+      let mime: string;
+      const bytes = Buffer.from(d.imagenBase64, "base64");
       try {
-        const bytes = Buffer.from(d.imagenBase64, "base64");
-        img = guardarImagenPrivada(tenantId, bytes);
+        mime = validarImagenPrivada(tenantId, bytes);
       } catch (e) {
         if (e instanceof ImagenInvalida) {
           throw new ErrorApiNegocio(400, "imagen_invalida", e.message);
@@ -156,8 +155,9 @@ async function ejecutarOperacion(
       }
       const r = await registrarComprobante(tenantId, {
         resourceId: d.resourceId,
-        imagenRef: img.ref,
-        imagenMime: img.mime,
+        imagenRef: "db:comprobante",
+        imagenMime: mime,
+        imagenBytes: bytes,
         extraido: d.datosLeidos ?? null,
       });
       if (!r.ok) {
@@ -336,72 +336,68 @@ export async function manejarOperacionApiV1(req: Request, operacion: string): Pr
     return respuestaError(400, "entrada_invalida", "Datos de entrada inválidos");
   }
 
-  // 6. Idempotencia obligatoria en escrituras (`Idempotency-Key`)
-  let claveIdem: string | null = null;
-  if (def.escritura) {
-    const rawKey = req.headers.get("idempotency-key")?.trim() ?? "";
-    if (!rawKey || rawKey.length > 128) {
-      await auditar(400, "idempotency_key_requerida");
-      return respuestaError(400, "idempotency_key_requerida", "Las operaciones de escritura requieren el encabezado Idempotency-Key");
-    }
-    claveIdem = rawKey;
-    const hash = hashParametros(validado.data);
-    const inicio = await iniciarIdempotencia(tenantId, claveIdem, opNombre, hash);
-    if (inicio.estado === "conflicto_parametros") {
-      await auditar(422, "idempotency_conflicto_parametros");
-      return respuestaError(
-        422,
-        "idempotency_conflicto_parametros",
-        "La clave de idempotencia ya fue usada con parámetros distintos",
-      );
-    }
-    if (inicio.estado === "en_curso") {
-      await auditar(409, "idempotency_en_curso");
-      return respuestaError(409, "idempotency_en_curso", "Ya existe una operación en curso con esta Idempotency-Key");
-    }
-    if (inicio.estado === "repetido") {
-      const codigoGuardado =
-        inicio.respuesta && typeof inicio.respuesta === "object" && "codigo" in inicio.respuesta
-          ? String((inicio.respuesta as { codigo: unknown }).codigo)
-          : null;
-      await auditar(inicio.statusHttp, codigoGuardado, true);
-      return Response.json(inicio.respuesta, {
-        status: inicio.statusHttp,
-        headers: { "cache-control": "no-store", "x-idempotency-replay": "true" },
-      });
-    }
+  // 6. Idempotencia obligatoria en escrituras.
+  const clave = req.headers.get("idempotency-key")?.trim() ?? "";
+  if (def.escritura && (!clave || clave.length > 128)) {
+    await auditar(400, "idempotency_key_requerida");
+    return respuestaError(400, "idempotency_key_requerida", "Las operaciones de escritura requieren el encabezado Idempotency-Key");
   }
 
-  // 7. Ejecución
-  try {
-    const resultado = await ejecutarOperacion(opNombre, tenantId, validado.data);
-    const cuerpoRespuesta = resultado === undefined ? null : resultado;
-    if (claveIdem) {
-      await completarIdempotencia(tenantId, claveIdem, opNombre, 200, cuerpoRespuesta);
-    }
-    await auditar(200, null);
-    return Response.json(cuerpoRespuesta, {
-      status: 200,
-      headers: { "cache-control": "no-store" },
-    });
-  } catch (e) {
-    if (e instanceof ErrorApiNegocio) {
-      const cuerpoError = e.detalles
+  // Los errores de dominio se persisten como resultado terminal, pero los
+  // efectos parciales del negocio se revierten en el savepoint. Un error
+  // inesperado propaga y revierte también la reserva y el resultado.
+  const ejecutar = async (): Promise<{ statusHttp: number; respuesta: unknown }> => {
+    try {
+      const resultado = def.escritura
+        ? await transaccionApi(() => ejecutarOperacion(opNombre, tenantId, validado.data))
+        : await ejecutarOperacion(opNombre, tenantId, validado.data);
+      return { statusHttp: 200, respuesta: resultado ?? null };
+    } catch (e) {
+      if (!(e instanceof ErrorApiNegocio)) throw e;
+      const respuesta = e.detalles
         ? { codigo: e.codigo, error: e.message, detalles: e.detalles }
         : { codigo: e.codigo, error: e.message };
-      if (claveIdem) {
-        await completarIdempotencia(tenantId, claveIdem, opNombre, e.status, cuerpoError);
+      return { statusHttp: e.status, respuesta };
+    }
+  };
+
+  try {
+    let resultado: { statusHttp: number; respuesta: unknown };
+    let replay = false;
+    if (def.escritura) {
+      const idem = await ejecutarIdempotente(tenantId, clave, opNombre, hashParametros(validado.data), ejecutar);
+      if (idem.estado === "conflicto_parametros") {
+        await auditar(422, "idempotency_conflicto_parametros");
+        return respuestaError(422, "idempotency_conflicto_parametros", "La clave de idempotencia ya fue usada con parámetros distintos");
       }
-      await auditar(e.status, e.codigo);
-      return Response.json(cuerpoError, {
-        status: e.status,
-        headers: { "cache-control": "no-store" },
-      });
+      if (idem.estado === "en_curso") {
+        await auditar(409, "idempotency_en_curso");
+        return respuestaError(409, "idempotency_en_curso", idem.requiereReconciliacion
+          ? "Resultado histórico incierto: requiere conciliación autorizada; no reejecutar con otra clave"
+          : "Ya existe una operación en curso con esta Idempotency-Key",
+          { requiereReconciliacion: idem.requiereReconciliacion },
+          idem.requiereReconciliacion ? undefined : { "retry-after": "1" });
+      }
+      resultado = idem;
+      replay = idem.estado === "repetido";
+    } else {
+      resultado = await ejecutar();
     }
-    if (claveIdem) {
-      await abortarIdempotencia(tenantId, claveIdem, opNombre);
-    }
-    await auditar(500, "error_interno");
+
+    // Auditoría HTTP después de commit. Si falla, el cliente puede repetir
+    // con la misma clave; jamás borrar el resultado comercial confirmado.
+    const codigoError = resultado.statusHttp >= 400 && resultado.respuesta &&
+      typeof resultado.respuesta === "object" && "codigo" in resultado.respuesta
+      ? String(resultado.respuesta.codigo) : null;
+    await auditar(resultado.statusHttp, codigoError, replay);
+    return Response.json(resultado.respuesta, {
+      status: resultado.statusHttp,
+      headers: { "cache-control": "no-store", ...(replay ? { "x-idempotency-replay": "true" } : {}) },
+    });
+  } catch {
+    // El commit puede haber ocurrido aun si se perdió la conexión. No se
+    // intenta borrar ni recalificar la clave en ningún caso.
+    try { await auditar(500, "error_interno"); } catch { /* no ocultar el 500 ni reejecutar */ }
     return respuestaError(500, "error_interno", "Error interno del servidor");
   }
 }
