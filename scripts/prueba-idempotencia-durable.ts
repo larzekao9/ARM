@@ -1,0 +1,342 @@
+/**
+ * ARM #4 — pruebas RED de idempotencia durable (sin cambios funcionales).
+ * SOLO sandbox nuevo s2-guardrail; no .env.local, red HTTP, IA, ni limpieza de bases.
+ * Uso: tsx scripts/prueba-idempotencia-durable.ts <directorio-sandbox>
+ * EXIT 0 = verde, 1 = invariantes incumplidas, 2 = preparación/inyección fallida.
+ * Los fallos inyectados son SQL real y, en un caso, muerte de un proceso Node.
+ */
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+
+const A = "s2-idempotencia-a";
+const B = "s2-idempotencia-b";
+const PRODUCTO = "HE-003";
+const BARRERA = 427104;
+const PREFIJO = "s2-idem-";
+const TABLAS = ["pedidos", "pedido_items", "productos", "contadores_pedido",
+  "movimientos_stock", "historial_pedido", "ventas", "tareas_humanas",
+  "cotizaciones_envio", "comprobantes", "eventos_salida", "auditoria"] as const;
+type Snapshot = { stock: number; tablas: Record<string, any[]> };
+type Resultado = { status: number; body: any; replay: boolean };
+type Solicitud = { tenant: string; token: string; key: string; body: unknown; op: string };
+
+class Preparacion extends Error {}
+function exigir(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Preparacion(msg);
+}
+function leer(ruta: string) { return JSON.parse(readFileSync(ruta, "utf8")); }
+function conexion(folder: string) {
+  const id = basename(folder);
+  exigir(/^[a-f0-9]{12}$/.test(id), "ID de sandbox inválido");
+  const m = leer(join(folder, "manifest.json"));
+  const database = "nova_eval_arm_" + id;
+  const role = "nova_eval_a_" + id;
+  exigir(m.sandbox_id === id && m.profile === "s2-guardrail" &&
+    m.status === "databases_ready" && m.host === "127.0.0.1" && m.port === 5433 &&
+    m.arm_db === database && m.arm_role === role &&
+    m.arm_commit === "c5223724267814b3216baedeec86a1463d873c67", "Manifiesto fuera del laboratorio");
+  const url = leer(join(folder, "connections.json")).arm;
+  exigir(typeof url === "string", "Falta la conexión aislada");
+  const u = new URL(url);
+  exigir(u.protocol === "postgresql:" && u.hostname === "127.0.0.1" && u.port === "5433" &&
+    u.username === role && /^[a-f0-9]{64}$/.test(u.password) && u.pathname === "/" + database &&
+    !u.search && !u.hash, "Destino no permitido");
+  process.env.DATABASE_URL = url;
+  Object.assign(process.env, { NODE_ENV: "test", ARM_AI_ENABLED: "0" });
+  return { id, database, role };
+}
+async function modelos(folder: string) {
+  const destino = conexion(folder);
+  const { db, pool, schema } = await import("../arm/src/models/db");
+  try {
+    const { rows } = await pool.query("select current_database() as db, current_user as role, inet_server_port() as port");
+    exigir(rows[0].db === destino.database && rows[0].role === destino.role &&
+      rows[0].port === 5433, "Identidad PostgreSQL inesperada");
+  } catch (e) { await pool.end(); throw e; }
+  return { db, pool, schema, destino };
+}
+async function api(s: Solicitud): Promise<Resultado> {
+  const { manejarOperacionApiV1 } = await import("../arm/src/controllers/api-arm");
+  const r = await manejarOperacionApiV1(new Request("http://127.0.0.1/api/arm/v1/" + s.op, {
+    method: "POST", headers: { "content-type": "application/json", "authorization": "Bearer " + s.token,
+      "x-tenant-id": s.tenant, "idempotency-key": s.key }, body: JSON.stringify(s.body),
+  }), s.op);
+  return { status: r.status, body: await r.json(), replay: r.headers.get("x-idempotency-replay") === "true" };
+}
+function canonico(x: unknown): unknown {
+  if (Array.isArray(x)) return x.map(canonico);
+  if (x && typeof x === "object") return Object.fromEntries(
+    Object.entries(x).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonico(v)]));
+  return x;
+}
+const iguales = (a: unknown, b: unknown) => JSON.stringify(canonico(a)) === JSON.stringify(canonico(b));
+const pausa = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+// Subproceso real para la prueba de caída. No acepta credenciales por argv.
+// El padre conserva run.lock; el hijo solo ejecuta la operación de la barrera.
+async function worker(folder: string) {
+  const m = leer(join(folder, "consumed.json"));
+  exigir(m.status === "arm_durable_idempotency_started" && m.pid === process.ppid &&
+    readFileSync(join(folder, "run.lock"), "utf8") === String(process.ppid), "Worker sin padre de laboratorio");
+  let stdin = "";
+  for await (const chunk of process.stdin) stdin += String(chunk);
+  const s: Solicitud = JSON.parse(stdin);
+  exigir(s.tenant === A && s.key === PREFIJO + "crash" && s.op === "crearPedido", "Solicitud worker inválida");
+  const { pool } = await modelos(folder);
+  try { await api(s); } finally { await pool.end(); }
+}
+
+async function main(folder: string) {
+  // Validar antes de adquirir el lock; nunca importar modelos con URL heredada.
+  const { id } = conexion(folder);
+  const lock = join(folder, "run.lock");
+  const consumed = join(folder, "consumed.json");
+  exigir(!existsSync(consumed), "Sandbox ya consumido");
+  writeFileSync(lock, String(process.pid), { flag: "wx" });
+  try {
+    exigir(!existsSync(consumed), "Sandbox ya consumido");
+    const { db, pool, schema } = await modelos(folder);
+    try {
+      const negocios = await db.select({ tenant: schema.negocios.tenantId }).from(schema.negocios);
+      exigir(negocios.length === 1 && negocios[0].tenant === "ferreteria-prueba", "Sandbox no está en estado inicial");
+      writeFileSync(consumed, JSON.stringify({ sandbox_id: id, status: "arm_durable_idempotency_started", pid: process.pid }), { flag: "wx" });
+      console.log("Sandbox aislado verificado:", id);
+      const { sembrar } = await import("../arm/src/models/db/seed");
+      const { crearCredencialApi } = await import("../arm/src/models/api-arm");
+      await sembrar(A, "demo");
+      await sembrar(B, "demo");
+      const clientes = ["seq", "race", "pre", "post", "crash", "lost", "ttl", "other", "scope"].map(x => "sim-idem-" + x);
+      await db.insert(schema.clientes).values([
+        ...clientes.map(resourceId => ({ tenantId: A, resourceId })),
+        ...clientes.map(resourceId => ({ tenantId: B, resourceId })),
+      ]);
+      const credA = await crearCredencialApi(A, { nombre: "Prueba durable A" });
+      const credB = await crearCredencialApi(B, { nombre: "Prueba durable B" });
+      const pedido = (name: string, tenant = A): Solicitud => ({
+        tenant, token: tenant === A ? credA.clave : credB.clave, key: PREFIJO + name,
+        op: "crearPedido", body: { resourceId: "sim-idem-" + name, tipoEntrega: "recojo",
+          zona: null, items: [{ productoId: PRODUCTO, cantidad: 1 }] },
+      });
+      async function snapshot(tenant = A): Promise<Snapshot> {
+        const tablas: Record<string, any[]> = {};
+        for (const t of TABLAS) {
+          // Lista fija, no proviene de argumentos. Auditoría API cambia en cada intento;
+          // se observa aparte, no se confunde con efectos comerciales.
+          const filtro = t === "auditoria" ? " and entidad <> 'api_arm'" : "";
+          const r = await pool.query("select to_jsonb(t) as fila from " + t +
+            " t where tenant_id=$1" + filtro + " order by to_jsonb(t)::text", [tenant]);
+          tablas[t] = r.rows.map(x => x.fila);
+        }
+        const prod = tablas.productos.find(x => x.id === PRODUCTO);
+        exigir(prod && Number.isInteger(prod.stock), "Producto de prueba ausente");
+        return { stock: prod.stock, tablas };
+      }
+      exigir((await snapshot()).stock >= 12, "Stock inicial insuficiente para escenarios independientes");
+      const delta = (antes: Snapshot, despues: Snapshot, tabla: string) =>
+        despues.tablas[tabla].length - antes.tablas[tabla].length;
+      function unPedido(antes: Snapshot, despues: Snapshot, codigo: string) {
+        const nuevos = despues.tablas.pedidos.filter(p => !antes.tablas.pedidos.some(q => q.codigo === p.codigo));
+        return delta(antes, despues, "pedidos") === 1 && nuevos[0]?.codigo === codigo &&
+          nuevos[0]?.pago_estado === "pendiente" && antes.stock - despues.stock === 1 &&
+          delta(antes, despues, "pedido_items") === 1 &&
+          despues.tablas.pedido_items.some(x => x.pedido_codigo === codigo && x.producto_id === PRODUCTO && x.cantidad === 1) &&
+          delta(antes, despues, "movimientos_stock") === 1 &&
+          despues.tablas.movimientos_stock.some(x => x.referencia === codigo && x.tipo === "reserva") &&
+          delta(antes, despues, "historial_pedido") === 3 &&
+          despues.tablas.historial_pedido.filter(x => x.pedido_codigo === codigo).length === 3 &&
+          iguales(antes.tablas.ventas, despues.tablas.ventas);
+      }
+      let fallos = 0;
+      let pruebas = 0;
+      function check(cond: unknown, label: string) {
+        pruebas++;
+        if (!cond) fallos++;
+        console.log((cond ? "OK: " : "RED: ") + label);
+      }
+      async function intento(s: Solicitud): Promise<Resultado> {
+        try { return await api(s); } catch { return { status: 0, body: null, replay: false }; }
+      }
+      const s = pedido("seq");
+      const base = await snapshot();
+      const first = await api(s);
+      exigir(first.status === 200 && typeof first.body.codigo === "string", "No se pudo crear el pedido de control");
+      const committed = await snapshot();
+      const replay = await api(s);
+      check(replay.status === 200 && replay.replay && iguales(replay.body, first.body) &&
+        unPedido(base, committed, first.body.codigo) && iguales(committed, await snapshot()), "repetición secuencial / estado completo");
+      const conflict = await api({ ...s, body: { ...s.body as object, resourceId: "sim-idem-other" } });
+      check(conflict.status === 422 && conflict.body.codigo === "idempotency_conflicto_parametros" &&
+        iguales(committed, await snapshot()), "misma clave, otro cliente: conflicto sin revelar resultado");
+      const changed = await api({ ...s, body: { ...s.body as object, items: [{ productoId: PRODUCTO, cantidad: 2 }] } });
+      check(changed.status === 422 && iguales(committed, await snapshot()), "misma clave, distintos parámetros");
+      const baseRace = await snapshot();
+      const r = pedido("race");
+      const concurrentes = await Promise.all([api(r), api(r)]);
+      const ganador = concurrentes.find(x => x.status === 200);
+      const retryRace = await api(r);
+      check(ganador && concurrentes.every(x => x.status === 200 ? iguales(x.body, ganador.body) :
+        x.status === 409 && x.body.codigo === "idempotency_en_curso") &&
+        retryRace.status === 200 && iguales(retryRace.body, ganador.body) &&
+        unPedido(baseRace, await snapshot(), ganador.body.codigo), "dos solicitudes concurrentes / un pedido");
+
+      const beforeCrossA = await snapshot();
+      const baseB = await snapshot(B);
+      const cross = await api(pedido("seq", B));
+      check(cross.status === 200 && unPedido(baseB, await snapshot(B), cross.body.codigo) &&
+        (await api(s)).body.codigo === first.body.codigo && iguales(beforeCrossA, await snapshot()), "aislamiento misma clave entre negocios");
+      const beforeTask = await snapshot();
+      const task = { ...s, op: "pedirPersona", body: { resourceId: "sim-idem-seq", resumen: "Prueba sintética" } };
+      const t1 = await api(task);
+      const afterTask = await snapshot();
+      const t2 = await api(task);
+      check(t1.status === 200 && t2.status === 200 && iguales(t1.body, t2.body) &&
+        delta(beforeTask, afterTask, "tareas_humanas") === 1 && iguales(afterTask, await snapshot()) &&
+        iguales(beforeTask.tablas.pedidos, afterTask.tablas.pedidos), "aislamiento misma clave entre operaciones");
+
+      // Inyección PRECOMMIT: historial se inserta después de reservar e insertar el pedido.
+      // El trigger es de prueba y vive exclusivamente en la BD consumida.
+      await pool.query("create function s2_idem_pre() returns trigger language plpgsql as $$ begin " +
+        "if new.tenant_id = 's2-idempotencia-a' then raise exception 's2-idem-pre'; end if; return new; end $$");
+      await pool.query("create trigger s2_idem_pre before insert on historial_pedido for each row execute function s2_idem_pre()");
+      const beforePre = await snapshot();
+      let pre!: Resultado;
+      try { pre = await intento(pedido("pre")); }
+      finally { await pool.query("drop trigger s2_idem_pre on historial_pedido"); await pool.query("drop function s2_idem_pre()"); }
+      exigir(pre.status === 500 || pre.status === 0, "No se alcanzó el fallo precommit");
+      check(iguales(beforePre, await snapshot()), "fallo precommit: rollback pedido, stock, historial y ventas");
+      const retryPre = await api(pedido("pre"));
+      check(retryPre.status === 200 && unPedido(beforePre, await snapshot(), retryPre.body.codigo), "fallo precommit: reintento seguro");
+
+      // Fallo al persistir COMPLETADO: reproduciendo la frontera real (no se manipula la tabla para fabricar el caso).
+      // También se activa si una futura implementación intenta INSERT completado.
+      await pool.query("create function s2_idem_result() returns trigger language plpgsql as $$ begin " +
+        "if new.tenant_id = 's2-idempotencia-a' and new.operacion = 'crearPedido' and new.estado = 'completado' then " +
+        "if new.clave = 's2-idem-post' then raise exception 's2-idem-result'; " +
+        "elsif new.clave = 's2-idem-crash' then perform pg_advisory_xact_lock(427104::bigint); end if; end if; return new; end $$");
+      await pool.query("create trigger s2_idem_result before insert or update on idempotencia_arm for each row execute function s2_idem_result()");
+      try {
+        const beforePost = await snapshot();
+        const post = await intento(pedido("post"));
+        exigir(post.status === 500 || post.status === 0, "No se alcanzó el fallo al guardar resultado");
+        const afterPost = await snapshot();
+        console.log("EVIDENCIA postcommit: pedidos antes de reintento =", delta(beforePost, afterPost, "pedidos"));
+        // El trigger vuelve a fallar si no se desactiva para este caso.
+        await pool.query("alter table idempotencia_arm disable trigger s2_idem_result");
+        const retryPost = await api(pedido("post"));
+        const afterRetry = await snapshot();
+        console.log("EVIDENCIA postcommit: pedidos totales =", delta(beforePost, afterRetry, "pedidos"),
+          "reserva neta =", beforePost.stock - afterRetry.stock);
+        check(retryPost.status === 200 && unPedido(beforePost, afterRetry, retryPost.body.codigo) &&
+          (delta(beforePost, afterPost, "pedidos") === 0 ||
+            iguales(afterPost, afterRetry)), "fallo al guardar resultado: nunca duplicar efectos comerciales");
+        await pool.query("alter table idempotencia_arm enable trigger s2_idem_result");
+
+        // Caída REAL: conexión padre bloquea la escritura de resultado; se observa
+        // pg_locks y otra conexión comprueba el commit comercial antes de matar Node.
+        const beforeCrash = await snapshot();
+        const blocker = await pool.connect();
+        let child: ReturnType<typeof spawn> | undefined;
+        let backend: number | undefined;
+        try {
+          await blocker.query("select pg_advisory_lock($1::bigint)", [BARRERA]);
+          child = spawn(process.execPath, ["--import", "tsx", resolve(process.argv[1]), folder, "--worker"],
+            { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+          let spawnFailed = false;
+          child.on("error", () => { spawnFailed = true; });
+          child.stdin!.on("error", () => { spawnFailed = true; });
+          child.stdin!.end(JSON.stringify(pedido("crash")));
+          for (let n = 0; n < 200; n++) {
+            const q = await pool.query("select pid from pg_locks where locktype='advisory' and not granted " +
+              "and database=(select oid from pg_database where datname=current_database()) and classid=0 and objid=$1 and objsubid=1", [BARRERA]);
+            if (q.rows.length === 1) { backend = q.rows[0].pid; break; }
+            exigir(!spawnFailed && child.exitCode === null && child.signalCode === null, "Worker terminó antes de alcanzar la barrera");
+            await pausa(100);
+          }
+          exigir(backend !== undefined, "No se observó barrera transaccional en PostgreSQL");
+          const visible = await snapshot();
+          console.log("EVIDENCIA crash: pedidos visibles antes de matar Node =", delta(beforeCrash, visible, "pedidos"));
+          const cerrado = new Promise<void>(resolve => child!.once("exit", () => resolve()));
+          exigir(child.kill("SIGKILL"), "No se pudo terminar worker");
+          await Promise.race([cerrado, pausa(5000)]);
+          exigir(child.exitCode !== null || child.signalCode !== null, "Worker no terminó");
+          // El backend bloqueado pertenece al mismo rol aislado; terminarlo antes
+          // de liberar la barrera impide que su UPDATE se complete tras la caída.
+          const terminated = await pool.query("select pg_terminate_backend($1, 5000) as ok", [backend]);
+          const remaining = await pool.query("select 1 from pg_stat_activity where pid=$1", [backend]);
+          exigir(terminated.rows[0].ok || remaining.rowCount === 0, "No se pudo terminar backend aislado");
+          backend = undefined;
+        } finally {
+          if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+          if (backend !== undefined) await pool.query("select pg_terminate_backend($1, 5000)", [backend]);
+          try { await blocker.query("select pg_advisory_unlock($1::bigint)", [BARRERA]); }
+          finally { blocker.release(); }
+        }
+        // Quitar la barrera antes de reintentar en el proceso padre (otro proceso).
+        await pool.query("alter table idempotencia_arm disable trigger s2_idem_result");
+        const afterCrash = await snapshot();
+        const crashRetry = await api(pedido("crash"));
+        console.log("EVIDENCIA crash: retry HTTP", crashRetry.status, "pedidos tras caída =", delta(beforeCrash, afterCrash, "pedidos"));
+        const afterCrashRetry = await snapshot();
+        check(crashRetry.status === 200 ? unPedido(beforeCrash, afterCrashRetry, crashRetry.body.codigo) :
+          crashRetry.status === 409 && crashRetry.body.codigo === "idempotency_en_curso" && iguales(afterCrash, afterCrashRetry),
+          "muerte de proceso: recuperar o esperar sin repetir efectos");
+        // Avanzar el vencimiento en BD, únicamente para la clave huérfana.
+        // No esperar 24 h ni cambiar reloj del sistema. Si ya recuperó, no tocarla.
+        if (crashRetry.status === 409) {
+          await pool.query("update idempotencia_arm set expira_en=now()-interval '1 second' where tenant_id=$1 and clave=$2 and operacion='crearPedido' and estado='en_curso'", [A, PREFIJO + "crash"]);
+          const expired = await api(pedido("crash"));
+          const afterExpired = await snapshot();
+          console.log("EVIDENCIA huérfana vencida: HTTP", expired.status,
+            "pedidos =", delta(beforeCrash, afterExpired, "pedidos"), "reserva neta =", beforeCrash.stock - afterExpired.stock);
+          check(expired.status === 200 && unPedido(beforeCrash, afterExpired, expired.body.codigo),
+            "vencimiento de clave huérfana no permite duplicar el pedido");
+        }
+      } finally {
+        await pool.query("drop trigger s2_idem_result on idempotencia_arm");
+        await pool.query("drop function s2_idem_result()");
+      }
+
+      // Resultado durable, fallo de auditoría API antes de devolver HTTP.
+      await pool.query("create function s2_idem_audit() returns trigger language plpgsql as $$ begin " +
+        "if new.tenant_id='s2-idempotencia-a' and new.entidad='api_arm' and new.accion='api_v1:crearPedido' " +
+        "and new.detalle->>'statusHttp'='200' then raise exception 's2-idem-audit'; end if; return new; end $$");
+      await pool.query("create trigger s2_idem_audit before insert on auditoria for each row execute function s2_idem_audit()");
+      const beforeLost = await snapshot();
+      let lost!: Resultado;
+      try { lost = await intento(pedido("lost")); }
+      finally { await pool.query("drop trigger s2_idem_audit on auditoria"); await pool.query("drop function s2_idem_audit()"); }
+      exigir(lost.status === 500 || lost.status === 0, "No se alcanzó fallo previo a la respuesta");
+      const recovered = await api(pedido("lost"));
+      check(recovered.status === 200 && unPedido(beforeLost, await snapshot(), recovered.body.codigo) &&
+        (await api(pedido("lost"))).body.codigo === recovered.body.codigo, "resultado guardado / respuesta perdida");
+
+      // TTL COMPLETADO: observación de política actual, no imponer todavía si se
+      // permite una nueva operación al vencer retención. Registrar efecto real.
+      const ttl = pedido("ttl");
+      const ttlFirst = await api(ttl);
+      exigir(ttlFirst.status === 200, "No se pudo preparar TTL completado");
+      const beforeTTL = await snapshot();
+      await pool.query("update idempotencia_arm set expira_en=now()-interval '1 second' where tenant_id=$1 and clave=$2 and operacion='crearPedido' and estado='completado'", [A, ttl.key]);
+      const ttlRetry = await api(ttl);
+      const afterTTL = await snapshot();
+      console.log("OBS TTL completado: HTTP", ttlRetry.status, "replay", ttlRetry.replay,
+        "pedidos nuevos", delta(beforeTTL, afterTTL, "pedidos"), "reserva neta", beforeTTL.stock - afterTTL.stock);
+      check(delta(beforeTTL, afterTTL, "pedidos") === 0 ? iguales(beforeTTL, afterTTL) :
+        ttlRetry.status === 200 && unPedido(beforeTTL, afterTTL, ttlRetry.body.codigo), "TTL completado: estado comercial coherente con política observada");
+      const audit = await pool.query("select count(*)::int as n from auditoria where tenant_id=$1 and entidad='api_arm' and detalle->>'idempotenteRepetido'='true'", [A]);
+      check(audit.rows[0].n > 0, "auditoría de replays");
+      console.log("ARM #4: assertions=" + pruebas + " passed=" + (pruebas - fallos) + " failed=" + fallos);
+      process.exitCode = fallos ? 1 : 0;
+    } finally { await pool.end(); }
+  } finally { unlinkSync(lock); }
+}
+(async () => {
+  exigir(process.argv.length === 3 || (process.argv.length === 4 && process.argv[3] === "--worker"), "Indica un directorio de sandbox nuevo");
+  const folder = resolve(process.argv[2]);
+  if (process.argv[3] === "--worker") await worker(folder);
+  else await main(folder);
+})().catch(e => {
+  console.error(e instanceof Preparacion ? "Preparación/inyección: " + e.message : "Prueba detenida: " + (e instanceof Error ? e.name : "Error"));
+  process.exitCode = 2;
+});
