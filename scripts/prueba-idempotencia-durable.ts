@@ -426,9 +426,9 @@ async function main(folder: string) {
       let triggerPost = false;
       try {
         await bloqueoPost.query("select pg_advisory_lock($1::bigint)", [BARRERA_POST]);
-        await pool.query("create function s2_idem_after_commit() returns trigger language plpgsql as $ begin " +
+        await pool.query("create function s2_idem_after_commit() returns trigger language plpgsql as $s2post$ begin " +
           "if new.tenant_id='s2-idempotencia-a' and new.entidad='api_arm' and new.accion='api_v1:crearPedido' " +
-          "and new.detalle->>'statusHttp'='200' then perform pg_advisory_xact_lock(427105::bigint); end if; return new; end $");
+          "and new.detalle->>'statusHttp'='200' then perform pg_advisory_xact_lock(427105::bigint); end if; return new; end; $s2post$");
         funcionPost = true;
         await pool.query("create trigger s2_idem_after_commit before insert on auditoria for each row execute function s2_idem_after_commit()");
         triggerPost = true;
@@ -594,6 +594,8 @@ async function main(folder: string) {
   if (process.argv[3] === "--worker") await worker(folder);
   else await main(folder);
 })().catch(e => {
-  console.error(e instanceof Preparacion ? "Preparación/inyección: " + e.message : "Prueba detenida: " + (e instanceof Error ? e.name : "Error"));
+  // Mostrar solo SQLSTATE estructurado; nunca mensajes SQL, parámetros o URLs.
+  const codigo = e && typeof e === "object" && "code" in e && typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code) ? e.code : null;
+  console.error(e instanceof Preparacion ? "Preparación/inyección: " + e.message : "Prueba detenida: " + (e instanceof Error ? e.name : "Error") + (codigo ? " SQLSTATE=" + codigo : ""));
   process.exitCode = 2;
 });
