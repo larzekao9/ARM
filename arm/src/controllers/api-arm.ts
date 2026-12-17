@@ -179,6 +179,8 @@ async function ejecutarOperacion(
       const d = datos as {
         resourceId: string;
         imagenBase64: string;
+        pedidoCodigo?: string | null;
+        concepto?: "pedido" | "envio" | null;
         datosLeidos?: {
           montoBs?: number | null;
           fechaOperacion?: string | null;
@@ -202,8 +204,18 @@ async function ejecutarOperacion(
         imagenMime: mime,
         imagenBytes: bytes,
         extraido: d.datosLeidos ?? null,
+        pedidoCodigo: d.pedidoCodigo ?? null,
+        concepto: d.concepto ?? null,
       });
       if (!r.ok) {
+        if (r.motivo === "ambiguo") {
+          throw new ErrorApiNegocio(
+            409,
+            "comprobante_ambiguo",
+            "Hay más de un pago pendiente para este cliente; indica el código de pedido y el concepto",
+            { candidatos: r.candidatos },
+          );
+        }
         if (r.motivo === "sin_pedido") {
           throw new ErrorApiNegocio(404, "sin_pedido_por_pagar", "El cliente no tiene un pedido pendiente de pago");
         }
