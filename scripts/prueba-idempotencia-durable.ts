@@ -13,6 +13,7 @@ const A = "s2-idempotencia-a";
 const B = "s2-idempotencia-b";
 const PRODUCTO = "HE-003";
 const BARRERA = 427104;
+const BARRERA_POST = 427105;
 const PREFIJO = "s2-idem-";
 const WARNING_PG = "Calling client.query() when the client is already executing a query";
 let warningPgPadre = false;
@@ -79,6 +80,17 @@ const pausa = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 // Subproceso real para la prueba de caída. No acepta credenciales por argv.
 // El padre conserva run.lock; el hijo solo ejecuta la operación de la barrera.
+function observarWorker(child: ReturnType<typeof spawn>): Promise<void> {
+  // Capturar solo la advertencia buscada; no publicar stderr del hijo.
+  let colaStderr = "";
+  child.stderr!.setEncoding("utf8");
+  child.stderr!.on("data", (chunk: string) => {
+    const texto = colaStderr + chunk;
+    if (texto.includes(WARNING_PG)) warningPgHijo = true;
+    colaStderr = texto.slice(-WARNING_PG.length);
+  });
+  return new Promise<void>(resolve => child.once("close", () => resolve()));
+}
 async function worker(folder: string) {
   const m = leer(join(folder, "consumed.json"));
   exigir(m.status === "arm_durable_idempotency_started" && m.pid === process.ppid &&
@@ -86,7 +98,7 @@ async function worker(folder: string) {
   let stdin = "";
   for await (const chunk of process.stdin) stdin += String(chunk);
   const s: Solicitud = JSON.parse(stdin);
-  exigir(s.tenant === A && s.key === PREFIJO + "crash" && s.op === "crearPedido", "Solicitud worker inválida");
+  exigir(s.tenant === A && [PREFIJO + "crash", PREFIJO + "crash-after"].includes(s.key) && s.op === "crearPedido", "Solicitud worker inválida");
   const { pool } = await modelos(folder);
   try { await api(s); } finally { await pool.end(); }
 }
@@ -110,11 +122,13 @@ async function main(folder: string) {
       await migrate(db, { migrationsFolder: resolve("arm/drizzle") });
       console.log("Migraciones ARM aplicadas exclusivamente al sandbox");
       const { sembrar } = await import("../arm/src/models/db/seed");
-      const { crearCredencialApi, hashParametros } = await import("../arm/src/models/api-arm");
+      const { crearCredencialApi, hashParametros, ejecutarIdempotente, crearTareaAtencionCliente } = await import("../arm/src/models/api-arm");
+      const { transaccionApi } = await import("../arm/src/models/db");
+      const { sql } = await import("drizzle-orm");
       const { OPERACIONES_API_V1 } = await import("@nova/contrato");
       await sembrar(A, "demo");
       await sembrar(B, "demo");
-      const clientes = ["seq", "race", "pre", "post", "crash", "lost", "ttl", "other", "scope"].map(x => "sim-idem-" + x);
+      const clientes = ["seq", "race", "pre", "post", "crash", "crash-after", "lost", "ttl", "other", "scope"].map(x => "sim-idem-" + x);
       await db.insert(schema.clientes).values([
         ...clientes.map(resourceId => ({ tenantId: A, resourceId })),
         ...clientes.map(resourceId => ({ tenantId: B, resourceId })),
@@ -165,6 +179,76 @@ async function main(folder: string) {
       async function intento(s: Solicitud): Promise<Resultado> {
         try { return await api(s); } catch { return { status: 0, body: null, replay: false }; }
       }
+      async function filaIdem(s: Solicitud) {
+        const r = await pool.query("select * from idempotencia_arm where tenant_id=$1 and operacion=$2 and clave=$3",
+          [s.tenant, s.op, s.key]);
+        exigir(r.rows.length <= 1, "Más de una fila idempotente");
+        return r.rows[0] ?? null;
+      }
+      function hashSolicitud(s: Solicitud) {
+        const def = OPERACIONES_API_V1[s.op as keyof typeof OPERACIONES_API_V1];
+        return hashParametros(def.entrada.parse(s.body));
+      }
+      function filaCompleta(fila: any, s: Solicitud, r: Resultado) {
+        return fila?.estado === "completado" && fila.hash_parametros === hashSolicitud(s) &&
+          fila.status_http === r.status && iguales(fila.respuesta, r.body);
+      }
+
+      // Dos raíces simultáneas, cada una con su propia conexión. El proxy global
+      // debe conservar el pid de su raíz también al entrar y salir del savepoint.
+      let llegadas = 0;
+      let liberarCruce!: () => void;
+      const cruce = new Promise<void>(resolve => { liberarCruce = resolve; });
+      async function contextoConcurrente() {
+        return transaccionApi(async (tx) => {
+          const inicial = (await tx.execute(sql`select pg_backend_pid() as pid`)).rows[0].pid;
+          if (++llegadas === 2) liberarCruce();
+          let cruzado = false;
+          await Promise.race([cruce.then(() => { cruzado = true; }), pausa(5000)]);
+          exigir(cruzado, "Las raíces transaccionales no se solaparon");
+          const global = (await db.execute(sql`select pg_backend_pid() as pid`)).rows[0].pid;
+          const hijo = await transaccionApi(async (savepoint) => {
+            const explicito = (await savepoint.execute(sql`select pg_backend_pid() as pid`)).rows[0].pid;
+            const implicito = (await db.execute(sql`select pg_backend_pid() as pid`)).rows[0].pid;
+            return explicito === inicial && implicito === inicial;
+          });
+          const final = (await db.execute(sql`select pg_backend_pid() as pid`)).rows[0].pid;
+          return { inicial, ok: inicial === global && hijo && final === inicial };
+        });
+      }
+      const contextos = await Promise.allSettled([contextoConcurrente(), contextoConcurrente()]);
+      exigir(contextos[0].status === "fulfilled" && contextos[1].status === "fulfilled", "Prueba de contextos no pudo finalizar");
+      const [ctxA, ctxB] = [contextos[0].value, contextos[1].value];
+      check(ctxA.ok && ctxB.ok && ctxA.inicial !== ctxB.inicial, "AsyncLocalStorage: raíces simultáneas y savepoints aislados");
+
+      // Fallo comercial controlado después de escribir: el savepoint revierte
+      // la tarea, la raíz conserva el error terminal y el controlador lo reproduce.
+      const terminalSolicitud: Solicitud = { tenant: A, token: credA.clave, key: PREFIJO + "savepoint",
+        op: "pedirPersona", body: { resourceId: "sim-idem-scope", resumen: "Prueba rollback savepoint" } };
+      const antesSavepoint = await snapshot();
+      const marcador = new Error("s2-savepoint-controlado");
+      const terminal = { statusHttp: 422, respuesta: { codigo: "pedido_invalido", error: "Prueba sintética de savepoint" } };
+      let efectoEnSavepoint = false;
+      const resultadoTerminal = await ejecutarIdempotente(A, terminalSolicitud.key, terminalSolicitud.op,
+        hashSolicitud(terminalSolicitud), async () => {
+          try {
+            await transaccionApi(async () => {
+              const t = await crearTareaAtencionCliente(A, { resourceId: "sim-idem-scope", resumen: "Prueba rollback savepoint" });
+              efectoEnSavepoint = t.ok && t.tareaId > 0;
+              throw marcador;
+            });
+          } catch (e) {
+            if (e !== marcador) throw e;
+            return terminal;
+          }
+          throw new Error("No se produjo rollback de savepoint");
+        });
+      const terminalReplay = await api(terminalSolicitud);
+      check(efectoEnSavepoint && resultadoTerminal.estado === "nuevo" && terminalReplay.status === 422 &&
+        terminalReplay.replay && iguales(terminalReplay.body, terminal.respuesta) &&
+        filaCompleta(await filaIdem(terminalSolicitud), terminalSolicitud, terminalReplay) &&
+        iguales(antesSavepoint, await snapshot()), "savepoint: rollback tras efecto parcial y replay terminal durable");
+
       const s = pedido("seq");
       const base = await snapshot();
       const first = await api(s);
@@ -173,6 +257,7 @@ async function main(folder: string) {
       const replay = await api(s);
       check(replay.status === 200 && replay.replay && iguales(replay.body, first.body) &&
         unPedido(base, committed, first.body.codigo) && iguales(committed, await snapshot()), "repetición secuencial / estado completo");
+      check(filaCompleta(await filaIdem(s), s, first), "fila idempotente: hash, estado, status y respuesta exactos");
       const conflict = await api({ ...s, body: { ...s.body as object, resourceId: "sim-idem-other" } });
       check(conflict.status === 422 && conflict.body.codigo === "idempotency_conflicto_parametros" &&
         iguales(committed, await snapshot()), "misma clave, otro cliente: conflicto sin revelar resultado");
@@ -213,6 +298,7 @@ async function main(folder: string) {
       finally { await pool.query("drop trigger s2_idem_pre on historial_pedido"); await pool.query("drop function s2_idem_pre()"); }
       exigir(pre.status === 500 || pre.status === 0, "No se alcanzó el fallo precommit");
       check(iguales(beforePre, await snapshot()), "fallo precommit: rollback pedido, stock, historial y ventas");
+      check(await filaIdem(pedido("pre")) === null, "precommit: ninguna reserva idempotente persistida");
       const retryPre = await api(pedido("pre"));
       check(retryPre.status === 200 && unPedido(beforePre, await snapshot(), retryPre.body.codigo), "fallo precommit: reintento seguro");
 
@@ -228,6 +314,7 @@ async function main(folder: string) {
         const post = await intento(pedido("post"));
         exigir(post.status === 500 || post.status === 0, "No se alcanzó el fallo al guardar resultado");
         const afterPost = await snapshot();
+        check(await filaIdem(pedido("post")) === null, "fallo guardado resultado: ninguna reserva idempotente persistida");
         console.log("EVIDENCIA postcommit: pedidos antes de reintento =", delta(beforePost, afterPost, "pedidos"));
         // El trigger vuelve a fallar si no se desactiva para este caso.
         await pool.query("alter table idempotencia_arm disable trigger s2_idem_result");
@@ -249,15 +336,7 @@ async function main(folder: string) {
           await blocker.query("select pg_advisory_lock($1::bigint)", [BARRERA]);
           child = spawn(process.execPath, ["--import", "tsx", resolve(process.argv[1]), folder, "--worker"],
             { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
-          // Capturar solo la advertencia buscada; no publicar stderr del hijo.
-          let colaStderr = "";
-          child.stderr!.setEncoding("utf8");
-          child.stderr!.on("data", (chunk: string) => {
-            const texto = colaStderr + chunk;
-            if (texto.includes(WARNING_PG)) warningPgHijo = true;
-            colaStderr = texto.slice(-WARNING_PG.length);
-          });
-          const stdioCerrado = new Promise<void>(resolve => child!.once("close", () => resolve()));
+          const stdioCerrado = observarWorker(child);
           let spawnFailed = false;
           child.on("error", () => { spawnFailed = true; });
           child.stdin!.on("error", () => { spawnFailed = true; });
@@ -273,7 +352,7 @@ async function main(folder: string) {
           const visible = await snapshot();
           const durante = await api(pedido("crash"));
           check(durante.status === 409 && durante.body.detalles?.requiereReconciliacion === false &&
-            iguales(beforeCrash, visible) && iguales(visible, await snapshot()),
+            iguales(beforeCrash, visible) && iguales(visible, await snapshot()) && await filaIdem(pedido("crash")) === null,
             "concurrencia entre procesos: reserva activa no visible y sin segundo efecto");
           console.log("EVIDENCIA crash: pedidos visibles antes de matar Node =", delta(beforeCrash, visible, "pedidos"));
           const cerrado = new Promise<void>(resolve => child!.once("exit", () => resolve()));
@@ -298,6 +377,7 @@ async function main(folder: string) {
         // Quitar la barrera antes de reintentar en el proceso padre (otro proceso).
         await pool.query("alter table idempotencia_arm disable trigger s2_idem_result");
         const afterCrash = await snapshot();
+        check(await filaIdem(pedido("crash")) === null, "caída precommit: reserva inexistente tras rollback");
         const crashRetry = await api(pedido("crash"));
         console.log("EVIDENCIA crash: retry HTTP", crashRetry.status, "pedidos tras caída =", delta(beforeCrash, afterCrash, "pedidos"));
         const afterCrashRetry = await snapshot();
@@ -306,7 +386,8 @@ async function main(folder: string) {
           "muerte de proceso: rollback y recuperación inmediata, sin bloqueo huérfano");
         const crashReplay = await api(pedido("crash"));
         check(crashReplay.status === 200 && crashReplay.replay &&
-          iguales(crashRetry.body, crashReplay.body) && iguales(afterCrashRetry, await snapshot()),
+          iguales(crashRetry.body, crashReplay.body) && iguales(afterCrashRetry, await snapshot()) &&
+          filaCompleta(await filaIdem(pedido("crash")), pedido("crash"), crashRetry),
           "muerte de proceso: resultado recuperado durable");
 
       } finally {
@@ -324,9 +405,79 @@ async function main(folder: string) {
       try { lost = await intento(pedido("lost")); }
       finally { await pool.query("drop trigger s2_idem_audit on auditoria"); await pool.query("drop function s2_idem_audit()"); }
       exigir(lost.status === 500 || lost.status === 0, "No se alcanzó fallo previo a la respuesta");
+      const filaLost = await filaIdem(pedido("lost"));
       const recovered = await api(pedido("lost"));
-      check(recovered.status === 200 && unPedido(beforeLost, await snapshot(), recovered.body.codigo) &&
-        (await api(pedido("lost"))).body.codigo === recovered.body.codigo, "resultado guardado / respuesta perdida");
+      const recoveredAgain = await api(pedido("lost"));
+      check(recovered.status === 200 && recovered.replay && unPedido(beforeLost, await snapshot(), recovered.body.codigo) &&
+        filaCompleta(filaLost, pedido("lost"), recovered) && iguales(filaLost, await filaIdem(pedido("lost"))) &&
+        recoveredAgain.replay && iguales(recoveredAgain.body, recovered.body), "resultado guardado / respuesta perdida");
+
+      // Caída REAL después del commit y antes de devolver HTTP: la auditoría API
+      // se ejecuta fuera de la raíz. Bloquearla permite observar la fila durable
+      // desde otra conexión mientras el proceso todavía no puede responder.
+      const solicitudPost = pedido("crash-after");
+      const basePost = await snapshot();
+      const bloqueoPost = await pool.connect();
+      let hijoPost: ReturnType<typeof spawn> | undefined;
+      let backendPost: number | undefined;
+      let filaPost: any;
+      let estadoPost!: Snapshot;
+      let funcionPost = false;
+      let triggerPost = false;
+      try {
+        await bloqueoPost.query("select pg_advisory_lock($1::bigint)", [BARRERA_POST]);
+        await pool.query("create function s2_idem_after_commit() returns trigger language plpgsql as $ begin " +
+          "if new.tenant_id='s2-idempotencia-a' and new.entidad='api_arm' and new.accion='api_v1:crearPedido' " +
+          "and new.detalle->>'statusHttp'='200' then perform pg_advisory_xact_lock(427105::bigint); end if; return new; end $");
+        funcionPost = true;
+        await pool.query("create trigger s2_idem_after_commit before insert on auditoria for each row execute function s2_idem_after_commit()");
+        triggerPost = true;
+        try {
+          hijoPost = spawn(process.execPath, ["--import", "tsx", resolve(process.argv[1]), folder, "--worker"],
+            { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+          const cierrePost = observarWorker(hijoPost);
+          let errorHijo = false;
+          hijoPost.on("error", () => { errorHijo = true; });
+          hijoPost.stdin!.on("error", () => { errorHijo = true; });
+          hijoPost.stdin!.end(JSON.stringify(solicitudPost));
+          for (let n = 0; n < 200; n++) {
+            const q = await pool.query("select l.pid from pg_locks l join pg_stat_activity a on a.pid=l.pid " +
+              "where l.locktype='advisory' and not l.granted and a.datname=current_database() and a.usename=current_user " +
+              "and l.classid=0 and l.objid=$1 and l.objsubid=1", [BARRERA_POST]);
+            if (q.rows.length === 1) { backendPost = q.rows[0].pid; break; }
+            exigir(!errorHijo && hijoPost.exitCode === null && hijoPost.signalCode === null, "Worker postcommit terminó prematuramente");
+            await pausa(100);
+          }
+          exigir(backendPost !== undefined, "No se observó barrera de auditoría postcommit");
+          filaPost = await filaIdem(solicitudPost);
+          estadoPost = await snapshot();
+          check(filaPost?.estado === "completado" && filaPost.status_http === 200 &&
+            filaPost.hash_parametros === hashSolicitud(solicitudPost) &&
+            unPedido(basePost, estadoPost, filaPost.respuesta?.codigo),
+            "postcommit: resultado y único efecto visibles antes de matar worker");
+          exigir(hijoPost.kill("SIGKILL"), "No se pudo terminar worker postcommit");
+          let cerradoPost = false;
+          await Promise.race([cierrePost.then(() => { cerradoPost = true; }), pausa(5000)]);
+          exigir(cerradoPost, "Worker postcommit no cerró");
+          const terminado = await pool.query("select pg_terminate_backend($1, 5000) as ok", [backendPost]);
+          const restante = await pool.query("select 1 from pg_stat_activity where pid=$1", [backendPost]);
+          exigir(terminado.rows[0].ok || restante.rowCount === 0, "Backend postcommit no terminó");
+          backendPost = undefined;
+        } finally {
+          if (hijoPost && hijoPost.exitCode === null && hijoPost.signalCode === null) hijoPost.kill("SIGKILL");
+          if (backendPost !== undefined) await pool.query("select pg_terminate_backend($1, 5000)", [backendPost]);
+        }
+      } finally {
+        // Soltar barrera antes del DDL incluso si el backend no fue localizado.
+        try { await bloqueoPost.query("select pg_advisory_unlock($1::bigint)", [BARRERA_POST]); }
+        finally { bloqueoPost.release(); }
+        if (triggerPost) await pool.query("drop trigger s2_idem_after_commit on auditoria");
+        if (funcionPost) await pool.query("drop function s2_idem_after_commit()");
+      }
+      const postReplay = await api(solicitudPost);
+      check(postReplay.status === 200 && postReplay.replay && filaCompleta(filaPost, solicitudPost, postReplay) &&
+        iguales(filaPost, await filaIdem(solicitudPost)) && iguales(estadoPost, await snapshot()),
+        "muerte real postcommit: replay desde otro proceso sin segundo efecto ni cambio de fila");
 
       // TTL histórico: una clave ya utilizada nunca autoriza otra escritura.
       const ttl = pedido("ttl");
@@ -366,13 +517,15 @@ async function main(folder: string) {
         let fallo!: Resultado;
         try { fallo = await intento(solicitud); }
         finally { await pool.query("drop trigger s2_idem_todas on idempotencia_arm"); await pool.query("drop function s2_idem_todas()"); }
-        check(fallo.status === 500 && iguales(antes, await snapshot()), op + ": fallo de resultado revierte todo");
+        check(fallo.status === 500 && iguales(antes, await snapshot()) && await filaIdem(solicitud) === null, op + ": fallo de resultado revierte todo y no deja reserva");
         const ok = await api(solicitud);
         exigir(ok.status === 200, op + ": no se pudo preparar operación positiva (HTTP " + ok.status + ")");
         const despues = await snapshot();
+        const filaOk = await filaIdem(solicitud);
         const repetido = await api(solicitud);
         check(!iguales(antes, despues) && repetido.status === 200 && repetido.replay &&
-          iguales(ok.body, repetido.body) && iguales(despues, await snapshot()), op + ": efecto real y replay sin duplicar");
+          iguales(ok.body, repetido.body) && iguales(despues, await snapshot()) && filaCompleta(filaOk, solicitud, ok) &&
+          iguales(filaOk, await filaIdem(solicitud)), op + ": efecto real y replay sin duplicar ni alterar fila");
         return ok;
       }
 
@@ -422,7 +575,8 @@ async function main(folder: string) {
       const error = await api(invalid);
       const errorReplay = await api(invalid);
       check(error.status === 422 && errorReplay.status === 422 && errorReplay.replay &&
-        iguales(error.body, errorReplay.body) && iguales(beforeError, await snapshot()),
+        iguales(error.body, errorReplay.body) && iguales(beforeError, await snapshot()) &&
+        filaCompleta(await filaIdem(invalid), invalid, error),
         "error comercial terminal: rollback y replay estable");
       const audit = await pool.query("select count(*)::int as n from auditoria where tenant_id=$1 and entidad='api_arm' and detalle->>'idempotenteRepetido'='true'", [A]);
       check(audit.rows[0].n > 0, "auditoría de replays");
