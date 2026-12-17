@@ -208,6 +208,8 @@ const TABLAS_PEDIDOS = [
   "pedidoItems",
   "contadoresPedido",
   "cotizacionesEnvio",
+  "cotizacionesCarrito",
+  "cotizacionLineas",
   "envios",
   "envioLineas",
   "devoluciones",

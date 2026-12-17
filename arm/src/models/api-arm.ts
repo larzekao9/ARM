@@ -45,11 +45,13 @@ export type CredencialActiva = {
   prefijo: string;
   alcance: string;
   limitePorMinuto: number;
+  /** ARM #5: `crearPedido` queda cerrado y solo se compra con `confirmarCotizacion`. */
+  exigirCotizacion: boolean;
 };
 
 export async function crearCredencialApi(
   tenantId: string,
-  p: { nombre: string; alcance?: string; limitePorMinuto?: number },
+  p: { nombre: string; alcance?: string; limitePorMinuto?: number; exigirCotizacion?: boolean },
 ): Promise<CredencialActiva & { clave: string }> {
   const clave = `arm_live_${randomBytes(24).toString("hex")}`;
   const prefijo = clave.slice(0, 16);
@@ -63,6 +65,7 @@ export async function crearCredencialApi(
       claveHash,
       alcance: p.alcance ?? "agente_v1",
       limitePorMinuto: p.limitePorMinuto ?? 120,
+      exigirCotizacion: p.exigirCotizacion ?? false,
     })
     .returning();
 
@@ -73,6 +76,7 @@ export async function crearCredencialApi(
     prefijo: fila.prefijo,
     alcance: fila.alcance,
     limitePorMinuto: fila.limitePorMinuto,
+    exigirCotizacion: fila.exigirCotizacion,
     clave,
   };
 }
@@ -123,6 +127,7 @@ export async function autenticarCredencialApi(bearerToken: string, tenantIdHeade
       prefijo: fila.prefijo,
       alcance: fila.alcance,
       limitePorMinuto: fila.limitePorMinuto,
+      exigirCotizacion: fila.exigirCotizacion,
     },
   };
 }

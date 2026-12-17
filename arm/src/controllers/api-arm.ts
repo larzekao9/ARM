@@ -11,6 +11,7 @@ import { ImagenInvalida, validarImagenPrivada } from "@/models/almacen";
 import {
   autenticarCredencialApi,
   consumirLimiteTasa,
+  type CredencialActiva,
   crearTareaAtencionCliente,
   hashParametros,
   ejecutarIdempotente,
@@ -23,8 +24,11 @@ import { cargarInformacionNegocio } from "@/models/negocio";
 import { registrarComprobante } from "@/models/pagos";
 import {
   cancelarPedido,
+  confirmarCotizacion,
+  CotizacionRechazada,
   cotizarCarritoDe,
   crearPedidoDe,
+  emitirCotizacion,
   elegirPagoEnvio,
   estadoDePedidosCliente,
   registrarDatosDelivery,
@@ -85,10 +89,35 @@ function extraerBearer(req: Request): string {
   return m ? m[1].trim() : "";
 }
 
+const ERRORES_COTIZACION = {
+  invalida: [404, "cotizacion_invalida", "La cotización no existe para este cliente"],
+  vencida: [409, "cotizacion_vencida", "La cotización venció: hay que cotizar de nuevo"],
+  no_vigente: [409, "cotizacion_no_vigente", "La cotización ya fue usada o reemplazada"],
+  cambiada: [409, "cotizacion_cambiada", "Cambiaron precio, stock o condiciones: hay que cotizar de nuevo y aceptar otra vez"],
+} as const satisfies Record<string, readonly [number, CodigoErrorApiArm, string]>;
+
+/** Traduce los rechazos de dominio comunes a errores de la API (se persisten como resultado idempotente). */
+function errorDeDominio(e: unknown): never {
+  if (e instanceof CotizacionRechazada) {
+    const [status, codigo, mensaje] = ERRORES_COTIZACION[e.motivo];
+    throw new ErrorApiNegocio(status, codigo, mensaje, e.detalles);
+  }
+  if (e instanceof StockInsuficiente) {
+    throw new ErrorApiNegocio(409, "stock_insuficiente", "Sin stock suficiente para el producto solicitado", {
+      productoId: e.productoId,
+    });
+  }
+  if (e instanceof PedidoInvalido) {
+    throw new ErrorApiNegocio(422, "pedido_invalido", e.errores.join(" "), { errores: e.errores });
+  }
+  throw e;
+}
+
 async function ejecutarOperacion(
   operacion: NombreOperacionApiV1,
   tenantId: string,
   datos: unknown,
+  credencial: CredencialActiva,
 ): Promise<unknown> {
   switch (operacion) {
     case "buscarProductos": {
@@ -107,19 +136,33 @@ async function ejecutarOperacion(
     }
 
     case "crearPedido": {
+      // ARM #5: con la credencial en modo estricto, solo se compra aceptando una cotización persistida.
+      if (credencial.exigirCotizacion) {
+        throw new ErrorApiNegocio(422, "cotizacion_requerida", "Para crear el pedido hay que confirmar una cotización vigente");
+      }
       const d = datos as Parameters<typeof crearPedidoDe>[1];
       try {
         return await crearPedidoDe(tenantId, d);
       } catch (e) {
-        if (e instanceof StockInsuficiente) {
-          throw new ErrorApiNegocio(409, "stock_insuficiente", "Sin stock suficiente para el producto solicitado", {
-            productoId: e.productoId,
-          });
-        }
-        if (e instanceof PedidoInvalido) {
-          throw new ErrorApiNegocio(422, "pedido_invalido", e.errores.join(" "), { errores: e.errores });
-        }
-        throw e;
+        errorDeDominio(e);
+      }
+    }
+
+    case "emitirCotizacion": {
+      const d = datos as Parameters<typeof emitirCotizacion>[1];
+      try {
+        return await emitirCotizacion(tenantId, d);
+      } catch (e) {
+        errorDeDominio(e);
+      }
+    }
+
+    case "confirmarCotizacion": {
+      const d = datos as Parameters<typeof confirmarCotizacion>[1];
+      try {
+        return await confirmarCotizacion(tenantId, d);
+      } catch (e) {
+        errorDeDominio(e);
       }
     }
 
@@ -349,8 +392,8 @@ export async function manejarOperacionApiV1(req: Request, operacion: string): Pr
   const ejecutar = async (): Promise<{ statusHttp: number; respuesta: unknown }> => {
     try {
       const resultado = def.escritura
-        ? await transaccionApi(() => ejecutarOperacion(opNombre, tenantId, validado.data))
-        : await ejecutarOperacion(opNombre, tenantId, validado.data);
+        ? await transaccionApi(() => ejecutarOperacion(opNombre, tenantId, validado.data, credencial))
+        : await ejecutarOperacion(opNombre, tenantId, validado.data, credencial);
       return { statusHttp: 200, respuesta: resultado ?? null };
     } catch (e) {
       if (!(e instanceof ErrorApiNegocio)) throw e;

@@ -35,6 +35,11 @@ type EntradaCalculo = {
   deliveryExterno?: boolean;
 };
 
+/** Precios, stock y condiciones vigentes del carrito según el catálogo (el ARM manda; nunca el cliente). */
+export async function calcularCarrito(tenantId: string, entrada: EntradaCalculo, opciones: { soloVisibles?: boolean } = {}) {
+  return calcular(tenantId, entrada, opciones);
+}
+
 async function calcular(tenantId: string, entrada: EntradaCalculo, opciones: { soloVisibles?: boolean } = {}) {
   // Dentro de transaccionApi, las tres lecturas comparten un único cliente pg.
   // Esperar cada consulta evita solapar trabajo en esa conexión y su rollback.
@@ -140,7 +145,18 @@ export async function anularPedidoPendiente(tx: TxPedido, tenantId: string, codi
  */
 export async function guardarPedido(
   tenantId: string,
-  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & { resourceId?: string | null; reemplazar?: string[]; usuario?: string },
+  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & {
+    resourceId?: string | null;
+    reemplazar?: string[];
+    usuario?: string;
+    /** ARM #5: cotización aceptada de la que nace el pedido. */
+    cotizacion?: { id: string; version: number };
+    /**
+     * ARM #5: corre después de reservar, con los productos ya bloqueados por esta transacción.
+     * Si lanza, este savepoint revierte contador, liberaciones y reservas.
+     */
+    validarTrasReservar?: (tx: TxPedido) => Promise<void>;
+  },
 ): Promise<Pedido> {
   return db.transaction(async (tx) => {
     const resourceIdSolicitado = datos.resourceId?.trim();
@@ -191,6 +207,10 @@ export async function guardarPedido(
     const usuario = datos.usuario?.trim() || "sistema";
     await reservar(tx, tenantId, datos.items, { referencia: codigo, motivo: "pedido creado", usuario });
 
+    // `reservar` bloqueó cada producto (UPDATE en orden de productoId): desde aquí precio,
+    // disponibilidad y stock no cambian hasta el commit.
+    if (datos.validarTrasReservar) await datos.validarTrasReservar(tx);
+
     const resourceId = resourceIdSolicitado || await asegurarClienteMostrador(tx, tenantId);
 
     let direccion: string | null = datos.direccion?.trim() || null;
@@ -219,6 +239,8 @@ export async function guardarPedido(
         subtotalBs: datos.subtotal_bs,
         envioBs: datos.envio_bs,
         totalBs: datos.total_bs,
+        cotizacionId: datos.cotizacion?.id ?? null,
+        cotizacionVersion: datos.cotizacion?.version ?? null,
       })
       .returning();
 

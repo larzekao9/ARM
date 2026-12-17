@@ -1,7 +1,7 @@
 /**
  * Módulo de PEDIDOS del ARM (puerta única — docs/plan-modulos-arm.md §3.1 y Fase 3).
  *
- * Único dueño de `pedidos`, `pedido_items`, `contadores_pedido`, `cotizaciones_envio`,
+ * Único dueño de `pedidos`, `pedido_items`, `contadores_pedido`, `cotizaciones_envio`, `cotizaciones_carrito`, `cotizacion_lineas`,
  * `envios`, `envio_lineas`, `devoluciones`, `devolucion_lineas`, `reembolsos` y `historial_pedido`.
  * Todo cambio de estado pasa por `transicionarPedido`.
  */
@@ -37,6 +37,20 @@ export {
   type ResultadoPedidoManual,
   type ResultadoCancelacion,
 } from "./crear";
+
+export {
+  emitirCotizacion,
+  confirmarCotizacion,
+  vigenciaCotizacionMinutos,
+  huellaCarrito,
+  CotizacionRechazada,
+  VIGENCIA_COTIZACION_MIN,
+  type CambioCotizacion,
+  type CotizacionEmitida,
+  type EntradaEmitirCotizacion,
+  type EntradaConfirmarCotizacion,
+  type MotivoCotizacionRechazada,
+} from "./cotizaciones-carrito";
 
 export { ETIQUETA_ENTREGA, siguienteEntrega, avanzarEntrega, entregasPendientes, type EntregaEstado, type ResultadoEntrega } from "./entregas";
 
