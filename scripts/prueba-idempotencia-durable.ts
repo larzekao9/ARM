@@ -14,6 +14,10 @@ const B = "s2-idempotencia-b";
 const PRODUCTO = "HE-003";
 const BARRERA = 427104;
 const PREFIJO = "s2-idem-";
+const WARNING_PG = "Calling client.query() when the client is already executing a query";
+let warningPgPadre = false;
+let warningPgHijo = false;
+process.on("warning", (w) => { if (w.message.includes(WARNING_PG)) warningPgPadre = true; });
 const TABLAS = ["pedidos", "pedido_items", "productos", "contadores_pedido",
   "movimientos_stock", "historial_pedido", "ventas", "tareas_humanas",
   "cotizaciones_envio", "comprobantes", "imagenes_comprobante", "devoluciones", "devolucion_lineas", "venta_items", "eventos_salida", "auditoria"] as const;
@@ -244,7 +248,16 @@ async function main(folder: string) {
         try {
           await blocker.query("select pg_advisory_lock($1::bigint)", [BARRERA]);
           child = spawn(process.execPath, ["--import", "tsx", resolve(process.argv[1]), folder, "--worker"],
-            { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+            { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+          // Capturar solo la advertencia buscada; no publicar stderr del hijo.
+          let colaStderr = "";
+          child.stderr!.setEncoding("utf8");
+          child.stderr!.on("data", (chunk: string) => {
+            const texto = colaStderr + chunk;
+            if (texto.includes(WARNING_PG)) warningPgHijo = true;
+            colaStderr = texto.slice(-WARNING_PG.length);
+          });
+          const stdioCerrado = new Promise<void>(resolve => child!.once("close", () => resolve()));
           let spawnFailed = false;
           child.on("error", () => { spawnFailed = true; });
           child.stdin!.on("error", () => { spawnFailed = true; });
@@ -267,6 +280,9 @@ async function main(folder: string) {
           exigir(child.kill("SIGKILL"), "No se pudo terminar worker");
           await Promise.race([cerrado, pausa(5000)]);
           exigir(child.exitCode !== null || child.signalCode !== null, "Worker no terminó");
+          let drenado = false;
+          await Promise.race([stdioCerrado.then(() => { drenado = true; }), pausa(5000)]);
+          exigir(drenado, "No se pudo observar stderr completo del worker");
           // El backend bloqueado pertenece al mismo rol aislado; terminarlo antes
           // de liberar la barrera impide que su UPDATE se complete tras la caída.
           const terminated = await pool.query("select pg_terminate_backend($1, 5000) as ok", [backend]);
@@ -410,6 +426,9 @@ async function main(folder: string) {
         "error comercial terminal: rollback y replay estable");
       const audit = await pool.query("select count(*)::int as n from auditoria where tenant_id=$1 and entidad='api_arm' and detalle->>'idempotenteRepetido'='true'", [A]);
       check(audit.rows[0].n > 0, "auditoría de replays");
+      await new Promise<void>(resolve => setImmediate(resolve));
+      console.log("EVIDENCIA pg: warning padre =", warningPgPadre, "warning hijo =", warningPgHijo);
+      check(!warningPgPadre && !warningPgHijo, "sin consultas simultáneas pg sobre una conexión transaccional");
       console.log("ARM #4: assertions=" + pruebas + " passed=" + (pruebas - fallos) + " failed=" + fallos);
       process.exitCode = fallos ? 1 : 0;
     } finally { await pool.end(); }
