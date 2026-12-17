@@ -96,7 +96,12 @@ async function main(folder: string) {
         }
         return result;
       }
-      const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+      // Igualdad de contenido: la réplica sale de jsonb, que reordena las claves de los objetos.
+      const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon)
+        : v && typeof v === "object"
+          ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])]))
+          : v;
+      const same = (a: unknown, b: unknown) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
       const emitir = (who: string, items: Array<{ productoId: string; cantidad: number }>, tipoEntrega = "recojo", key = clave("emit")) =>
         api("emitirCotizacion", key, { resourceId: who, items, tipoEntrega });
       const confirmar = (who: string, q: { quote_id: string; version: number }, key = clave("conf"), extra: Record<string, unknown> = {}) =>
