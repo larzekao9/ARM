@@ -36,7 +36,11 @@ type EntradaCalculo = {
 };
 
 async function calcular(tenantId: string, entrada: EntradaCalculo, opciones: { soloVisibles?: boolean } = {}) {
-  const [catalogo, tarifas, negocio] = await Promise.all([leerCatalogo(tenantId, opciones), leerTarifas(tenantId), cargarNegocio(tenantId)]);
+  // Dentro de transaccionApi, las tres lecturas comparten un único cliente pg.
+  // Esperar cada consulta evita solapar trabajo en esa conexión y su rollback.
+  const catalogo = await leerCatalogo(tenantId, opciones);
+  const tarifas = await leerTarifas(tenantId);
+  const negocio = await cargarNegocio(tenantId);
   const errores: string[] = [];
   const lineas: ItemPedido[] = [];
   if (!entrada.items.length) {
