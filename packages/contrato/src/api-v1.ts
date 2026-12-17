@@ -16,6 +16,7 @@ import {
   MetodoPagoSchema,
   PedidoSchema,
   ProductoSchema,
+  TipoEntregaSchema,
 } from "./tipos";
 
 /**
@@ -58,6 +59,12 @@ export const CodigoErrorApiArmSchema = z.enum([
   "no_cotizada",
   "items_invalidos",
   "cantidad_excedida",
+  // Cotización comercial del carrito (ARM #5). Distintos de `sin_cotizacion`/`no_cotizada`, que son del delivery.
+  "cotizacion_invalida",
+  "cotizacion_vencida",
+  "cotizacion_no_vigente",
+  "cotizacion_cambiada",
+  "cotizacion_requerida",
   "error_interno",
 ]);
 
@@ -91,6 +98,63 @@ export const EntradaCrearPedidoV1Schema = EntradaCrearPedidoSchema.extend({
   resourceId: z.string().min(1).max(200),
   /** En v1 la zona es opcional: el delivery se cotiza después del pago y no hay zonas con precio. */
   zona: z.string().nullable().optional(),
+});
+
+// ---------- Cotización comercial versionada (ARM #5) ----------
+// Operaciones nuevas: `cotizarCarrito` no cambia porque el agente desplegado rechaza campos desconocidos.
+
+const ResourceIdV1Schema = z.string().trim().min(1).max(200);
+const QuoteIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+export const EntradaEmitirCotizacionSchema = z.object({
+  resourceId: ResourceIdV1Schema,
+  /** Solo QUÉ y CUÁNTO: precios, totales y vigencia los fija el ARM. */
+  items: z
+    .array(z.object({ productoId: z.string().trim().min(1).max(100), cantidad: z.number().int().positive().max(100_000) }))
+    .min(1)
+    .max(100),
+  tipoEntrega: TipoEntregaSchema,
+  deliveryExterno: z.boolean().optional(),
+});
+
+export const LineaCotizacionSchema = z.object({
+  productoId: z.string(),
+  nombre: z.string(),
+  cantidad: z.number().int().positive(),
+  precio_unitario_bs: z.number(),
+  subtotal_bs: z.number(),
+});
+
+export const SalidaEmitirCotizacionSchema = z.object({
+  ok: z.literal(true),
+  quote_id: QuoteIdSchema,
+  version: z.number().int().positive(),
+  estado: z.literal("emitida"),
+  /** ISO 8601. Pasado este momento la confirmación responde `cotizacion_vencida`. */
+  vigenteHasta: z.string(),
+  moneda: z.string(),
+  tipoEntrega: TipoEntregaSchema,
+  lineas: z.array(LineaCotizacionSchema).min(1),
+  subtotal_bs: z.number(),
+  /** `null` cuando el delivery se cotiza después del pago: nunca se declara un envío cotizado. */
+  envio_bs: z.number().nullable(),
+  envioPorCotizar: z.boolean(),
+  total_bs: z.number(),
+});
+
+export const EntradaConfirmarCotizacionSchema = z.object({
+  resourceId: ResourceIdV1Schema,
+  quote_id: QuoteIdSchema,
+  version: z.number().int().positive(),
+  /** Pedidos sin pagar del mismo cliente que este reemplaza (reglas de ARM #3). */
+  reemplazar: z.array(z.string().trim().min(1).max(30)).max(20).optional(),
+  /** La dirección no es condición material: el delivery se cotiza después del pago. */
+  direccion: z.string().trim().max(500).nullable().optional(),
+});
+
+export const SalidaConfirmarCotizacionSchema = PedidoSchema.extend({
+  quote_id: QuoteIdSchema,
+  version: z.number().int().positive(),
 });
 
 // ---------- Salidas de las 11 operaciones v1 ----------
@@ -223,6 +287,16 @@ export const OPERACIONES_API_V1 = {
     escritura: true,
     entrada: EntradaCrearPedidoV1Schema,
     salida: SalidaCrearPedidoSchema,
+  },
+  emitirCotizacion: {
+    escritura: true,
+    entrada: EntradaEmitirCotizacionSchema,
+    salida: SalidaEmitirCotizacionSchema,
+  },
+  confirmarCotizacion: {
+    escritura: true,
+    entrada: EntradaConfirmarCotizacionSchema,
+    salida: SalidaConfirmarCotizacionSchema,
   },
   estadoDePedido: {
     escritura: false,

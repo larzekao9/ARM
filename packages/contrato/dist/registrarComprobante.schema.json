@@ -171,6 +171,11 @@
           "no_cotizada",
           "items_invalidos",
           "cantidad_excedida",
+          "cotizacion_invalida",
+          "cotizacion_vencida",
+          "cotizacion_no_vigente",
+          "cotizacion_cambiada",
+          "cotizacion_requerida",
           "error_interno"
         ]
       },
