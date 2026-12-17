@@ -50,6 +50,7 @@ export const CodigoErrorApiArmSchema = z.enum([
   "ya_cancelado",
   "ya_registrado",
   "sin_pedido_por_pagar",
+  "comprobante_ambiguo",
   "demasiados_comprobantes",
   "imagen_invalida",
   "sin_pedido_pagado",

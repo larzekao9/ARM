@@ -51,6 +51,32 @@
             "type": "null"
           }
         ]
+      },
+      "pedidoCodigo": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "concepto": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "pedido",
+              "envio"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -162,6 +188,7 @@
           "ya_cancelado",
           "ya_registrado",
           "sin_pedido_por_pagar",
+          "comprobante_ambiguo",
           "demasiados_comprobantes",
           "imagen_invalida",
           "sin_pedido_pagado",
