@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import type { CandidatoComprobante, ConceptoComprobante } from "@nova/contrato";
 import { db, schema } from "./db";
 import {
   abrirDelivery,
@@ -102,31 +103,33 @@ async function auditar(tx: Pick<typeof db, "insert">, tenantId: string, quien: s
 }
 
 export type ResultadoRegistro =
-  | { ok: true; comprobanteId: number; pedidoCodigo: string; totalBs: number; montoLeidoBs: number | null; validaciones: Validaciones; concepto: "pedido" | "envio" }
-  | { ok: false; motivo: "sin_pedido" | "demasiados_comprobantes" };
+  | { ok: true; comprobanteId: number; pedidoCodigo: string; totalBs: number; montoLeidoBs: number | null; validaciones: Validaciones; concepto: ConceptoComprobante }
+  | { ok: false; motivo: "sin_pedido" | "demasiados_comprobantes" }
+  | { ok: false; motivo: "ambiguo"; candidatos: CandidatoComprobante[] };
 
-/** Registra el comprobante como `por_validar`. NO confirma nada: una persona decide en el panel. */
+/**
+ * Registra el comprobante como `por_validar`. NO confirma nada: una persona decide en el panel.
+ * ARM #6: la resolución de pedido y concepto ocurre dentro de la transacción bajo bloqueo en orden fijo
+ * (`pedidos` por `codigo ASC`, luego `cotizaciones_envio` por `id ASC`). Si existe más de una asociación
+ * plausible para `(tenantId, resourceId)`, rechaza con `ambiguo` y cero escrituras (nunca infiere por OCR
+ * ni elige el pedido más reciente por defecto).
+ */
 export async function registrarComprobante(
   tenantId: string,
-  p: { resourceId: string; imagenRef: string; imagenMime: string; extraido?: DatosExtraidos | null; ahora?: Date },
+  p: {
+    resourceId: string;
+    imagenRef: string;
+    imagenMime: string;
+    imagenBytes?: Buffer;
+    extraido?: DatosExtraidos | null;
+    pedidoCodigo?: string | null;
+    concepto?: ConceptoComprobante | null;
+    ahora?: Date;
+  },
 ): Promise<ResultadoRegistro> {
-  // ¿Paga los productos de un pedido o el delivery (cuando pidió que lo pague la tienda)? Si hay las dos cosas, manda el monto de la imagen.
-  const pedidoPago = await pedidoPorPagarDe(tenantId, p.resourceId);
-  const envioPago = await envioPorPagarDe(tenantId, p.resourceId);
-  const leido = typeof p.extraido?.montoBs === "number" ? p.extraido.montoBs : null;
-  const esDelEnvio = !!envioPago && (!pedidoPago || (leido != null && Math.abs(leido - envioPago.montoBs) < 0.01 && Math.abs(leido - pedidoPago.totalBs) >= 0.01));
-  const concepto: "pedido" | "envio" = esDelEnvio ? "envio" : "pedido";
-  const pedido = esDelEnvio ? envioPago!.pedido : pedidoPago;
-  if (!pedido) return { ok: false, motivo: "sin_pedido" };
-  const totalEsperado = esDelEnvio ? envioPago!.montoBs : pedido.totalBs;
+  const codigoSolicitado = p.pedidoCodigo?.trim() ? p.pedidoCodigo.trim().toUpperCase() : null;
+  const conceptoSolicitado = p.concepto ?? null;
 
-  const existentes = await db
-    .select({ id: schema.comprobantes.id })
-    .from(schema.comprobantes)
-    .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.pedidoCodigo, pedido.codigo), eq(schema.comprobantes.concepto, concepto)));
-  if (existentes.length >= MAX_COMPROBANTES_POR_PEDIDO) return { ok: false, motivo: "demasiados_comprobantes" };
-
-  const negocio = await cargarNegocio(tenantId);
   const datos: DatosExtraidos = {
     montoBs: typeof p.extraido?.montoBs === "number" && Number.isFinite(p.extraido.montoBs) ? p.extraido.montoBs : null,
     fechaOperacion: limpiar(p.extraido?.fechaOperacion, 10),
@@ -134,30 +137,129 @@ export async function registrarComprobante(
     destinatario: limpiar(p.extraido?.destinatario),
   };
 
-  // ¿Ya existe esa operación en otro comprobante aprobado o pendiente?
-  let operacionNueva = true;
-  if (datos.nroOperacion) {
-    const otros = await db
+  return db.transaction(async (tx) => {
+    // 1. Bloquear en orden fijo (`codigo ASC`) todos los pedidos no cancelados del cliente (o el solicitado).
+    const filtrosPedido = [
+      eq(schema.pedidos.tenantId, tenantId),
+      eq(schema.pedidos.resourceId, p.resourceId),
+      ne(schema.pedidos.pedidoEstado, "cancelado"),
+    ];
+    if (codigoSolicitado) filtrosPedido.push(eq(schema.pedidos.codigo, codigoSolicitado));
+
+    const pedidosActivos = await tx
+      .select()
+      .from(schema.pedidos)
+      .where(and(...filtrosPedido))
+      .orderBy(asc(schema.pedidos.codigo))
+      .for("update");
+
+    if (pedidosActivos.length === 0) {
+      return { ok: false as const, motivo: "sin_pedido" as const };
+    }
+
+    const pedidoPorCodigo = new Map(pedidosActivos.map((ped) => [ped.codigo, ped]));
+
+    // 2. Bloquear en orden fijo (`id ASC`) las cotizaciones de envío `por_pagar` de esos pedidos.
+    const enviosActivos =
+      conceptoSolicitado === "pedido"
+        ? []
+        : await tx
+            .select()
+            .from(schema.cotizacionesEnvio)
+            .where(
+              and(
+                eq(schema.cotizacionesEnvio.tenantId, tenantId),
+                eq(schema.cotizacionesEnvio.estado, "por_pagar"),
+                inArray(schema.cotizacionesEnvio.pedidoCodigo, [...pedidoPorCodigo.keys()]),
+              ),
+            )
+            .orderBy(asc(schema.cotizacionesEnvio.id))
+            .for("update");
+
+    // 3. Construir todos los destinos elegibles sin inferir por monto OCR ni elegir el más reciente.
+    type Destino =
+      | { concepto: "pedido"; pedido: (typeof pedidosActivos)[number]; montoBs: number }
+      | { concepto: "envio"; pedido: (typeof pedidosActivos)[number]; cotizacionId: number; montoBs: number };
+
+    const destinos: Destino[] = [];
+    if (conceptoSolicitado !== "envio") {
+      for (const ped of pedidosActivos) {
+        if (
+          (ped.pagoEstado === "pendiente" || ped.pagoEstado === "por_validar" || ped.pagoEstado === "rechazado") &&
+          ped.entregaEstado !== "por_cotizar"
+        ) {
+          destinos.push({ concepto: "pedido", pedido: ped, montoBs: ped.totalBs });
+        }
+      }
+    }
+    if (conceptoSolicitado !== "pedido") {
+      for (const cot of enviosActivos) {
+        const ped = pedidoPorCodigo.get(cot.pedidoCodigo);
+        if (ped) {
+          destinos.push({ concepto: "envio", pedido: ped, cotizacionId: cot.id, montoBs: cot.costoClienteBs ?? 0 });
+        }
+      }
+    }
+
+    if (destinos.length === 0) {
+      return { ok: false as const, motivo: "sin_pedido" as const };
+    }
+    if (destinos.length > 1) {
+      return {
+        ok: false as const,
+        motivo: "ambiguo" as const,
+        candidatos: destinos.map((d) => ({
+          pedidoCodigo: d.pedido.codigo,
+          concepto: d.concepto,
+          montoBs: d.montoBs,
+        })),
+      };
+    }
+
+    const destino = destinos[0];
+    const pedido = destino.pedido;
+    const concepto = destino.concepto;
+    const totalEsperado = destino.montoBs;
+
+    // 4. Límite anti-spam por (pedido, concepto) bajo el bloqueo transaccional.
+    const existentes = await tx
       .select({ id: schema.comprobantes.id })
       .from(schema.comprobantes)
       .where(
         and(
           eq(schema.comprobantes.tenantId, tenantId),
-          eq(schema.comprobantes.nroOperacion, datos.nroOperacion),
-          ne(schema.comprobantes.estado, "rechazado"),
+          eq(schema.comprobantes.pedidoCodigo, pedido.codigo),
+          eq(schema.comprobantes.concepto, concepto),
         ),
       );
-    operacionNueva = otros.length === 0;
-  }
+    if (existentes.length >= MAX_COMPROBANTES_POR_PEDIDO) {
+      return { ok: false as const, motivo: "demasiados_comprobantes" as const };
+    }
 
-  const validaciones = validarDatos(datos, {
-    totalBs: totalEsperado,
-    destinatariosValidos: negocio.destinatarios_validos ?? [],
-    operacionNueva,
-    ahora: p.ahora,
-  });
+    // 5. Verificar si la operación ya existe en otro comprobante aprobado o pendiente.
+    let operacionNueva = true;
+    if (datos.nroOperacion) {
+      const otros = await tx
+        .select({ id: schema.comprobantes.id })
+        .from(schema.comprobantes)
+        .where(
+          and(
+            eq(schema.comprobantes.tenantId, tenantId),
+            eq(schema.comprobantes.nroOperacion, datos.nroOperacion),
+            ne(schema.comprobantes.estado, "rechazado"),
+          ),
+        );
+      operacionNueva = otros.length === 0;
+    }
 
-  return db.transaction(async (tx) => {
+    const negocio = await cargarNegocio(tenantId);
+    const validaciones = validarDatos(datos, {
+      totalBs: totalEsperado,
+      destinatariosValidos: negocio.destinatarios_validos ?? [],
+      operacionNueva,
+      ahora: p.ahora,
+    });
+
     const [c] = await tx
       .insert(schema.comprobantes)
       .values({
@@ -167,6 +269,7 @@ export async function registrarComprobante(
         imagenRef: p.imagenRef,
         imagenMime: p.imagenMime,
         concepto,
+        estado: "por_validar",
         montoBs: datos.montoBs,
         fechaOperacion: datos.fechaOperacion,
         nroOperacion: datos.nroOperacion,
@@ -175,7 +278,18 @@ export async function registrarComprobante(
         validaciones,
       })
       .returning({ id: schema.comprobantes.id });
-    if (concepto === "pedido") {
+    // Las imágenes de API v1 se confirman junto con el comprobante, no en disco.
+    if (p.imagenRef === "db:comprobante") {
+      if (!p.imagenBytes?.length) throw new Error("Imagen de comprobante ausente");
+      await tx.insert(schema.imagenesComprobante).values({
+        tenantId,
+        comprobanteId: c.id,
+        contenidoBase64: p.imagenBytes.toString("base64"),
+      });
+    } else if (p.imagenBytes) {
+      throw new Error("Referencia de imagen inconsistente");
+    }
+    if (destino.concepto === "pedido") {
       if (pedido.pagoEstado === "pendiente" || pedido.pagoEstado === "rechazado") {
         await transicionarPedido(tx, tenantId, pedido.codigo, {
           pagoEstado: "por_validar",
@@ -185,19 +299,28 @@ export async function registrarComprobante(
         });
       }
     } else {
-      await marcarCotizacionPorValidar(tx, envioPago!.cotizacionId);
+      await marcarCotizacionPorValidar(tx, destino.cotizacionId);
     }
     await tx.insert(schema.tareasHumanas).values({
       tenantId,
       resourceId: p.resourceId,
       motivo: "validar_pago",
       pedidoCodigo: pedido.codigo,
-      resumen: concepto === "envio"
-        ? `Validar comprobante #${c.id} del ENVÍO del pedido ${pedido.codigo} (Bs ${totalEsperado})`
-        : `Validar comprobante #${c.id} del pedido ${pedido.codigo} (total Bs ${pedido.totalBs})`,
+      resumen:
+        concepto === "envio"
+          ? `Validar comprobante #${c.id} del ENVÍO del pedido ${pedido.codigo} (Bs ${totalEsperado})`
+          : `Validar comprobante #${c.id} del pedido ${pedido.codigo} (total Bs ${pedido.totalBs})`,
     });
     await auditar(tx, tenantId, "sistema", "comprobante_registrado", c.id, { pedido: pedido.codigo, concepto, validaciones });
-    return { ok: true as const, comprobanteId: c.id, pedidoCodigo: pedido.codigo, totalBs: totalEsperado, montoLeidoBs: datos.montoBs ?? null, validaciones, concepto };
+    return {
+      ok: true as const,
+      comprobanteId: c.id,
+      pedidoCodigo: pedido.codigo,
+      totalBs: totalEsperado,
+      montoLeidoBs: datos.montoBs ?? null,
+      validaciones,
+      concepto,
+    };
   });
 }
 
@@ -365,4 +488,13 @@ export async function leerComprobanteDe(tenantId: string, id: number) {
     .from(schema.comprobantes)
     .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.id, id)));
   return c ?? null;
+}
+
+/** Solo para el endpoint privado del panel, después de autenticar y verificar tenant. */
+export async function leerImagenComprobanteDb(tenantId: string, comprobanteId: number): Promise<Buffer | null> {
+  const [fila] = await db.select({ contenido: schema.imagenesComprobante.contenidoBase64 })
+    .from(schema.imagenesComprobante)
+    .where(and(eq(schema.imagenesComprobante.tenantId, tenantId),
+      eq(schema.imagenesComprobante.comprobanteId, comprobanteId)));
+  return fila ? Buffer.from(fila.contenido, "base64") : null;
 }

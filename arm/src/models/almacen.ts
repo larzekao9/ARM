@@ -17,11 +17,16 @@ const raizStorage = () => path.join(raizProyecto(), "local", "storage");
 
 export class ImagenInvalida extends Error {}
 
-export function guardarImagenPrivada(tenantId: string, bytes: Buffer): { ref: string; mime: string } {
+export function validarImagenPrivada(tenantId: string, bytes: Buffer): string {
   if (!/^[a-z0-9_-]+$/i.test(tenantId)) throw new ImagenInvalida("tenantId inválido");
   if (bytes.length === 0 || bytes.length > MAX_BYTES) throw new ImagenInvalida("La imagen está vacía o supera 8 MB");
   const mime = tipoReal(bytes);
   if (!mime || !TIPOS[mime]) throw new ImagenInvalida("Solo se aceptan imágenes JPG, PNG o WEBP");
+  return mime;
+}
+
+export function guardarImagenPrivada(tenantId: string, bytes: Buffer): { ref: string; mime: string } {
+  const mime = validarImagenPrivada(tenantId, bytes);
   const ref = `comprobantes/${tenantId}/${randomUUID()}.${TIPOS[mime]}`;
   const destino = path.join(raizStorage(), ref);
   mkdirSync(path.dirname(destino), { recursive: true });

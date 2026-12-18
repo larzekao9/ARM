@@ -131,6 +131,71 @@ export const contadoresPedido = pgTable("contadores_pedido", {
   ultimo: integer("ultimo").notNull().default(0),
 });
 
+/**
+ * Cotización comercial del carrito (ARM #5): snapshot inmutable de lo que el cliente acepta.
+ * Una sola `emitida` por cliente; misma huella → misma `quote_id` y `version`+1; otra huella → otra `quote_id`.
+ * Solo cambian `estado` y `consumida_en` (un trigger de la migración 0028 lo impide en la base).
+ * El vencimiento se deriva de `vigente_hasta` contra `now()`; no hay estado «vencida».
+ * No confundir con `cotizaciones_envio`, que es la del delivery externo.
+ */
+export const cotizacionesCarrito = pgTable(
+  "cotizaciones_carrito",
+  {
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
+    quoteId: text("quote_id").notNull(),
+    version: integer("version").notNull(),
+    resourceId: text("resource_id").notNull(),
+    /** sha256 de líneas normalizadas (id canónico + cantidad), tipo de entrega y delivery externo. */
+    huella: text("huella").notNull(),
+    estado: text("estado").notNull().default("emitida"),
+    tipoEntrega: text("tipo_entrega").notNull(),
+    deliveryExterno: boolean("delivery_externo").notNull().default(false),
+    moneda: text("moneda").notNull(),
+    subtotalBs: dinero("subtotal_bs").notNull(),
+    /** `null` = envío por cotizar después del pago. */
+    envioBs: dinero("envio_bs"),
+    envioPorCotizar: boolean("envio_por_cotizar").notNull(),
+    totalBs: dinero("total_bs").notNull(),
+    vigenteHasta: timestamp("vigente_hasta", { withTimezone: true }).notNull(),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    consumidaEn: timestamp("consumida_en", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.quoteId, t.version] }),
+    check("cotizaciones_carrito_estado_valido", sql`${t.estado} in ('emitida','consumida','reemplazada')`),
+    check("cotizaciones_carrito_entrega_valida", sql`${t.tipoEntrega} in ('recojo','delivery')`),
+    check("cotizaciones_carrito_version_positiva", sql`${t.version} > 0`),
+    check("cotizaciones_carrito_envio_coherente", sql`(${t.envioPorCotizar} and ${t.envioBs} is null) or (not ${t.envioPorCotizar} and ${t.envioBs} is not null)`),
+    check("cotizaciones_carrito_total_coherente", sql`${t.totalBs} = ${t.subtotalBs} + coalesce(${t.envioBs}, 0)`),
+    check("cotizaciones_carrito_consumo_coherente", sql`(${t.estado} = 'consumida') = (${t.consumidaEn} is not null)`),
+    uniqueIndex("cotizaciones_carrito_una_emitida").on(t.tenantId, t.resourceId).where(sql`${t.estado} = 'emitida'`),
+    index("cotizaciones_carrito_cliente").on(t.tenantId, t.resourceId, t.creado),
+  ],
+);
+
+/** Líneas del snapshot: precio unitario, nombre y cantidad tal como los vio el cliente. No se actualizan. */
+export const cotizacionLineas = pgTable(
+  "cotizacion_lineas",
+  {
+    tenantId: text("tenant_id").notNull(),
+    quoteId: text("quote_id").notNull(),
+    version: integer("version").notNull(),
+    productoId: text("producto_id").notNull(),
+    nombre: text("nombre").notNull(),
+    cantidad: integer("cantidad").notNull(),
+    precioUnitarioBs: dinero("precio_unitario_bs").notNull(),
+    subtotalBs: dinero("subtotal_bs").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.quoteId, t.version, t.productoId] }),
+    foreignKey({
+      columns: [t.tenantId, t.quoteId, t.version],
+      foreignColumns: [cotizacionesCarrito.tenantId, cotizacionesCarrito.quoteId, cotizacionesCarrito.version],
+    }).onDelete("cascade"),
+    check("cotizacion_lineas_cantidad_positiva", sql`${t.cantidad} > 0`),
+  ],
+);
+
 export const pedidos = pgTable(
   "pedidos",
   {
@@ -156,9 +221,19 @@ export const pedidos = pgTable(
     entregadoEn: timestamp("entregado_en", { withTimezone: true }),
     /** Cuándo una persona aprobó el pago: de aquí salen las ventas por día. */
     pagadoEn: timestamp("pagado_en", { withTimezone: true }),
+    /** Cotización aceptada de la que nació el pedido (ARM #5). `null` en pedidos del panel o del flujo legado. */
+    cotizacionId: text("cotizacion_id"),
+    cotizacionVersion: integer("cotizacion_version"),
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.codigo] }),
+    foreignKey({
+      name: "pedidos_cotizacion_fk",
+      columns: [t.tenantId, t.cotizacionId, t.cotizacionVersion],
+      foreignColumns: [cotizacionesCarrito.tenantId, cotizacionesCarrito.quoteId, cotizacionesCarrito.version],
+    }),
+    check("pedidos_cotizacion_completa", sql`(${t.cotizacionId} is null) = (${t.cotizacionVersion} is null)`),
+    uniqueIndex("pedidos_una_por_cotizacion").on(t.tenantId, t.cotizacionId, t.cotizacionVersion).where(sql`${t.cotizacionId} is not null`),
     check("pedidos_entrega_estado_valido", sql`${t.entregaEstado} in ('por_cotizar','cotizado','por_preparar','preparando','listo_para_recoger','en_camino','entregado')`),
     check("pedidos_pedido_estado_valido", sql`${t.pedidoEstado} in ('creado','confirmado','completado','cancelado')`),
     check("pedidos_pago_estado_valido", sql`${t.pagoEstado} in ('pendiente','por_validar','pagado','rechazado','reembolsado')`),
@@ -337,11 +412,31 @@ export const comprobantes = pgTable(
   },
   (t) => [
     foreignKey({ columns: [t.tenantId, t.pedidoCodigo], foreignColumns: [pedidos.tenantId, pedidos.codigo] }),
+    unique("comprobantes_tenant_id_id_unique").on(t.tenantId, t.id),
     check("comprobantes_estado_valido", sql`${t.estado} in ('por_validar','aprobado','rechazado')`),
     check("comprobantes_concepto_valido", sql`${t.concepto} in ('pedido','envio')`),
     // Una misma operación bancaria no puede aprobarse dos veces (anti-duplicados, a nivel de base de datos).
     uniqueIndex("comprobantes_operacion_aprobada_unica").on(t.tenantId, t.nroOperacion).where(sql`${t.estado} = 'aprobado' and ${t.nroOperacion} is not null`),
     index("comprobantes_tenant_estado").on(t.tenantId, t.estado),
+  ],
+);
+
+/** Imagen privada API v1, separada del listado de comprobantes. La FK impide cruzar tenants. */
+export const imagenesComprobante = pgTable(
+  "imagenes_comprobante",
+  {
+    tenantId: text("tenant_id").notNull(),
+    comprobanteId: integer("comprobante_id").notNull(),
+    contenidoBase64: text("contenido_base64").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.comprobanteId] }),
+    foreignKey({
+      name: "imagenes_comprobante_comprobante_tenant_fk",
+      columns: [t.tenantId, t.comprobanteId],
+      foreignColumns: [comprobantes.tenantId, comprobantes.id],
+    }).onDelete("cascade"),
+    check("imagenes_comprobante_tamano", sql`length(${t.contenidoBase64}) between 1 and 11184812`),
   ],
 );
 
@@ -739,6 +834,8 @@ export const credencialesApiArm = pgTable(
     alcance: text("alcance").notNull().default("agente_v1"),
     /** Límite de llamadas por minuto para esta credencial. */
     limitePorMinuto: integer("limite_por_minuto").notNull().default(120),
+    /** ARM #5: con `true`, `crearPedido` responde `cotizacion_requerida` y solo se compra con `confirmarCotizacion`. */
+    exigirCotizacion: boolean("exigir_cotizacion").notNull().default(false),
     revocadaEn: timestamp("revocada_en", { withTimezone: true }),
     ultimoUsoEn: timestamp("ultimo_uso_en", { withTimezone: true }),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),

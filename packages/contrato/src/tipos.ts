@@ -201,14 +201,27 @@ export const DatosComprobanteLeidosSchema = z.object({
   nroOperacion: z.string().nullable().optional(),
   destinatario: z.string().nullable().optional(),
 });
+export const ConceptoComprobanteSchema = z.enum(["pedido", "envio"]);
+export type ConceptoComprobante = z.infer<typeof ConceptoComprobanteSchema>;
+
+export const CandidatoComprobanteSchema = z.object({
+  pedidoCodigo: z.string(),
+  concepto: ConceptoComprobanteSchema,
+  montoBs: z.number(),
+});
+export type CandidatoComprobante = z.infer<typeof CandidatoComprobanteSchema>;
+
 /**
  * Comprobante por HTTP: la imagen viaja en base64. `datosLeidos` ausente = no había lector; `null` = lo había y no pudo leerla.
+ * `pedidoCodigo` y `concepto` son opcionales: si hay más de una obligación pendiente para el cliente, ARM exige desambiguar.
  * Límite ~12 MB de texto (≈ 8 MB de imagen).
  */
 export const EntradaRegistrarComprobanteSchema = z.object({
   resourceId: z.string().min(1),
   imagenBase64: z.string().min(1).max(12_000_000),
   datosLeidos: DatosComprobanteLeidosSchema.nullable().optional(),
+  pedidoCodigo: z.string().trim().min(1).max(30).nullable().optional(),
+  concepto: ConceptoComprobanteSchema.nullable().optional(),
 });
 export const EntradaResourceIdSchema = z.object({ resourceId: z.string().min(1) });
 export const EntradaTextoSchema = z.object({ texto: z.string() });

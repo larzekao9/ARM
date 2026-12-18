@@ -1,17 +1,18 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, isNull, lt } from "drizzle-orm";
-import { db, schema } from "./db";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { db, schema, transaccionApi } from "./db";
 import { emitirEvento } from "./eventos-salida";
 
 /**
  * Infraestructura de la API HTTP v1 del ARM:
  * - Credenciales por negocio (`credenciales_api_arm`), hash SHA-256, revocables.
- * - Idempotencia para escrituras (`idempotencia_arm`), retención 24 h.
+ * - Idempotencia para escrituras (`idempotencia_arm`), resultado durable, sin reutilizar claves históricas.
  * - Límite de tasa por credencial (ventana deslizante de 60 s).
  * - Tareas humanas `atencion_cliente` y auditoría sin datos personales en claro.
  */
 
-const RETENCION_IDEMPOTENCIA_MS = 24 * 60 * 60 * 1000;
+// Se conserva expira_en por compatibilidad histórica; no autoriza reejecución.
+const VENTANA_HISTORICA_MS = 24 * 60 * 60 * 1000;
 const VENTANA_TASA_MS = 60 * 1000;
 
 export function hashClaveApi(clave: string): string {
@@ -44,11 +45,13 @@ export type CredencialActiva = {
   prefijo: string;
   alcance: string;
   limitePorMinuto: number;
+  /** ARM #5: `crearPedido` queda cerrado y solo se compra con `confirmarCotizacion`. */
+  exigirCotizacion: boolean;
 };
 
 export async function crearCredencialApi(
   tenantId: string,
-  p: { nombre: string; alcance?: string; limitePorMinuto?: number },
+  p: { nombre: string; alcance?: string; limitePorMinuto?: number; exigirCotizacion?: boolean },
 ): Promise<CredencialActiva & { clave: string }> {
   const clave = `arm_live_${randomBytes(24).toString("hex")}`;
   const prefijo = clave.slice(0, 16);
@@ -62,6 +65,7 @@ export async function crearCredencialApi(
       claveHash,
       alcance: p.alcance ?? "agente_v1",
       limitePorMinuto: p.limitePorMinuto ?? 120,
+      exigirCotizacion: p.exigirCotizacion ?? false,
     })
     .returning();
 
@@ -72,6 +76,7 @@ export async function crearCredencialApi(
     prefijo: fila.prefijo,
     alcance: fila.alcance,
     limitePorMinuto: fila.limitePorMinuto,
+    exigirCotizacion: fila.exigirCotizacion,
     clave,
   };
 }
@@ -122,6 +127,7 @@ export async function autenticarCredencialApi(bearerToken: string, tenantIdHeade
       prefijo: fila.prefijo,
       alcance: fila.alcance,
       limitePorMinuto: fila.limitePorMinuto,
+      exigirCotizacion: fila.exigirCotizacion,
     },
   };
 }
@@ -153,102 +159,68 @@ export function limpiarLimiteTasa(credencialId?: number): void {
   else llamadasPorCredencial.delete(credencialId);
 }
 
-// ---------- Idempotencia (24 h) ----------
+// ---------- Idempotencia durable ----------
 
-export type InicioIdempotencia =
-  | { estado: "nuevo" }
-  | { estado: "repetido"; statusHttp: number; respuesta: unknown }
+export type ResultadoIdempotencia =
+  | { estado: "nuevo" | "repetido"; statusHttp: number; respuesta: unknown }
   | { estado: "conflicto_parametros" }
-  | { estado: "en_curso" };
+  | { estado: "en_curso"; requiereReconciliacion: boolean };
 
-export async function iniciarIdempotencia(
+/**
+ * Reserva, efecto y resultado comparten una transacción. Una caída anterior al
+ * commit revierte todo; posterior al commit reproduce la respuesta. No se
+ * borra ninguna reserva histórica: en_curso visible implica legado incierto
+ * (o escritura externa al protocolo), nunca evidencia de ausencia de efecto.
+ * El lock de transacción no necesita lease ni limpieza manual.
+ */
+export async function ejecutarIdempotente(
   tenantId: string,
   clave: string,
   operacion: string,
   hash: string,
-  ahora = new Date(),
-): Promise<InicioIdempotencia> {
-  const expiraEn = new Date(ahora.getTime() + RETENCION_IDEMPOTENCIA_MS);
-
-  // Limpia expiradas de esta clave antes de intentar reservar
-  await db
-    .delete(schema.idempotenciaArm)
-    .where(
-      and(
-        eq(schema.idempotenciaArm.tenantId, tenantId),
-        eq(schema.idempotenciaArm.clave, clave),
-        eq(schema.idempotenciaArm.operacion, operacion),
-        lt(schema.idempotenciaArm.expiraEn, ahora),
-      ),
+  ejecutar: () => Promise<{ statusHttp: number; respuesta: unknown }>,
+): Promise<ResultadoIdempotencia> {
+  return transaccionApi(async (tx): Promise<ResultadoIdempotencia> => {
+    // El lock se libera por commit, rollback o caída del backend. Colisiones
+    // del hash solo provocan un 409 temporal, nunca replay entre ámbitos.
+    const ambito = JSON.stringify(["arm-api-v1", tenantId, operacion, clave]);
+    const lock = await tx.execute(sql`select pg_try_advisory_xact_lock(hashtextextended(${ambito}, 0)) as adquirido`);
+    if (lock.rows[0]?.adquirido !== true) {
+      return { estado: "en_curso", requiereReconciliacion: false };
+    }
+    const filtro = and(
+      eq(schema.idempotenciaArm.tenantId, tenantId),
+      eq(schema.idempotenciaArm.clave, clave),
+      eq(schema.idempotenciaArm.operacion, operacion),
     );
+    const insertado = await tx.insert(schema.idempotenciaArm).values({
+      tenantId, clave, operacion, hashParametros: hash, estado: "en_curso",
+      expiraEn: new Date(Date.now() + VENTANA_HISTORICA_MS),
+    }).onConflictDoNothing().returning({ clave: schema.idempotenciaArm.clave });
 
-  const insertado = await db
-    .insert(schema.idempotenciaArm)
-    .values({
-      tenantId,
-      clave,
-      operacion,
-      hashParametros: hash,
-      estado: "en_curso",
-      expiraEn,
-    })
-    .onConflictDoNothing()
-    .returning({ clave: schema.idempotenciaArm.clave });
+    if (!insertado.length) {
+      const [existente] = await tx.select().from(schema.idempotenciaArm).where(filtro).for("update");
+      if (!existente) throw new Error("Reserva idempotente desaparecida");
+      if (existente.hashParametros !== hash) return { estado: "conflicto_parametros" };
+      if (existente.estado !== "completado" || existente.statusHttp == null ||
+          existente.statusHttp < 200 || existente.statusHttp > 599) {
+        return { estado: "en_curso", requiereReconciliacion: true };
+      }
+      return { estado: "repetido", statusHttp: existente.statusHttp, respuesta: existente.respuesta };
+    }
 
-  if (insertado.length > 0) return { estado: "nuevo" };
-
-  const [existente] = await db
-    .select()
-    .from(schema.idempotenciaArm)
-    .where(
-      and(
-        eq(schema.idempotenciaArm.tenantId, tenantId),
-        eq(schema.idempotenciaArm.clave, clave),
-        eq(schema.idempotenciaArm.operacion, operacion),
-      ),
-    )
-    .limit(1);
-
-  if (!existente) return { estado: "nuevo" };
-  if (existente.hashParametros !== hash) return { estado: "conflicto_parametros" };
-  if (existente.estado === "en_curso") return { estado: "en_curso" };
-  return {
-    estado: "repetido",
-    statusHttp: existente.statusHttp ?? 200,
-    respuesta: existente.respuesta ?? null,
-  };
-}
-
-export async function completarIdempotencia(
-  tenantId: string,
-  clave: string,
-  operacion: string,
-  statusHttp: number,
-  respuesta: unknown,
-): Promise<void> {
-  await db
-    .update(schema.idempotenciaArm)
-    .set({ estado: "completado", statusHttp, respuesta: respuesta ?? null })
-    .where(
-      and(
-        eq(schema.idempotenciaArm.tenantId, tenantId),
-        eq(schema.idempotenciaArm.clave, clave),
-        eq(schema.idempotenciaArm.operacion, operacion),
-      ),
-    );
-}
-
-export async function abortarIdempotencia(tenantId: string, clave: string, operacion: string): Promise<void> {
-  await db
-    .delete(schema.idempotenciaArm)
-    .where(
-      and(
-        eq(schema.idempotenciaArm.tenantId, tenantId),
-        eq(schema.idempotenciaArm.clave, clave),
-        eq(schema.idempotenciaArm.operacion, operacion),
-        eq(schema.idempotenciaArm.estado, "en_curso"),
-      ),
-    );
+    const resultado = await ejecutar();
+    // Validar serialización antes del commit; primera respuesta y replay comparten
+    // el mismo JSON. Un error inesperado revierte la reserva y todo el negocio.
+    const respuesta = JSON.parse(JSON.stringify(resultado.respuesta ?? null)) as unknown;
+    const actualizado = await tx.update(schema.idempotenciaArm)
+      .set({ estado: "completado", statusHttp: resultado.statusHttp, respuesta })
+      .where(and(filtro, eq(schema.idempotenciaArm.estado, "en_curso"),
+        eq(schema.idempotenciaArm.hashParametros, hash)))
+      .returning({ clave: schema.idempotenciaArm.clave });
+    if (actualizado.length !== 1) throw new Error("No se confirmó el resultado idempotente");
+    return { estado: "nuevo", statusHttp: resultado.statusHttp, respuesta };
+  });
 }
 
 // ---------- Pase a persona (`atencion_cliente`) ----------

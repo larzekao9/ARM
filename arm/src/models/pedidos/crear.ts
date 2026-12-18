@@ -19,7 +19,7 @@ import { horasDeReserva, liberar, reservar } from "../inventario";
 import { cargarNegocio } from "../negocio";
 import { estadoResumenPedido, transicionarPedido } from "./estados";
 import { registrarHistorial, type TxPedido } from "./historial";
-import { asegurarClienteMostrador } from "./mostrador";
+import { asegurarClienteMostrador, RESOURCE_MOSTRADOR } from "./mostrador";
 
 export type { ResultadoCancelacion };
 
@@ -35,8 +35,17 @@ type EntradaCalculo = {
   deliveryExterno?: boolean;
 };
 
+/** Precios, stock y condiciones vigentes del carrito según el catálogo (el ARM manda; nunca el cliente). */
+export async function calcularCarrito(tenantId: string, entrada: EntradaCalculo, opciones: { soloVisibles?: boolean } = {}) {
+  return calcular(tenantId, entrada, opciones);
+}
+
 async function calcular(tenantId: string, entrada: EntradaCalculo, opciones: { soloVisibles?: boolean } = {}) {
-  const [catalogo, tarifas, negocio] = await Promise.all([leerCatalogo(tenantId, opciones), leerTarifas(tenantId), cargarNegocio(tenantId)]);
+  // Dentro de transaccionApi, las tres lecturas comparten un único cliente pg.
+  // Esperar cada consulta evita solapar trabajo en esa conexión y su rollback.
+  const catalogo = await leerCatalogo(tenantId, opciones);
+  const tarifas = await leerTarifas(tenantId);
+  const negocio = await cargarNegocio(tenantId);
   const errores: string[] = [];
   const lineas: ItemPedido[] = [];
   if (!entrada.items.length) {
@@ -136,10 +145,48 @@ export async function anularPedidoPendiente(tx: TxPedido, tenantId: string, codi
  */
 export async function guardarPedido(
   tenantId: string,
-  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & { resourceId?: string | null; reemplazar?: string[]; usuario?: string },
+  datos: Omit<Pedido, "codigo" | "creado" | "estado" | "tenantId"> & {
+    resourceId?: string | null;
+    reemplazar?: string[];
+    usuario?: string;
+    /** ARM #5: cotización aceptada de la que nace el pedido. */
+    cotizacion?: { id: string; version: number };
+    /**
+     * ARM #5: corre después de reservar, con los productos ya bloqueados por esta transacción.
+     * Si lanza, este savepoint revierte contador, liberaciones y reservas.
+     */
+    validarTrasReservar?: (tx: TxPedido) => Promise<void>;
+  },
 ): Promise<Pedido> {
   return db.transaction(async (tx) => {
-    for (const codigo of datos.reemplazar ?? []) await anularPedidoPendiente(tx, tenantId, codigo);
+    const resourceIdSolicitado = datos.resourceId?.trim();
+    // Un código repetido representa el mismo pedido, no dos cancelaciones.
+    const reemplazos = [...new Set(datos.reemplazar ?? [])].sort();
+    const reemplazoInvalido = () => new PedidoInvalido(["No se pudo reemplazar el pedido indicado."]);
+
+    if (reemplazos.length > 0) {
+      // Mostrador es una identidad compartida, no un cliente identificado.
+      if (!resourceIdSolicitado || resourceIdSolicitado === RESOURCE_MOSTRADOR) {
+        throw reemplazoInvalido();
+      }
+
+      // Validar TODA la lista bajo bloqueo de fila antes de cancelar o liberar stock.
+      // El orden estable evita invertir el orden de los bloqueos entre reemplazos.
+      // No revelar si un código existe, es ajeno o ya dejó de ser elegible.
+      const propios = await tx
+        .select({ codigo: schema.pedidos.codigo })
+        .from(schema.pedidos)
+        .where(and(
+          eq(schema.pedidos.tenantId, tenantId),
+          eq(schema.pedidos.resourceId, resourceIdSolicitado),
+          inArray(schema.pedidos.codigo, reemplazos),
+          inArray(schema.pedidos.pedidoEstado, ["creado", "confirmado"]),
+          inArray(schema.pedidos.pagoEstado, ["pendiente", "rechazado"]),
+        ))
+        .orderBy(asc(schema.pedidos.codigo))
+        .for("update");
+      if (propios.length !== reemplazos.length) throw reemplazoInvalido();
+    }
 
     const [{ ultimo }] = await tx
       .insert(schema.contadoresPedido)
@@ -151,10 +198,20 @@ export async function guardarPedido(
       .returning({ ultimo: schema.contadoresPedido.ultimo });
     const codigo = `P-${String(ultimo).padStart(4, "0")}`;
 
+    // Mantener el orden contador -> inventario también en los reemplazos.
+    // Los pedidos autorizados siguen bloqueados hasta el commit o rollback.
+    for (const codigoAnterior of reemplazos) {
+      if (!(await anularPedidoPendiente(tx, tenantId, codigoAnterior))) throw reemplazoInvalido();
+    }
+
     const usuario = datos.usuario?.trim() || "sistema";
     await reservar(tx, tenantId, datos.items, { referencia: codigo, motivo: "pedido creado", usuario });
 
-    const resourceId = datos.resourceId?.trim() ? datos.resourceId.trim() : await asegurarClienteMostrador(tx, tenantId);
+    // `reservar` bloqueó cada producto (UPDATE en orden de productoId): desde aquí precio,
+    // disponibilidad y stock no cambian hasta el commit.
+    if (datos.validarTrasReservar) await datos.validarTrasReservar(tx);
+
+    const resourceId = resourceIdSolicitado || await asegurarClienteMostrador(tx, tenantId);
 
     let direccion: string | null = datos.direccion?.trim() || null;
     if (!direccion && datos.tipoEntrega === "delivery" && resourceId) {
@@ -182,6 +239,8 @@ export async function guardarPedido(
         subtotalBs: datos.subtotal_bs,
         envioBs: datos.envio_bs,
         totalBs: datos.total_bs,
+        cotizacionId: datos.cotizacion?.id ?? null,
+        cotizacionVersion: datos.cotizacion?.version ?? null,
       })
       .returning();
 

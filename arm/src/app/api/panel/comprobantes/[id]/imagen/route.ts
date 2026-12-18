@@ -1,5 +1,5 @@
 import { ImagenInvalida, leerImagenPrivada } from "@/models/almacen";
-import { leerComprobanteDe } from "@/models/pagos";
+import { leerComprobanteDe, leerImagenComprobanteDb } from "@/models/pagos";
 import { puede } from "@/controllers/permisos";
 import { sesionActual } from "@/controllers/sesion";
 
@@ -14,7 +14,11 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const c = await leerComprobanteDe(sesion.tenantId, id);
   if (!c) return new Response("No encontrado", { status: 404 });
   try {
-    return new Response(new Uint8Array(leerImagenPrivada(c.imagenRef)), {
+    const bytes = c.imagenRef === "db:comprobante"
+      ? await leerImagenComprobanteDb(sesion.tenantId, c.id)
+      : leerImagenPrivada(c.imagenRef);
+    if (!bytes) return new Response("No encontrado", { status: 404 });
+    return new Response(new Uint8Array(bytes), {
       headers: { "content-type": c.imagenMime, "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
     });
   } catch (e) {
