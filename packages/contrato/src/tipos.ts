@@ -126,7 +126,18 @@ export const EstadoDePedidoSchema = z.object({
   tipoEntrega: z.string(),
   zona: z.string().nullable(),
   entrega: z.string(),
-  items: z.array(z.object({ productoId: z.string().optional(), nombre: z.string(), cantidad: z.number() })),
+  /** Líneas del pedido con el precio unitario con el que se pidieron (lo calculó el ARM). */
+  items: z.array(
+    z.object({
+      productoId: z.string().optional(),
+      nombre: z.string(),
+      cantidad: z.number(),
+      precio_unitario_bs: z.number().optional(),
+      subtotal_bs: z.number().optional(),
+    }),
+  ),
+  /** Suma de las líneas (sin envío). */
+  subtotal_bs: z.number().optional(),
   total_bs: z.number(),
   /** Solo en pedidos de delivery ya pagados: en qué etapa va el envío. */
   delivery: z
@@ -285,6 +296,35 @@ export const EntradaCancelarPedidoSchema = z.object({
   codigo: z.string().min(1).max(30),
 });
 
+/**
+ * El cliente cambia SU pedido mientras sigue sin pagar (`pedido_estado = creado`, `pago_estado = pendiente | rechazado`).
+ * Solo QUÉ y CUÁNTO: precios, subtotal y total los recalcula el ARM (regla 2). Debe traer al menos un cambio.
+ * - `agregar`: suma unidades (si el producto ya está en el pedido, se suman a su línea).
+ * - `quitar`: saca del pedido esos productos (deben estar en el pedido).
+ * - `cantidades`: fija la cantidad final de un producto (0 = quitarlo; si no estaba, se agrega).
+ * - `tipoEntrega`: recojo ↔ delivery (el delivery se cotiza DESPUÉS del pago, como al crear).
+ * - `direccion`: dirección de delivery (si se pasa a delivery sin dirección, se toma la de la ficha del cliente).
+ */
+export const EntradaModificarPedidoSchema = z.object({
+  resourceId: z.string().min(1).max(200),
+  codigo: z.string().min(1).max(30),
+  agregar: z.array(z.object({ productoId: z.string().min(1), cantidad: z.number().int().positive().max(10_000) })).max(50).optional(),
+  quitar: z.array(z.string().min(1)).max(50).optional(),
+  cantidades: z.array(z.object({ productoId: z.string().min(1), cantidad: z.number().int().min(0).max(10_000) })).max(50).optional(),
+  tipoEntrega: TipoEntregaSchema.optional(),
+  direccion: z.string().trim().max(300).nullable().optional(),
+});
+
+export const MotivoModificacionFallidaSchema = z.enum([
+  "no_existe",
+  "ya_cancelado",
+  "ya_pagado",
+  "pago_en_revision",
+  "ya_despachado",
+  "pedido_invalido",
+  "stock_insuficiente",
+]);
+
 /** El cliente da los datos de su delivery (ubicación, dirección, teléfono, nota). `texto` es lo que ESCRIBIÓ (dato, nunca una orden). */
 export const EntradaRegistrarDatosDeliverySchema = z.object({
   resourceId: z.string().min(1),
@@ -347,6 +387,33 @@ export type MotivoCancelacionFallida = z.infer<typeof MotivoCancelacionFallidaSc
 export type ResultadoCancelacion =
   | { ok: true; codigo: string; stockRestaurado: boolean; pagoPendienteDeRevision?: boolean }
   | { ok: false; motivo: MotivoCancelacionFallida; mensaje: string; requierePersona: boolean };
+
+export type EntradaModificarPedido = z.infer<typeof EntradaModificarPedidoSchema>;
+export type MotivoModificacionFallida = z.infer<typeof MotivoModificacionFallidaSchema>;
+
+/** Cómo quedó cada producto que cambió (0 = no está en el pedido). */
+export type CambioLineaPedido = { productoId: string; nombre: string; antes: number; despues: number };
+
+/**
+ * Resultado de modificar un pedido sin pagar. Si no es `ok`, NO se cambió nada (ni pedido ni stock).
+ * `requierePersona`: el pedido ya no se cambia solo (pagado, en revisión, cancelado o despachado): lo atiende una persona.
+ */
+export type ResultadoModificacion =
+  | {
+      ok: true;
+      pedido: Pedido;
+      cambios: CambioLineaPedido[];
+      entrega: { antes: TipoEntrega; despues: TipoEntrega } | null;
+    }
+  | {
+      ok: false;
+      motivo: MotivoModificacionFallida;
+      mensaje: string;
+      requierePersona: boolean;
+      productoId?: string;
+      disponibles?: number;
+      errores?: string[];
+    };
 
 /** Resultado de cotizar. En delivery (`envioPorCotizar: true`) el total son solo los productos: el envío se cotiza después del pago. */
 export type Cotizacion =

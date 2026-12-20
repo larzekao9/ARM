@@ -133,7 +133,14 @@ export async function estadoDePedidosCliente(
       tipoEntrega: p.tipoEntrega,
       zona: p.zona,
       entrega: p.entregaEstado,
-      items: items.map((i) => ({ productoId: i.productoId, nombre: i.nombre, cantidad: i.cantidad })),
+      items: items.map((i) => ({
+        productoId: i.productoId,
+        nombre: i.nombre,
+        cantidad: i.cantidad,
+        precio_unitario_bs: i.precioUnitarioBs,
+        subtotal_bs: i.subtotalBs,
+      })),
+      subtotal_bs: p.subtotalBs,
       total_bs: p.totalBs,
       delivery,
     });

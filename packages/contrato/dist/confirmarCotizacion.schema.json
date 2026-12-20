@@ -215,6 +215,7 @@
           "cotizacion_no_vigente",
           "cotizacion_cambiada",
           "cotizacion_requerida",
+          "pago_en_revision",
           "error_interno"
         ]
       },

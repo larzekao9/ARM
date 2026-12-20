@@ -31,6 +31,7 @@ import {
   emitirCotizacion,
   elegirPagoEnvio,
   estadoDePedidosCliente,
+  modificarPedido,
   registrarDatosDelivery,
   solicitarDevolucion,
 } from "@/models/pedidos";
@@ -241,6 +242,30 @@ async function ejecutarOperacion(
         };
         const err = mapa[r.motivo] ?? { status: 422, codigo: "pedido_no_elegible" as const };
         throw new ErrorApiNegocio(err.status, err.codigo, r.mensaje, { requierePersona: r.requierePersona });
+      }
+      return r;
+    }
+
+    case "modificarPedido": {
+      const d = datos as Parameters<typeof modificarPedido>[1];
+      const r = await modificarPedido(tenantId, d);
+      if (!r.ok) {
+        const mapa: Record<typeof r.motivo, { status: number; codigo: CodigoErrorApiArm }> = {
+          no_existe: { status: 404, codigo: "pedido_no_existe" },
+          ya_cancelado: { status: 409, codigo: "ya_cancelado" },
+          ya_pagado: { status: 409, codigo: "ya_pagado" },
+          pago_en_revision: { status: 409, codigo: "pago_en_revision" },
+          ya_despachado: { status: 409, codigo: "ya_despachado" },
+          stock_insuficiente: { status: 409, codigo: "stock_insuficiente" },
+          pedido_invalido: { status: 422, codigo: "pedido_invalido" },
+        };
+        const err = mapa[r.motivo];
+        throw new ErrorApiNegocio(err.status, err.codigo, r.mensaje, {
+          requierePersona: r.requierePersona,
+          ...(r.productoId ? { productoId: r.productoId } : {}),
+          ...(r.disponibles !== undefined ? { disponibles: r.disponibles } : {}),
+          ...(r.errores ? { errores: r.errores } : {}),
+        });
       }
       return r;
     }

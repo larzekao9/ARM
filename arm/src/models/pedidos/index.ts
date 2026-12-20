@@ -93,3 +93,5 @@ export {
 } from "./postventa";
 
 export { estadoDePedidosCliente } from "./estado";
+
+export { modificarPedido, type ResultadoModificacion } from "./modificar";

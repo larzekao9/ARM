@@ -65,6 +65,9 @@ export function palabrasClave(texto: string): string[] {
 export type FragmentoBuscable = { id: number; fuenteId: number; titulo: string; texto: string };
 export type Hallazgo = { id: number; fuenteId: number; titulo: string; texto: string; puntaje: number };
 
+/** «¿Qué políticas tienen?»: palabras que piden todas, no un tema. */
+const PIDE_TODAS = new Set(["politicas", "condiciones"].map(raiz));
+
 /**
  * Los mejores fragmentos para una consulta, por palabras (peso según qué tan raras son entre los fragmentos del negocio).
  * Devuelve [] si nada se parece de verdad.
@@ -73,6 +76,11 @@ export function buscarEnFragmentos(fragmentos: FragmentoBuscable[], consulta: st
   const k = opciones.k ?? 3;
   const q = palabrasClave(consulta);
   if (fragmentos.length === 0 || q.length === 0) return [];
+  if (q.every((w) => PIDE_TODAS.has(w))) {
+    const primeros = new Map<number, FragmentoBuscable>();
+    for (const f of fragmentos) if (!primeros.has(f.fuenteId)) primeros.set(f.fuenteId, f);
+    return [...primeros.values()].slice(0, k).map((f) => ({ ...f, puntaje: 1 }));
+  }
 
   const tokens = fragmentos.map((f) => new Set(palabrasClave(`${f.titulo} ${f.texto}`)));
   const df = (w: string) => tokens.filter((t) => t.has(w)).length;

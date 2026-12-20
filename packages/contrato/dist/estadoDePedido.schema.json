@@ -85,6 +85,12 @@
                   },
                   "cantidad": {
                     "type": "number"
+                  },
+                  "precio_unitario_bs": {
+                    "type": "number"
+                  },
+                  "subtotal_bs": {
+                    "type": "number"
                   }
                 },
                 "required": [
@@ -93,6 +99,9 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "subtotal_bs": {
+              "type": "number"
             },
             "total_bs": {
               "type": "number"
@@ -222,6 +231,7 @@
           "cotizacion_no_vigente",
           "cotizacion_cambiada",
           "cotizacion_requerida",
+          "pago_en_revision",
           "error_interno"
         ]
       },

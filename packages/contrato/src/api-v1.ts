@@ -7,6 +7,7 @@ import {
   EntradaCotizarCarritoSchema,
   EntradaCrearPedidoSchema,
   EntradaElegirPagoEnvioSchema,
+  EntradaModificarPedidoSchema,
   EntradaEstadoPedidoSchema,
   EntradaRegistrarComprobanteSchema,
   EntradaRegistrarDatosDeliverySchema,
@@ -66,6 +67,7 @@ export const CodigoErrorApiArmSchema = z.enum([
   "cotizacion_no_vigente",
   "cotizacion_cambiada",
   "cotizacion_requerida",
+  "pago_en_revision",
   "error_interno",
 ]);
 
@@ -158,7 +160,7 @@ export const SalidaConfirmarCotizacionSchema = PedidoSchema.extend({
   version: z.number().int().positive(),
 });
 
-// ---------- Salidas de las 11 operaciones v1 ----------
+// ---------- Salidas de las operaciones v1 ----------
 
 export const SalidaBuscarProductosSchema = z.object({
   productos: z.array(ProductoSchema),
@@ -215,6 +217,18 @@ export const SalidaCancelarPedidoSchema = z.object({
   codigo: z.string(),
   stockRestaurado: z.boolean(),
   pagoPendienteDeRevision: z.boolean().optional(),
+});
+
+export const SalidaModificarPedidoSchema = z.object({
+  ok: z.literal(true),
+  /** El pedido como quedó: líneas, subtotal y total recalculados por el ARM. */
+  pedido: PedidoSchema,
+  /** Cada producto que cambió (`antes`/`despues` en unidades; 0 = no está en el pedido). */
+  cambios: z.array(
+    z.object({ productoId: z.string(), nombre: z.string(), antes: z.number().int(), despues: z.number().int() }),
+  ),
+  /** Solo si cambió recojo ↔ delivery. */
+  entrega: z.object({ antes: TipoEntregaSchema, despues: TipoEntregaSchema }).nullable(),
 });
 
 export const SalidaSolicitarDevolucionSchema = z.object({
@@ -313,6 +327,11 @@ export const OPERACIONES_API_V1 = {
     escritura: true,
     entrada: EntradaCancelarPedidoSchema,
     salida: SalidaCancelarPedidoSchema,
+  },
+  modificarPedido: {
+    escritura: true,
+    entrada: EntradaModificarPedidoSchema,
+    salida: SalidaModificarPedidoSchema,
   },
   solicitarDevolucion: {
     escritura: true,
