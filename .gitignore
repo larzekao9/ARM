@@ -65,3 +65,7 @@ mastra *.db*
 # restos de sesiones anteriores (memoria en SQLite que ya no se usa)
 /archivo/
 tunel-url.txt
+
+# claude / graphify (locales)
+/.claude/
+/graphify-out/
