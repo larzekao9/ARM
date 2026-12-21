@@ -10,7 +10,7 @@ export async function GET(_: Request, ctx: { params: Promise<{ tenant: string; a
   if (!/^[a-z0-9_-]+$/i.test(tenant) || !NOMBRE_FOTO.test(archivo)) return new Response("No encontrada", { status: 404 });
   if (!(await fotoProductoRegistrada(tenant, archivo))) return new Response("No encontrada", { status: 404 });
   try {
-    const bytes = leerFotoProducto(tenant, archivo);
+    const bytes = await leerFotoProducto(tenant, archivo);
     return new Response(new Uint8Array(bytes), {
       headers: {
         "Content-Type": MIME_FOTO[archivo.split(".").pop() ?? ""] ?? "application/octet-stream",

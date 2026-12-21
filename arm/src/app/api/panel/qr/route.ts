@@ -11,7 +11,7 @@ export async function GET() {
   const qr = await obtenerQrPago(sesion.tenantId);
   if (!qr?.imagenRef) return new Response("Sin QR", { status: 404 });
   try {
-    return new Response(new Uint8Array(leerImagenPrivada(qr.imagenRef)), {
+    return new Response(new Uint8Array(await leerImagenPrivada(qr.imagenRef)), {
       headers: {
         "content-type": qr.imagenMime ?? "image/png",
         "cache-control": "private, no-store",

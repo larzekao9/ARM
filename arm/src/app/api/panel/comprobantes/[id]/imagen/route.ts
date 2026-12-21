@@ -16,7 +16,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   try {
     const bytes = c.imagenRef === "db:comprobante"
       ? await leerImagenComprobanteDb(sesion.tenantId, c.id)
-      : leerImagenPrivada(c.imagenRef);
+      : await leerImagenPrivada(c.imagenRef);
     if (!bytes) return new Response("No encontrado", { status: 404 });
     return new Response(new Uint8Array(bytes), {
       headers: { "content-type": c.imagenMime, "cache-control": "private, no-store", "x-content-type-options": "nosniff" },

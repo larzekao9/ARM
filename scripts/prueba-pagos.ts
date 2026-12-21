@@ -108,11 +108,11 @@ async function main() {
   ok(nuevo.ok && (await pagoEstadoPedido(pA2)) === "por_validar", "el cliente reenvía y queda por validar otra vez");
 
   // ---- Imágenes ----
-  const img = guardarImagenPrivada(T, PNG);
-  ok(img.mime === "image/png" && leerImagenPrivada(img.ref).length === PNG.length, "una imagen PNG válida se guarda y se lee de storage/ privado");
+  const img = await guardarImagenPrivada(T, PNG);
+  ok(img.mime === "image/png" && (await leerImagenPrivada(img.ref)).length === PNG.length, "una imagen PNG válida se guarda y se lee de storage/ privado");
   let bad = 0;
   for (const intento of [() => guardarImagenPrivada(T, Buffer.from("<script>alert(1)</script>")), () => guardarImagenPrivada(T, Buffer.alloc(9 * 1024 * 1024)), () => leerImagenPrivada("../../.env.local"), () => guardarImagenPrivada("../x", PNG)]) {
-    try { intento(); } catch (e) { if (e instanceof ImagenInvalida) bad++; }
+    try { await intento(); } catch (e) { if (e instanceof ImagenInvalida) bad++; }
   }
   ok(bad === 4, "se rechaza: archivo que no es imagen, imagen de 9 MB, ruta con ../ y tenantId malicioso");
 }
