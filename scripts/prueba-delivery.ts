@@ -16,6 +16,7 @@ import {
   marcarDeliveryPedido,
   pasarARecojo,
   registrarDatosDelivery,
+  telefonoDeResource,
 } from "../arm/src/models/pedidos";
 import { textoDeUbicacion } from "../packages/comun/src/ubicacion";
 
@@ -67,6 +68,18 @@ async function main() {
   const completo = await registrarDatosDelivery(TENANT, { resourceId: CLI, texto: "Mi teléfono es 71234567" });
   ok(!!completo, "con ubicación y teléfono, el pedido queda por cotizar");
 
+  // Por WhatsApp el número del cliente ya es su contacto: con solo la ubicación queda por cotizar.
+  const CLI_WA = "wa:+59171112233";
+  const pWa = await crearPedidoDe(TENANT, { resourceId: CLI_WA, tipoEntrega: "delivery", zona: null, items: [{ productoId: "HE-001", cantidad: 1 }] });
+  const compWa = await registrarComprobante(TENANT, { resourceId: CLI_WA, imagenRef: "comprobantes/t/wa.png", imagenMime: "image/png", extraido: { montoBs: pWa.total_bs, nroOperacion: "OP-D-WA", destinatario: "Ferretería El Maestro", fechaOperacion: hoy() } });
+  await aprobarComprobante(TENANT, compWa.ok ? compWa.comprobanteId : -1, "dueno@x");
+  const soloUbicacion = await registrarDatosDelivery(TENANT, { resourceId: CLI_WA, texto: "[Ubicación] Mi casa (-17.3895, -66.1568)" });
+  ok(
+    soloUbicacion.ok && soloUbicacion.estado === "pendiente" && soloUbicacion.faltan.length === 0,
+    `por WhatsApp, con solo la ubicación queda por cotizar (usa el número del chat): ${JSON.stringify(soloUbicacion)}`,
+  );
+  ok(telefonoDeResource("wa:+59171112233") === "59171112233" && telefonoDeResource("bsuid:abc") === undefined && telefonoDeResource("cli-x") === undefined, "el teléfono solo sale de un resourceId de WhatsApp");
+
   await configurarDestino(TENANT, { url: "http://127.0.0.1:9999/arm/events", secreto: "secreto-delivery-pruebas-123456" });
 
   await cotizarEnvioDePedido(TENANT, p.codigo, {
@@ -89,10 +102,24 @@ async function main() {
   );
   const dir = await elegirPagoEnvio(TENANT, { resourceId: CLI, modalidad: "directo" });
   ok(!!dir, "elige pagar directo: queda para que el dueño pida el delivery");
-  const [cot] = await db.select().from(schema.cotizacionesEnvio).where(eq(schema.cotizacionesEnvio.tenantId, TENANT));
+  const [cot] = await db
+    .select()
+    .from(schema.cotizacionesEnvio)
+    .where(and(eq(schema.cotizacionesEnvio.tenantId, TENANT), eq(schema.cotizacionesEnvio.pedidoCodigo, p.codigo)));
   ok(cot.estado === "aceptada" && cot.modalidadPago === "directo", "la cotización queda aceptada con pago directo");
   const mk = await marcarDeliveryPedido(TENANT, p.codigo, "dueno@x");
   ok(mk.ok, "el dueño marca «Ya pedí el delivery»");
+  const [evPedido] = await db
+    .select()
+    .from(schema.eventosSalida)
+    .where(and(eq(schema.eventosSalida.tenantId, TENANT), eq(schema.eventosSalida.tipo, "delivery_pedido")))
+    .orderBy(desc(schema.eventosSalida.creado))
+    .limit(1);
+  const dPedido = (evPedido?.datos ?? {}) as Record<string, unknown>;
+  ok(
+    evPedido?.pedidoCodigo === p.codigo && dPedido.transportista != null && dPedido.modalidad === "directo",
+    `«Ya pedí el delivery» avisa al cliente (evento delivery_pedido): ${JSON.stringify(dPedido)}`,
+  );
 
   // ---------- pasarARecojo (D4): ya pedida -> rechazo ----------
   const yaPed = await pasarARecojo(TENANT, { pedidoCodigo: p.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });

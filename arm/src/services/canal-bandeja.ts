@@ -170,6 +170,17 @@ export function devolverConversacionAgente(
   return llamarJson<{ ok: true; estado: string }>(tenantId, "POST", ruta, { usuario }, opciones);
 }
 
+/** Borra la memoria del cliente en el agente (recuerdos, tema, carrito); los mensajes quedan. */
+export function olvidarConversacionAgente(
+  tenantId: string,
+  conversacionId: string,
+  usuario: string,
+  opciones?: Opciones,
+) {
+  const ruta = `/arm/bandeja/conversaciones/${encodeURIComponent(conversacionId)}/olvidar`;
+  return llamarJson<{ ok: true }>(tenantId, "POST", ruta, { usuario }, opciones);
+}
+
 export function responderConversacionAgente(
   tenantId: string,
   conversacionId: string,

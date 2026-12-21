@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import {
   devolverConversacionPanel,
+  olvidarConversacionPanel,
   responderConversacionPanel,
   tomarConversacionPanel,
   type ResultadoAccionBandeja,
@@ -49,6 +50,22 @@ export function ConversacionChat({
   const [borrador, setBorrador] = useState("");
   const [aviso, setAviso] = useState<ResultadoAccionBandeja>(null);
   const [pendiente, startTransition] = useTransition();
+  const lista = useRef<HTMLDivElement>(null);
+  // ¿La persona está mirando el final? Si subió a leer algo viejo, un mensaje nuevo no la mueve.
+  const pegadoAbajo = useRef(true);
+
+  // Al abrir: el último mensaje a la vista, como en WhatsApp.
+  useLayoutEffect(() => {
+    const el = lista.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  // Al llegar mensajes nuevos (el panel se actualiza solo): baja si ya estaba abajo.
+  const ultimo = mensajes.length ? mensajes[mensajes.length - 1].id : "";
+  useEffect(() => {
+    const el = lista.current;
+    if (el && pegadoAbajo.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [ultimo, mensajes.length]);
 
   function enviar() {
     const limpio = borrador.trim();
@@ -113,6 +130,24 @@ export function ConversacionChat({
               Devolver al agente
             </button>
           )}
+          <button
+            type="button"
+            disabled={pendiente}
+            onClick={() => {
+              const ok = window.confirm(
+                "¿Borrar la memoria de este cliente?\n\n" +
+                  "El agente lo atenderá de cero: olvida lo conversado, sus datos guardados y el carrito pendiente. " +
+                  "Los mensajes siguen visibles aquí y los pedidos del ARM no se tocan.",
+              );
+              if (!ok) return;
+              startTransition(async () => {
+                setAviso(await olvidarConversacionPanel(conversacionId));
+              });
+            }}
+            className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+          >
+            Borrar memoria del cliente
+          </button>
         </div>
       </div>
 
@@ -128,7 +163,14 @@ export function ConversacionChat({
       )}
 
       {/* Historial de mensajes */}
-      <div className="flex max-h-[58vh] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-[var(--arm-border)] bg-[#f7f9f8] p-4">
+      <div
+        ref={lista}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          pegadoAbajo.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="flex max-h-[58vh] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-[var(--arm-border)] bg-[#f7f9f8] p-4"
+      >
         {mensajes.length === 0 && (
           <p className="text-center text-xs text-[var(--arm-muted)]">Sin mensajes registrados.</p>
         )}

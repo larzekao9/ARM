@@ -18,6 +18,7 @@ import { crearTareaAtencionCliente } from "../arm/src/models/api-arm";
 import {
   cargarDetalleConversacion,
   devolverConversacionConPermiso,
+  olvidarConversacionConPermiso,
   responderConversacionConPermiso,
   tomarConversacionConPermiso,
 } from "../arm/src/controllers/conversaciones";
@@ -110,6 +111,11 @@ async function main() {
         res.end(JSON.stringify({ ok: true, estado: "tomada", tomadaPor: "dueno@casaelectro.test" }));
         return;
       }
+      if (req.url?.startsWith("/arm/bandeja/conversaciones/42/olvidar")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, olvidado: 1, temas: 1, fragmentos: 3 }));
+        return;
+      }
       if (req.url?.startsWith("/arm/bandeja/conversaciones/42/devolver")) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true, estado: "agente" }));
@@ -198,9 +204,14 @@ async function main() {
     const [tCerrada] = await db.select().from(schema.tareasHumanas).where(and(eq(schema.tareasHumanas.tenantId, T1), eq(schema.tareasHumanas.id, tarea.tareaId)));
     ok(Boolean(dev?.ok) && tCerrada.estado === "atendido", "devolverConversacion cierra la tarea atencion_cliente");
 
+    const olv = await olvidarConversacionConPermiso("dueno", T1, "42", "dueno@casaelectro.test", { destino });
+    ok(Boolean(olv?.ok) && llamadasRecibidas.some((l) => l.url.endsWith("/42/olvidar") && l.firmaOk), "olvidarConversacion pide al agente (firmado) borrar la memoria del cliente");
+
     // 5) Permisos
     const sinPerm = await tomarConversacionConPermiso("invitado", T1, "42", "nadie", { destino });
     ok(Boolean(sinPerm?.error), "rol sin permiso `conversaciones` no puede tomar ni responder");
+    const sinPermOlv = await olvidarConversacionConPermiso("invitado", T1, "42", "nadie", { destino });
+    ok(Boolean(sinPermOlv?.error), "rol sin permiso `conversaciones` no puede borrar la memoria del cliente");
     await marcarLeida(T1, "42");
   } finally {
     await listener.query("UNLISTEN arm_cambios");

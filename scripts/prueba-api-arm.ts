@@ -225,12 +225,18 @@ async function main() {
         resourceId: cliente1,
         tipoEntrega: "delivery",
         zona: null,
+        nombreCliente: "Luis Ángel",
         items: [{ productoId: "MART-01", cantidad: 2 }],
       };
       const r1 = await reqApi("crearPedido", { tenantId: tenantA, token: credA.clave, idempotencyKey: key1, body: bodyPedido });
       const ped1 = await r1.json();
       codigoPedido1 = ped1.codigo;
       ok(r1.status === 200 && typeof codigoPedido1 === "string" && ped1.total_bs === 170, "crearPedido crea pedido y calcula total en ARM");
+      const [ficha] = await db
+        .select({ nombre: schema.clientes.nombre })
+        .from(schema.clientes)
+        .where(and(eq(schema.clientes.tenantId, tenantA), eq(schema.clientes.resourceId, cliente1)));
+      ok(ficha?.nombre === "Luis Ángel", `crearPedido guarda el nombre que dio el cliente en su ficha (quedó «${ficha?.nombre}»)`);
 
       const r2 = await reqApi("crearPedido", { tenantId: tenantA, token: credA.clave, idempotencyKey: key1, body: bodyPedido });
       const ped2 = await r2.json();

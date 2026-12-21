@@ -15,6 +15,7 @@ import {
 } from "@/models/atencion";
 import {
   devolverConversacionAgente,
+  olvidarConversacionAgente,
   obtenerMediaAgente,
   obtenerMensajesAgente,
   responderConversacionAgente,
@@ -200,6 +201,20 @@ export async function devolverConversacionConPermiso(
   return { ok: "Conversación devuelta al agente." };
 }
 
+/** Borra la memoria del cliente para que el agente lo atienda de cero (útil para volver a probar). */
+export async function olvidarConversacionConPermiso(
+  rol: unknown,
+  tenantId: string,
+  conversacionId: string,
+  usuario: string,
+  opciones?: { destino?: DestinoAgente; fetchFn?: typeof fetch },
+): Promise<ResultadoAccionBandeja> {
+  if (!puede(rol, "conversaciones")) return { error: "Sin permiso para atender conversaciones." };
+  const res = await olvidarConversacionAgente(tenantId, conversacionId, usuario, opciones);
+  if (!res.ok) return { error: res.mensaje };
+  return { ok: "Memoria del cliente borrada: el agente lo atiende de cero. Los mensajes siguen aquí." };
+}
+
 export async function responderConversacionConPermiso(
   rol: unknown,
   tenantId: string,
@@ -248,6 +263,13 @@ export async function devolverConversacionPanel(conversacionId: string): Promise
   const s = await sesionBandeja();
   const res = await devolverConversacionConPermiso(s.rol, s.tenantId, conversacionId, s.usuario);
   revalidatePath("/panel/conversaciones");
+  revalidatePath(`/panel/conversaciones/${conversacionId}`);
+  return res;
+}
+
+export async function olvidarConversacionPanel(conversacionId: string): Promise<ResultadoAccionBandeja> {
+  const s = await sesionBandeja();
+  const res = await olvidarConversacionConPermiso(s.rol, s.tenantId, conversacionId, s.usuario);
   revalidatePath(`/panel/conversaciones/${conversacionId}`);
   return res;
 }

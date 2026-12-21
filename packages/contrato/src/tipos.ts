@@ -317,6 +317,8 @@ export const EntradaCrearPedidoSchema = z.object({
   direccion: z.string().nullable().optional(),
   /** true para crear pedido con envío «por cotizar» (delivery externo, F2 §11). */
   deliveryExterno: z.boolean().optional(),
+  /** A nombre de quién va el pedido, tal como lo dijo el cliente: queda en su ficha (opcional). */
+  nombreCliente: z.string().trim().min(2).max(80).nullable().optional(),
   /** Solo QUÉ y CUÁNTO: los precios, el envío y el total los calcula el ARM (regla 2). */
   items: z.array(z.object({ productoId: z.string().min(1), cantidad: z.number().int().positive() })).min(1),
 });

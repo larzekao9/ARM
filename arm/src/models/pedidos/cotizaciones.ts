@@ -55,6 +55,16 @@ export function extraerDatosDelivery(texto: string): DatosDelivery {
   return salida;
 }
 
+/**
+ * Teléfono del cliente cuando escribe por WhatsApp (`wa:+59171234567` → `59171234567`): ya es un contacto válido,
+ * no hay que pedírselo de nuevo. Otros canales (`bsuid:`, mostrador) no traen teléfono.
+ */
+export function telefonoDeResource(resourceId: string | null | undefined): string | undefined {
+  if (!resourceId?.startsWith("wa:")) return undefined;
+  const digitos = resourceId.slice(3).replace(/\D/g, "");
+  return digitos.length >= 7 && digitos.length <= 15 ? digitos : undefined;
+}
+
 /** Qué falta para poder cotizar: ubicación o dirección (con calle y número) y teléfono. */
 export function faltantesDelivery(d: { direccion?: string | null; ubicacion?: string | null; telefono?: string | null }): string[] {
   const faltan: string[] = [];
@@ -144,7 +154,8 @@ export async function registrarDatosDelivery(
     const nuevo = {
       direccion: d.direccion ?? vivo.direccion,
       ubicacion: d.ubicacion ?? vivo.ubicacion,
-      telefono: d.telefono ?? vivo.telefono,
+      // Si no escribió otro número, el de su WhatsApp sirve de contacto.
+      telefono: d.telefono ?? vivo.telefono ?? telefonoDeResource(p.resourceId) ?? null,
       nota: d.nota ?? vivo.nota,
     };
     const faltan = faltantesDelivery(nuevo);
@@ -476,6 +487,22 @@ export async function marcarDeliveryPedido(tenantId: string, codigo: string, usu
       .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
       .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, codigo), eq(schema.tareasHumanas.motivo, "pedir_delivery"), eq(schema.tareasHumanas.estado, "abierto")));
     await tx.insert(schema.auditoria).values({ tenantId, quien: usuario, accion: "delivery_pedido", entidad: "pedido", entidadId: codigo, detalle: { transportista: cot.transportista, modalidad: cot.modalidadPago } });
+    // El cliente se entera de que su delivery ya está pedido (y cuánto pagarle al repartidor si paga directo).
+    const [ped] = await tx
+      .select({ resourceId: schema.pedidos.resourceId })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, codigo)));
+    await emitirEvento(tx, tenantId, {
+      tipo: "delivery_pedido",
+      pedidoCodigo: codigo,
+      resourceId: ped?.resourceId ?? null,
+      datos: {
+        transportista: cot.transportista,
+        tiempoEstimado: cot.tiempoEstimado,
+        modalidad: cot.modalidadPago,
+        costoEnvioBs: cot.costoClienteBs === null ? null : Number(cot.costoClienteBs),
+      },
+    });
     return { ok: true as const };
   });
 }

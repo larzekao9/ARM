@@ -39,6 +39,18 @@
       "deliveryExterno": {
         "type": "boolean"
       },
+      "nombreCliente": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "items": {
         "minItems": 1,
         "type": "array",

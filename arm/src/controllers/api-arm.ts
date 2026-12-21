@@ -19,6 +19,7 @@ import {
 } from "@/models/api-arm";
 import { transaccionApi } from "@/models/db";
 import { avisarConversacion, type EntradaAvisoConversacion } from "@/models/atencion";
+import { guardarNombreCliente } from "@/models/clientes";
 import { enlacesPublicosDeProductos } from "@/models/catalogo";
 import { buscarConocimiento } from "@/models/conocimiento";
 import { leerCatalogo } from "@/models/datos";
@@ -157,9 +158,12 @@ async function ejecutarOperacion(
       if (credencial.exigirCotizacion) {
         throw new ErrorApiNegocio(422, "cotizacion_requerida", "Para crear el pedido hay que confirmar una cotización vigente");
       }
-      const d = datos as Parameters<typeof crearPedidoDe>[1];
+      const d = datos as Parameters<typeof crearPedidoDe>[1] & { nombreCliente?: string | null };
       try {
-        return await crearPedidoDe(tenantId, d);
+        const pedido = await crearPedidoDe(tenantId, d);
+        // El nombre que dio el cliente queda en su ficha: así el pedido ya no sale «sin nombre».
+        if (d.nombreCliente && d.resourceId) await guardarNombreCliente(tenantId, d.resourceId, d.nombreCliente);
+        return pedido;
       } catch (e) {
         errorDeDominio(e);
       }

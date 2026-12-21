@@ -63,6 +63,7 @@ export {
   rechazarCotizacionEnvio,
   deliveryDeCliente,
   registrarDatosDelivery,
+  telefonoDeResource,
   cotizarEnvioDePedido,
   pasarARecojo,
   elegirPagoEnvio,

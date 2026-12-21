@@ -184,3 +184,25 @@ export async function registrarCliente(tenantId: string, d: { resourceId: string
     });
   return { ok: true, nuevo: !previo };
 }
+
+/**
+ * Guarda el nombre que el cliente dio para su pedido en su ficha (lo muestran Pedidos, Ventas y la bandeja).
+ * El texto es dato del cliente: se limpia y se acota. Nunca rompe la creación del pedido.
+ */
+export async function guardarNombreCliente(tenantId: string, resourceId: string, nombre: string): Promise<boolean> {
+  const limpio = nombre.replace(/[\u0000-\u001f\u007f<>`{}]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (limpio.length < 2 || !resourceId.trim()) return false;
+  try {
+    await db
+      .insert(schema.clientes)
+      .values({ tenantId, resourceId, nombre: limpio })
+      .onConflictDoUpdate({
+        target: [schema.clientes.tenantId, schema.clientes.resourceId],
+        set: { nombre: limpio, actualizado: sql`now()` },
+      });
+    return true;
+  } catch (e) {
+    console.error("[clientes] no se pudo guardar el nombre:", (e as Error).message);
+    return false;
+  }
+}
