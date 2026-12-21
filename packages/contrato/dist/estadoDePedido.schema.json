@@ -91,6 +91,15 @@
                   },
                   "subtotal_bs": {
                     "type": "number"
+                  },
+                  "descuento_bs": {
+                    "type": "number"
+                  },
+                  "oferta_nombre": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -224,6 +233,9 @@
           "sin_datos",
           "sin_cotizacion",
           "no_cotizada",
+          "no_es_delivery",
+          "ya_pedido",
+          "requiere_persona",
           "items_invalidos",
           "cantidad_excedida",
           "cotizacion_invalida",

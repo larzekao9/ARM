@@ -29,18 +29,20 @@ const ESTRICTA = {
   puertaUnica: true,        // F0: desde fuera de un módulo solo se importa su index.ts
   escritorCatalogo: true,   // F1: solo models/catalogo/ escribe catálogo (salvo stock en inventario)
   escritorInventario: true, // F2: solo models/inventario/ escribe stock y movimientos
+  escritorOfertas: true,    // Ofertas: solo models/ofertas/ escribe ofertas y sus enlaces
   escritorPedidos: true,    // F3: solo models/pedidos/ escribe tablas de pedidos
   escritorVentas: true,     // F4: solo models/ventas/ escribe ventas y venta_items
   vistasSinBd: true,        // F5: app/ y views/ no consultan la BD directamente
 };
 
-const MODULOS = ["catalogo", "inventario", "pedidos", "ventas"] as const;
+const MODULOS = ["catalogo", "inventario", "ofertas", "pedidos", "ventas"] as const;
 type Modulo = (typeof MODULOS)[number];
 
 /** Qué módulos puede importar cada módulo (sección 3.1). */
 const PROHIBIDOS: Record<Modulo, Modulo[]> = {
-  catalogo: ["inventario", "pedidos", "ventas"],
-  inventario: ["pedidos", "ventas"],
+  catalogo: ["inventario", "ofertas", "pedidos", "ventas"],
+  inventario: ["ofertas", "pedidos", "ventas"],
+  ofertas: ["inventario", "pedidos", "ventas"],
   pedidos: ["ventas"],
   ventas: [],
 };
@@ -248,6 +250,24 @@ for (const archivo of archivosModels) {
   }
 }
 if (hallazgosVen === 0) console.log("✅ escritor de ventas: solo models/ventas/ escribe ventas");
+
+// 5b) Un solo escritor de ofertas
+const TABLAS_OFERTAS = ["ofertas", "ofertaProductos", "ofertaCategorias"];
+let hallazgosOfe = 0;
+for (const archivo of archivosModels) {
+  if (moduloDe(archivo) === "ofertas") continue;
+  const codigo = readFileSync(archivo, "utf8");
+  const escritas = escribeTabla(codigo, TABLAS_OFERTAS);
+  if (escritas.length > 0) {
+    hallazgosOfe++;
+    reportar(
+      ESTRICTA.escritorOfertas,
+      "Ofertas",
+      `${rel(archivo)} escribe tablas de ofertas (${escritas.join(", ")}) fuera de models/ofertas/`,
+    );
+  }
+}
+if (hallazgosOfe === 0) console.log("✅ escritor de ofertas: solo models/ofertas/ escribe ofertas");
 
 // 6) Páginas y vistas no consultan la base directamente (F5)
 let hallazgosVistas = 0;

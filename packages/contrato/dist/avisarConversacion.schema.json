@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARM API v1 · avisarConversacion",
+  "escritura": true,
+  "entrada": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "conversacionId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "resourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "nombre": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 120
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "estado": {
+        "type": "string",
+        "enum": [
+          "agente",
+          "pide_persona",
+          "tomada"
+        ]
+      },
+      "tomadaPor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 120
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ultimoAutor": {
+        "type": "string",
+        "enum": [
+          "cliente",
+          "agente",
+          "persona",
+          "sistema"
+        ]
+      },
+      "vistaPrevia": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "ultimoEn": {
+        "type": "string"
+      },
+      "pidePersona": {
+        "type": "boolean"
+      },
+      "motivo": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 200
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "conversacionId",
+      "resourceId",
+      "estado",
+      "ultimoAutor",
+      "vistaPrevia",
+      "ultimoEn"
+    ],
+    "additionalProperties": false
+  },
+  "salida": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "additionalProperties": false
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "codigo": {
+        "type": "string",
+        "enum": [
+          "no_autorizado",
+          "credencial_no_corresponde",
+          "operacion_no_encontrada",
+          "tenant_invalido",
+          "json_invalido",
+          "entrada_invalida",
+          "idempotency_key_requerida",
+          "idempotency_conflicto_parametros",
+          "idempotency_en_curso",
+          "limite_tasa_excedido",
+          "stock_insuficiente",
+          "pedido_invalido",
+          "pedido_no_existe",
+          "pedido_no_elegible",
+          "ya_pagado",
+          "ya_despachado",
+          "ya_cancelado",
+          "ya_registrado",
+          "sin_pedido_por_pagar",
+          "comprobante_ambiguo",
+          "demasiados_comprobantes",
+          "imagen_invalida",
+          "sin_pedido_pagado",
+          "ya_cotizado",
+          "sin_datos",
+          "sin_cotizacion",
+          "no_cotizada",
+          "no_es_delivery",
+          "ya_pedido",
+          "requiere_persona",
+          "items_invalidos",
+          "cantidad_excedida",
+          "cotizacion_invalida",
+          "cotizacion_vencida",
+          "cotizacion_no_vigente",
+          "cotizacion_cambiada",
+          "cotizacion_requerida",
+          "pago_en_revision",
+          "error_interno"
+        ]
+      },
+      "error": {
+        "type": "string"
+      },
+      "detalles": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "codigo",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

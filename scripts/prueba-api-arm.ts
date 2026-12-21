@@ -525,6 +525,45 @@ async function main() {
       });
       const pers = await rPers.json();
       ok(rPers.status === 200 && pers.ok === true && pers.motivo === "atencion_cliente", "pedirPersona crea tarea humana con motivo atencion_cliente");
+
+      // consultarOfertas (lectura sin idempotencia) y campos opcionales en buscarProductos/cotizarCarrito
+      const rOf = await reqApi("consultarOfertas", {
+        tenantId: tenantA,
+        token: credA.clave,
+        body: {},
+      });
+      const dataOf = await rOf.json();
+      ok(rOf.status === 200 && Array.isArray(dataOf.ofertas), "consultarOfertas responde 200 con lista de ofertas");
+
+      const rCotOf = await reqApi("cotizarCarrito", {
+        tenantId: tenantA,
+        token: credA.clave,
+        body: { items: [{ productoId: "MART-01", cantidad: 1 }], entrega: "recojo" },
+      });
+      const dataCotOf = await rCotOf.json();
+      ok(
+        rCotOf.status === 200 && Array.isArray(dataCotOf.lineas) && typeof dataCotOf.descuento_bs === "number",
+        "cotizarCarrito incluye campos opcionales lineas y descuento_bs",
+      );
+
+      // avisarConversacion (escritura idempotente para la bandeja)
+      const rAv = await reqApi("avisarConversacion", {
+        tenantId: tenantA,
+        token: credA.clave,
+        idempotencyKey: `idem-aviso-${suf}`,
+        body: {
+          conversacionId: "99",
+          resourceId: cliente1,
+          nombre: "Cliente API",
+          estado: "pide_persona",
+          ultimoAutor: "cliente",
+          vistaPrevia: "Necesito ayuda",
+          ultimoEn: new Date().toISOString(),
+          pidePersona: true,
+          motivo: "consulta",
+        },
+      });
+      ok(rAv.status === 200 && (await rAv.json()).ok === true, "avisarConversacion registra resumen de conversación");
     }
 
     console.log("6) Límite de tasa por credencial y auditoría sin PII");

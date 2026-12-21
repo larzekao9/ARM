@@ -221,6 +221,12 @@ export async function registrarVentaDePedido(
   const metodoPago: MetodoPagoVenta = p.metodoPago && METODOS_PAGO_VENTA.includes(p.metodoPago) ? p.metodoPago : "transferencia";
   const fecha = p.fecha ?? ped.pagadoEn ?? new Date();
 
+  const nombresOferta = [
+    ...new Set(items.map((i) => i.ofertaNombre).filter((n): n is string => Boolean(n && n.trim()))),
+  ];
+  const motivoDescuento =
+    nombresOferta.length > 0 ? `Ofertas: ${nombresOferta.join(", ")}`.slice(0, 300) : null;
+
   await tx.insert(schema.ventas).values({
     tenantId,
     codigo,
@@ -231,7 +237,7 @@ export async function registrarVentaDePedido(
     metodoPago,
     subtotalBs: ped.totalBs,
     descuentoBs: 0,
-    motivoDescuento: null,
+    motivoDescuento,
     totalBs: ped.totalBs,
     estado: "completada",
     registradoPor: p.usuario.trim() || "sistema",

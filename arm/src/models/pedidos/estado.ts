@@ -139,6 +139,8 @@ export async function estadoDePedidosCliente(
         cantidad: i.cantidad,
         precio_unitario_bs: i.precioUnitarioBs,
         subtotal_bs: i.subtotalBs,
+        descuento_bs: i.descuentoBs,
+        oferta_nombre: i.ofertaNombre ?? null,
       })),
       subtotal_bs: p.subtotalBs,
       total_bs: p.totalBs,

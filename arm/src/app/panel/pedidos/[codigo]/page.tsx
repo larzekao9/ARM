@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { extrasDetallePedido } from "@/controllers/consultas";
+import { extrasDetallePedido, resumenValidacionComprobante } from "@/controllers/consultas";
 import {
   cotizacionDePedido,
   ETIQUETA_ENTREGA,
@@ -18,6 +18,7 @@ import {
   avanzarEntregaPanel,
   cancelarPedidoPanel,
   cotizarDeliveryPanel,
+  pasarARecojoPanel,
   pedirDeliveryPanel,
   despacharEnvioPanel,
   entregarEnvioPanel,
@@ -218,6 +219,14 @@ async function Contenido({
                 Costo real (opcional)
                 <input name="costo_real" type="number" step="0.01" min="0" placeholder="28" className={`${campo} tabular-nums w-36`} />
               </label>
+              <label className="flex flex-col gap-1 text-xs text-amber-950">
+                Tiempo estimado (opcional)
+                <input name="tiempo_estimado" maxLength={60} placeholder="Sale en unos 15 minutos" className={`${campo} w-52`} />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-amber-950">
+                Nota para el cliente (opcional)
+                <input name="nota_tienda" maxLength={300} placeholder="Ej. Se coordina en puerta" className={`${campo} w-60`} />
+              </label>
               <BotonSubmit variante="aviso" cargandoTexto="Guardando…">
                 Registrar cotización
               </BotonSubmit>
@@ -231,6 +240,19 @@ async function Contenido({
               </BotonSubmit>
             </form>
           )}
+          {p.tipoEntrega === "delivery" &&
+            p.pagoEstado === "pagado" &&
+            cot.estado !== "pedida" &&
+            cot.estado !== "rechazada" &&
+            p.entregaEstado !== "en_camino" &&
+            p.entregaEstado !== "entregado" && (
+              <form action={pasarARecojoPanel.bind(null, p.codigo)} className="pt-1">
+                <input type="hidden" name="volver" value={rutaActual} />
+                <BotonSubmit variante="secundario" cargandoTexto="Cambiando…">
+                  Pasar a recojo
+                </BotonSubmit>
+              </form>
+            )}
         </section>
       )}
 
@@ -282,44 +304,61 @@ async function Contenido({
         <h2 className="font-semibold">Comprobantes de pago ({comprobantes.length})</h2>
         {comprobantes.length === 0 && <p className="text-xs text-[var(--arm-muted)]">El cliente todavía no envió ningún comprobante.</p>}
         <div className="space-y-3">
-          {comprobantes.map((c) => (
-            <div key={c.id} className="flex flex-col gap-3 rounded-lg border border-[var(--arm-border)] p-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <a
-                  href={`/api/panel/comprobantes/${c.id}/imagen`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="shrink-0 rounded border border-[var(--arm-border)] bg-neutral-50 px-2.5 py-1.5 text-xs font-medium text-[#0b5d4b] hover:underline"
-                >
-                  Ver imagen #{c.id}
-                </a>
-                <div className="text-xs">
-                  <p className="font-medium text-[#111917]">
-                    Estado: <strong>{c.estado}</strong> · Monto leído: <span className="tabular-nums">{bs(c.montoBs)}</span> · Op.{" "}
-                    <span className="font-mono">{c.nroOperacion ?? "—"}</span>
-                  </p>
-                  {c.motivoRechazo && <p className="text-red-700">Motivo de rechazo: {c.motivoRechazo}</p>}
+          {comprobantes.map((c) => {
+            const rev = resumenValidacionComprobante(c);
+            return (
+              <div key={c.id} className="flex flex-col gap-3 rounded-lg border border-[var(--arm-border)] p-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <a
+                    href={`/api/panel/comprobantes/${c.id}/imagen`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="shrink-0 rounded border border-[var(--arm-border)] bg-neutral-50 px-2.5 py-1.5 text-xs font-medium text-[#0b5d4b] hover:underline"
+                  >
+                    Ver imagen #{c.id}
+                  </a>
+                  <div className="space-y-1.5 text-xs">
+                    <p className="font-medium text-[#111917]">
+                      Estado: <strong>{c.estado}</strong> · Monto leído: <span className="tabular-nums">{bs(c.montoBs)}</span> · Esperado:{" "}
+                      <span className="tabular-nums">{bs(p.totalBs)}</span> · Op.{" "}
+                      <span className="font-mono">{c.nroOperacion ?? "—"}</span> · Destinatario: {c.destinatario ?? "—"} · Fecha:{" "}
+                      {c.fechaOperacion ?? "—"}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {rev.chequeos.map((ch) => (
+                        <span
+                          key={ch.clave}
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            ch.ok ? "bg-emerald-50 text-emerald-800" : "bg-amber-100 text-amber-900"
+                          }`}
+                        >
+                          {ch.ok ? "✓" : "✗"} {ch.etiqueta}
+                        </span>
+                      ))}
+                    </div>
+                    {c.motivoRechazo && <p className="text-red-700">Motivo de rechazo: {c.motivoRechazo}</p>}
+                  </div>
                 </div>
+                {c.estado === "por_validar" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <form action={aprobar.bind(null, c.id)}>
+                      <input type="hidden" name="volver" value={rutaActual} />
+                      <BotonSubmit variante="exito" chico cargandoTexto="Aprobando…" confirmar={rev.confirmarAprobacion}>
+                        Aprobar
+                      </BotonSubmit>
+                    </form>
+                    <form action={rechazar.bind(null, c.id)} className="flex items-center gap-1.5">
+                      <input type="hidden" name="volver" value={rutaActual} />
+                      <input name="motivo" required placeholder="Motivo si rechaza" className={`${campo} w-44 text-xs`} />
+                      <BotonSubmit variante="peligro" chico cargandoTexto="Rechazando…">
+                        Rechazar
+                      </BotonSubmit>
+                    </form>
+                  </div>
+                )}
               </div>
-              {c.estado === "por_validar" && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <form action={aprobar.bind(null, c.id)}>
-                    <input type="hidden" name="volver" value={rutaActual} />
-                    <BotonSubmit variante="exito" chico cargandoTexto="Aprobando…">
-                      Aprobar
-                    </BotonSubmit>
-                  </form>
-                  <form action={rechazar.bind(null, c.id)} className="flex items-center gap-1.5">
-                    <input type="hidden" name="volver" value={rutaActual} />
-                    <input name="motivo" required placeholder="Motivo si rechaza" className={`${campo} w-44 text-xs`} />
-                    <BotonSubmit variante="peligro" chico cargandoTexto="Rechazando…">
-                      Rechazar
-                    </BotonSubmit>
-                  </form>
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

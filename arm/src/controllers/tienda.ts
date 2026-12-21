@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
+import type { OfertaEnProducto } from "@nova/contrato";
 import {
   POR_PAGINA_TIENDA,
   categoriasPublicas,
@@ -12,6 +13,7 @@ import {
   type ProductoPublico,
   type ProductoPublicoResumen,
 } from "@/models/catalogo";
+import { mejorOfertaPorProducto } from "@/models/ofertas";
 
 /**
  * Controlador de la tienda web pública (docs/plan-tienda-web.md §4.4).
@@ -19,11 +21,13 @@ import {
  */
 
 export type NegocioVista = Omit<NegocioPublico, "tenantId">;
+export type ProductoPublicoResumenConOferta = ProductoPublicoResumen & { oferta?: OfertaEnProducto | null };
+export type ProductoPublicoConOferta = ProductoPublico & { oferta?: OfertaEnProducto | null };
 
 export type VistaTienda = {
   negocio: NegocioVista;
   categorias: CategoriaPublica[];
-  productos: ProductoPublicoResumen[];
+  productos: ProductoPublicoResumenConOferta[];
   total: number;
   pagina: number;
   totalPaginas: number;
@@ -34,7 +38,7 @@ export type VistaCategoria = {
   negocio: NegocioVista;
   categorias: CategoriaPublica[];
   categoriaActual: CategoriaPublica;
-  productos: ProductoPublicoResumen[];
+  productos: ProductoPublicoResumenConOferta[];
   total: number;
   pagina: number;
   totalPaginas: number;
@@ -43,7 +47,7 @@ export type VistaCategoria = {
 export type VistaProducto = {
   negocio: NegocioVista;
   categorias: CategoriaPublica[];
-  producto: ProductoPublico;
+  producto: ProductoPublicoConOferta;
 };
 
 const ROBOTS_NOINDEX = { index: false, follow: false } as const;
@@ -94,11 +98,15 @@ export async function cargarTienda(slug: string, f: { q?: string; pagina?: numbe
     categoriasPublicas(negocio.tenantId),
     productosPublicos(negocio.tenantId, { q, pagina }),
   ]);
+  const ofertas = await mejorOfertaPorProducto(
+    negocio.tenantId,
+    productos.map((p) => ({ id: p.codigo, precio_bs: p.precioBs })),
+  );
 
   return {
     negocio: sinTenant(negocio),
     categorias,
-    productos,
+    productos: productos.map((p) => ({ ...p, oferta: ofertas.get(p.codigo) ?? null })),
     total,
     pagina,
     totalPaginas: Math.max(1, Math.ceil(total / POR_PAGINA_TIENDA)),
@@ -117,12 +125,16 @@ export async function cargarCategoria(slug: string, cat: string, paginaInput?: n
   if (!categoriaActual) notFound();
 
   const { productos, total } = await productosPublicos(negocio.tenantId, { categoriaSlugUrl: cat, pagina });
+  const ofertas = await mejorOfertaPorProducto(
+    negocio.tenantId,
+    productos.map((p) => ({ id: p.codigo, precio_bs: p.precioBs })),
+  );
 
   return {
     negocio: sinTenant(negocio),
     categorias,
     categoriaActual,
-    productos,
+    productos: productos.map((p) => ({ ...p, oferta: ofertas.get(p.codigo) ?? null })),
     total,
     pagina,
     totalPaginas: Math.max(1, Math.ceil(total / POR_PAGINA_TIENDA)),
@@ -141,10 +153,14 @@ export async function cargarProducto(slug: string, codigo: string): Promise<Vist
   ]);
   if (!producto) notFound();
 
+  const ofertas = await mejorOfertaPorProducto(negocio.tenantId, [
+    { id: producto.codigo, precio_bs: producto.precioBs },
+  ]);
+
   return {
     negocio: sinTenant(negocio),
     categorias,
-    producto,
+    producto: { ...producto, oferta: ofertas.get(producto.codigo) ?? null },
   };
 }
 

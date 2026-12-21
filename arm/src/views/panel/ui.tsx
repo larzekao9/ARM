@@ -21,7 +21,7 @@ export async function sesionConPermiso(accion: Accion): Promise<Sesion> {
   return s;
 }
 
-export type Seccion = "pendientes" | "pedidos" | "ventas" | "catalogo" | "inventario" | "clientes" | "resumen" | "asistente" | "eventos" | "configuracion";
+export type Seccion = "pendientes" | "conversaciones" | "pedidos" | "ventas" | "catalogo" | "ofertas" | "inventario" | "clientes" | "resumen" | "asistente" | "eventos" | "configuracion";
 
 function Icono({ nombre }: { nombre: Seccion | "probar" | "salir" }) {
   const cls = "h-4 w-4 shrink-0";
@@ -31,6 +31,12 @@ function Icono({ nombre }: { nombre: Seccion | "probar" | "salir" }) {
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M9 11l3 3L22 4" />
           <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+        </svg>
+      );
+    case "conversaciones":
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
         </svg>
       );
     case "pedidos":
@@ -53,6 +59,14 @@ function Icono({ nombre }: { nombre: Seccion | "probar" | "salir" }) {
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
           <circle cx="7" cy="7" r="1.5" />
+        </svg>
+      );
+    case "ofertas":
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <line x1="19" y1="5" x2="5" y2="19" />
+          <circle cx="6.5" cy="6.5" r="2.5" />
+          <circle cx="17.5" cy="17.5" r="2.5" />
         </svg>
       );
     case "inventario":
@@ -119,9 +133,11 @@ function Icono({ nombre }: { nombre: Seccion | "probar" | "salir" }) {
 export function MenuPanel({ activa, rol }: { activa: Seccion; rol: string }) {
   const items: Array<{ clave: Seccion; href: string; texto: string }> = [
     { clave: "pendientes", href: "/panel", texto: "Atención hoy" },
+    { clave: "conversaciones", href: "/panel/conversaciones", texto: "Conversaciones" },
     { clave: "pedidos", href: "/panel/pedidos", texto: "Pedidos" },
     { clave: "ventas", href: "/panel/ventas", texto: "Ventas" },
     { clave: "catalogo", href: "/panel/catalogo", texto: "Catálogo" },
+    { clave: "ofertas", href: "/panel/ofertas", texto: "Ofertas" },
     { clave: "inventario", href: "/panel/inventario", texto: "Inventario" },
     { clave: "clientes", href: "/panel/clientes", texto: "Clientes" },
     { clave: "resumen", href: "/panel/resumen", texto: "Resumen" },
@@ -173,6 +189,7 @@ export async function MarcoPanel({
       etiqueta: "Operación diaria",
       items: [
         { clave: "pendientes", href: "/panel", texto: "Atención hoy", badge: info.totalPendientes, tonoBadge: "urgente" },
+        { clave: "conversaciones", href: "/panel/conversaciones", texto: "Conversaciones", badge: info.pidenPersona, tonoBadge: "urgente" },
         { clave: "pedidos", href: "/panel/pedidos", texto: "Pedidos" },
         { clave: "ventas", href: "/panel/ventas", texto: "Ventas" },
       ],
@@ -181,6 +198,7 @@ export async function MarcoPanel({
       etiqueta: "Mercadería y clientes",
       items: [
         { clave: "catalogo", href: "/panel/catalogo", texto: "Catálogo y precios" },
+        { clave: "ofertas", href: "/panel/ofertas", texto: "Ofertas" },
         { clave: "inventario", href: "/panel/inventario", texto: "Inventario", badge: info.alertasStock, tonoBadge: "aviso" },
         { clave: "clientes", href: "/panel/clientes", texto: "Clientes" },
       ],

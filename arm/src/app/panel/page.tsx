@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { atencionesAbiertasPanel, devolucionesAbiertasPanel } from "@/controllers/consultas";
+import { atencionesAbiertasPanel, devolucionesAbiertasPanel, resumenValidacionComprobante } from "@/controllers/consultas";
 import { cotizacionesPendientes, deliveriesPorPedir, ETIQUETA_ENTREGA, entregasPendientes, leerPedidos, siguienteEntrega, type EntregaEstado } from "@/models/pedidos";
 import { comprobantesPorValidar } from "@/models/pagos";
 import { puede } from "@/controllers/permisos";
@@ -188,7 +188,13 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
                     )}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <Link
+                    href={`/panel/conversaciones?q=${encodeURIComponent(a.resourceId)}`}
+                    className="rounded-lg border border-[var(--arm-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0b5d4b] hover:bg-[#f2f5f3]"
+                  >
+                    Abrir conversación
+                  </Link>
                   {!a.atendidoPor && (
                     <form action={tomarClientePanel.bind(null, a.id)}>
                       <BotonSubmit variante="secundario" chico cargandoTexto="Tomando…">
@@ -220,7 +226,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
               const esDelEnvio = c.concepto === "envio";
               const total = esDelEnvio ? (costoEnvio ?? 0) : totalPedido;
               const v = c.validaciones as { legible: boolean; monto_ok: boolean; destinatario_ok: boolean; operacion_nueva: boolean; fecha_ok: boolean };
-              const todoOk = v.legible && v.monto_ok && v.destinatario_ok && v.operacion_nueva && v.fecha_ok;
+              const { todoOk, confirmarAprobacion } = resumenValidacionComprobante(c);
               return (
                 <article key={c.id} className="flex flex-col gap-4 rounded-xl border border-[var(--arm-border)] bg-white p-4 sm:flex-row">
                   <a
@@ -268,7 +274,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
                     </p>
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <form action={aprobar.bind(null, c.id)}>
-                        <BotonSubmit variante="exito" cargandoTexto="Aprobando…">
+                        <BotonSubmit variante="exito" cargandoTexto="Aprobando…" confirmar={confirmarAprobacion}>
                           Aprobar pago
                         </BotonSubmit>
                       </form>
@@ -347,6 +353,14 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
                   <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
                     Costo real (opcional)
                     <input name="costo_real" type="number" step="0.01" min="0" placeholder="28" className={`${campo} tabular-nums w-36`} />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
+                    Tiempo estimado (opcional)
+                    <input name="tiempo_estimado" maxLength={60} placeholder="Sale en unos 15 minutos" className={`${campo} w-52`} />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
+                    Nota para el cliente (opcional)
+                    <input name="nota_tienda" maxLength={300} placeholder="Ej. Se coordina en puerta" className={`${campo} w-60`} />
                   </label>
                   <BotonSubmit variante="aviso" cargandoTexto="Guardando…">
                     Confirmar cotización

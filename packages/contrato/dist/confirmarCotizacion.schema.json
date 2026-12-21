@@ -112,6 +112,41 @@
             },
             "subtotal_bs": {
               "type": "number"
+            },
+            "precio_lista_bs": {
+              "type": "number"
+            },
+            "descuento_bs": {
+              "type": "number"
+            },
+            "oferta": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "nombre": {
+                      "type": "string"
+                    },
+                    "etiqueta": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "nombre",
+                    "etiqueta"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -125,6 +160,9 @@
         }
       },
       "subtotal_bs": {
+        "type": "number"
+      },
+      "descuento_bs": {
         "type": "number"
       },
       "envio_bs": {
@@ -208,6 +246,9 @@
           "sin_datos",
           "sin_cotizacion",
           "no_cotizada",
+          "no_es_delivery",
+          "ya_pedido",
+          "requiere_persona",
           "items_invalidos",
           "cantidad_excedida",
           "cotizacion_invalida",

@@ -2,9 +2,10 @@
  * Pruebas del flujo de delivery (empresa externa: primero se paga, después se cotiza). Sin modelo.
  * Uso: npm run prueba:delivery
  */
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
+import { configurarDestino } from "../arm/src/models/eventos-salida";
 import { aprobarComprobante, registrarComprobante } from "../arm/src/models/pagos";
 import {
   cotizarEnvioDePedido,
@@ -13,6 +14,7 @@ import {
   extraerDatosDelivery,
   faltantesDelivery,
   marcarDeliveryPedido,
+  pasarARecojo,
   registrarDatosDelivery,
 } from "../arm/src/models/pedidos";
 import { textoDeUbicacion } from "../packages/comun/src/ubicacion";
@@ -65,16 +67,141 @@ async function main() {
   const completo = await registrarDatosDelivery(TENANT, { resourceId: CLI, texto: "Mi teléfono es 71234567" });
   ok(!!completo, "con ubicación y teléfono, el pedido queda por cotizar");
 
-  await cotizarEnvioDePedido(TENANT, p.codigo, { costoClienteBs: 30, transportista: "Moto Express", usuario: "dueno@x" });
+  await configurarDestino(TENANT, { url: "http://127.0.0.1:9999/arm/events", secreto: "secreto-delivery-pruebas-123456" });
+
+  await cotizarEnvioDePedido(TENANT, p.codigo, {
+    costoClienteBs: 30,
+    transportista: "Moto Express",
+    tiempoEstimado: "Sale en unos 15 minutos",
+    notaTienda: "Llamar al llegar",
+    usuario: "dueno@x",
+  });
+  const [evCot] = await db
+    .select()
+    .from(schema.eventosSalida)
+    .where(and(eq(schema.eventosSalida.tenantId, TENANT), eq(schema.eventosSalida.tipo, "envio_cotizado")))
+    .orderBy(desc(schema.eventosSalida.creado))
+    .limit(1);
+  const dEvCot = (evCot?.datos ?? {}) as Record<string, unknown>;
+  ok(
+    dEvCot.tiempoEstimado === "Sale en unos 15 minutos" && dEvCot.notaTienda === "Llamar al llegar",
+    "cotizarEnvioDePedido guarda y emite notaTienda y tiempoEstimado en envio_cotizado",
+  );
   const dir = await elegirPagoEnvio(TENANT, { resourceId: CLI, modalidad: "directo" });
   ok(!!dir, "elige pagar directo: queda para que el dueño pida el delivery");
   const [cot] = await db.select().from(schema.cotizacionesEnvio).where(eq(schema.cotizacionesEnvio.tenantId, TENANT));
   ok(cot.estado === "aceptada" && cot.modalidadPago === "directo", "la cotización queda aceptada con pago directo");
   const mk = await marcarDeliveryPedido(TENANT, p.codigo, "dueno@x");
   ok(mk.ok, "el dueño marca «Ya pedí el delivery»");
+
+  // ---------- pasarARecojo (D4): ya pedida -> rechazo ----------
+  const yaPed = await pasarARecojo(TENANT, { pedidoCodigo: p.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  ok(!yaPed.ok && yaPed.motivo === "ya_pedido", "pasarARecojo rechaza cuando el delivery ya está `pedida`");
+
+  // Helper para crear un pedido pagado de delivery listo para probar cada estado de D4
+  await db
+    .update(schema.productos)
+    .set({ stock: 50 })
+    .where(and(eq(schema.productos.tenantId, TENANT), eq(schema.productos.id, "HE-001")));
+  let seqOp = 2;
+  async function nuevoPagadoDelivery() {
+    const ped = await crearPedidoDe(TENANT, { resourceId: CLI, tipoEntrega: "delivery", zona: null, items: [{ productoId: "HE-001", cantidad: 1 }] });
+    const c = await registrarComprobante(TENANT, {
+      resourceId: CLI,
+      imagenRef: "comprobantes/t/a.png",
+      imagenMime: "image/png",
+      pedidoCodigo: ped.codigo,
+      concepto: "pedido",
+      extraido: { montoBs: ped.total_bs, nroOperacion: `OP-D-${seqOp++}`, destinatario: "Ferretería El Maestro", fechaOperacion: hoy() },
+    });
+    await aprobarComprobante(TENANT, c.ok ? c.comprobanteId : -1, "dueno@x");
+    return ped;
+  }
+
+  // 1) Desde pendiente_datos -> ok
+  const pPendDatos = await nuevoPagadoDelivery();
+  const rPD = await pasarARecojo(TENANT, { pedidoCodigo: pPendDatos.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  ok(rPD.ok && rPD.tipoEntrega === "recojo", "pasarARecojo desde `pendiente_datos` funciona");
+
+  // 2) Desde pendiente -> ok y cierra tarea cotizar_delivery
+  const pPend = await nuevoPagadoDelivery();
+  await registrarDatosDelivery(TENANT, { resourceId: CLI, pedidoCodigo: pPend.codigo, texto: "https://maps.google.com/?q=-17.7,-63.1 tel 71234567" });
+  const rP = await pasarARecojo(TENANT, { pedidoCodigo: pPend.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  const tareasPend = await db
+    .select()
+    .from(schema.tareasHumanas)
+    .where(and(eq(schema.tareasHumanas.tenantId, TENANT), eq(schema.tareasHumanas.pedidoCodigo, pPend.codigo), eq(schema.tareasHumanas.estado, "abierto")));
+  ok(rP.ok && tareasPend.length === 0, "pasarARecojo desde `pendiente` cierra tareas abiertas");
+
+  // 3) Desde cotizada -> ok, montos intactos y evento envio_rechazado
+  const pCot = await nuevoPagadoDelivery();
+  await registrarDatosDelivery(TENANT, { resourceId: CLI, pedidoCodigo: pCot.codigo, texto: "https://maps.google.com/?q=-17.7,-63.1 tel 71234567" });
+  await cotizarEnvioDePedido(TENANT, pCot.codigo, { costoClienteBs: 25, transportista: "Moto", usuario: "dueno@x" });
+  const rC = await pasarARecojo(TENANT, { pedidoCodigo: pCot.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  const [pedCotDb] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, pCot.codigo)));
+  const [evRech] = await db
+    .select()
+    .from(schema.eventosSalida)
+    .where(and(eq(schema.eventosSalida.tenantId, TENANT), eq(schema.eventosSalida.pedidoCodigo, pCot.codigo), eq(schema.eventosSalida.tipo, "envio_rechazado")));
+  ok(
+    rC.ok && pedCotDb.tipoEntrega === "recojo" && pedCotDb.totalBs === pCot.total_bs && Boolean(evRech),
+    "pasarARecojo desde `cotizada` mantiene montos intactos y emite `envio_rechazado`",
+  );
+
+  // 4) Desde por_pagar -> ok
+  const pPP = await nuevoPagadoDelivery();
+  await registrarDatosDelivery(TENANT, { resourceId: CLI, pedidoCodigo: pPP.codigo, texto: "https://maps.google.com/?q=-17.7,-63.1 tel 71234567" });
+  await cotizarEnvioDePedido(TENANT, pPP.codigo, { costoClienteBs: 20, transportista: "Moto", usuario: "dueno@x" });
+  await elegirPagoEnvio(TENANT, { resourceId: CLI, pedidoCodigo: pPP.codigo, modalidad: "tienda" });
+  const rPP = await pasarARecojo(TENANT, { pedidoCodigo: pPP.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  ok(rPP.ok, "pasarARecojo desde `por_pagar` funciona");
+
+  // 5) Desde aceptada (directo) -> ok
+  const pAD = await nuevoPagadoDelivery();
+  await registrarDatosDelivery(TENANT, { resourceId: CLI, pedidoCodigo: pAD.codigo, texto: "https://maps.google.com/?q=-17.7,-63.1 tel 71234567" });
+  await cotizarEnvioDePedido(TENANT, pAD.codigo, { costoClienteBs: 20, transportista: "Moto", usuario: "dueno@x" });
+  await elegirPagoEnvio(TENANT, { resourceId: CLI, pedidoCodigo: pAD.codigo, modalidad: "directo" });
+  const rAD = await pasarARecojo(TENANT, { pedidoCodigo: pAD.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  ok(rAD.ok, "pasarARecojo desde `aceptada` directo funciona");
+
+  // 6) Desde por_validar -> requiere_persona (crea tarea, no cambia el pedido)
+  const pPV = await nuevoPagadoDelivery();
+  await registrarDatosDelivery(TENANT, { resourceId: CLI, pedidoCodigo: pPV.codigo, texto: "https://maps.google.com/?q=-17.7,-63.1 tel 71234567" });
+  await cotizarEnvioDePedido(TENANT, pPV.codigo, { costoClienteBs: 22, transportista: "Moto", usuario: "dueno@x" });
+  await elegirPagoEnvio(TENANT, { resourceId: CLI, pedidoCodigo: pPV.codigo, modalidad: "tienda" });
+  await registrarComprobante(TENANT, {
+    resourceId: CLI,
+    imagenRef: "comprobantes/t/e.png",
+    imagenMime: "image/png",
+    pedidoCodigo: pPV.codigo,
+    concepto: "envio",
+    extraido: { montoBs: 22, nroOperacion: `OP-D-${seqOp++}`, destinatario: "Ferretería El Maestro", fechaOperacion: hoy() },
+  });
+  const rPV = await pasarARecojo(TENANT, { pedidoCodigo: pPV.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  const [pedPvDb] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, pPV.codigo)));
+  ok(!rPV.ok && rPV.motivo === "requiere_persona" && Boolean(rPV.tareaId) && pedPvDb.tipoEntrega === "delivery", "pasarARecojo desde `por_validar` devuelve requiere_persona sin cambiar el pedido");
+
+  // 7) Desde aceptada (tienda) -> requiere_persona
+  const pAT = await nuevoPagadoDelivery();
+  await registrarDatosDelivery(TENANT, { resourceId: CLI, pedidoCodigo: pAT.codigo, texto: "https://maps.google.com/?q=-17.7,-63.1 tel 71234567" });
+  await cotizarEnvioDePedido(TENANT, pAT.codigo, { costoClienteBs: 24, transportista: "Moto", usuario: "dueno@x" });
+  await elegirPagoEnvio(TENANT, { resourceId: CLI, pedidoCodigo: pAT.codigo, modalidad: "tienda" });
+  const cEnv = await registrarComprobante(TENANT, {
+    resourceId: CLI,
+    imagenRef: "comprobantes/t/e2.png",
+    imagenMime: "image/png",
+    pedidoCodigo: pAT.codigo,
+    concepto: "envio",
+    extraido: { montoBs: 24, nroOperacion: `OP-D-${seqOp++}`, destinatario: "Ferretería El Maestro", fechaOperacion: hoy() },
+  });
+  await aprobarComprobante(TENANT, cEnv.ok ? cEnv.comprobanteId : -1, "dueno@x");
+  const rAT = await pasarARecojo(TENANT, { pedidoCodigo: pAT.codigo, resourceId: CLI, usuario: "cli", origen: "cliente" });
+  ok(!rAT.ok && rAT.motivo === "requiere_persona" && Boolean(rAT.tareaId), "pasarARecojo desde `aceptada` tienda devuelve requiere_persona con tarea abierta");
 }
 
 main().catch((e) => { console.error("FALLÓ", e); fallos++; }).finally(async () => {
+  await db.delete(schema.eventosSalida).where(eq(schema.eventosSalida.tenantId, TENANT));
+  await db.delete(schema.destinosEventosArm).where(eq(schema.destinosEventosArm.tenantId, TENANT));
   await pool.end();
   console.log(fallos === 0 ? "\nTodo OK" : `\n${fallos} fallo(s)`);
   process.exit(fallos === 0 ? 0 : 1);

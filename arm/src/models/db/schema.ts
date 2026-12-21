@@ -204,6 +204,10 @@ export const cotizacionLineas = pgTable(
     productoId: text("producto_id").notNull(),
     nombre: text("nombre").notNull(),
     cantidad: integer("cantidad").notNull(),
+    precioListaBs: dinero("precio_lista_bs"),
+    descuentoBs: dinero("descuento_bs").notNull().default(0),
+    ofertaId: integer("oferta_id"),
+    ofertaNombre: text("oferta_nombre"),
     precioUnitarioBs: dinero("precio_unitario_bs").notNull(),
     subtotalBs: dinero("subtotal_bs").notNull(),
   },
@@ -232,6 +236,7 @@ export const pedidos = pgTable(
     tipoEntrega: text("tipo_entrega").notNull(),
     zona: text("zona"),
     subtotalBs: dinero("subtotal_bs").notNull(),
+    descuentoBs: dinero("descuento_bs").notNull().default(0),
     envioBs: dinero("envio_bs").notNull(),
     totalBs: dinero("total_bs").notNull(),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
@@ -306,7 +311,12 @@ export const cotizacionesEnvio = pgTable(
     costoRealBs: dinero("costo_real_bs"),
     /** Datos que da el cliente DESPUÉS de pagar el pedido (el delivery es de una empresa externa, siempre se cotiza). */
     telefono: text("telefono"),
+    /** Nota opcional del cliente para la entrega. */
     nota: text("nota"),
+    /** Nota opcional de la tienda al cotizar (máx. 300). */
+    notaTienda: text("nota_tienda"),
+    /** Tiempo estimado que indica la tienda al cotizar (ej. «Sale en unos 15 minutos», máx. 60). */
+    tiempoEstimado: text("tiempo_estimado"),
     /** Enlace de mapa o coordenadas que mandó el cliente (dato, nunca una orden). */
     ubicacion: text("ubicacion"),
     /** Quién paga el envío: `directo` (el cliente a la empresa) o `tienda` (se suma al pedido y la tienda paga a la empresa). */
@@ -320,7 +330,7 @@ export const cotizacionesEnvio = pgTable(
   },
   (t) => [
     foreignKey({ columns: [t.tenantId, t.pedidoCodigo], foreignColumns: [pedidos.tenantId, pedidos.codigo] }).onDelete("cascade"),
-    check("cotizaciones_estado_valido", sql`${t.estado} in ('pendiente_datos','pendiente','cotizada','por_pagar','por_validar','aceptada','pedida','cancelada')`),
+    check("cotizaciones_estado_valido", sql`${t.estado} in ('pendiente_datos','pendiente','cotizada','por_pagar','por_validar','aceptada','pedida','cancelada','rechazada')`),
     check("cotizaciones_modalidad_valida", sql`${t.modalidadPago} is null or ${t.modalidadPago} in ('directo','tienda')`),
     index("cotizaciones_tenant_estado").on(t.tenantId, t.estado),
     index("cotizaciones_tenant_pedido").on(t.tenantId, t.pedidoCodigo),
@@ -351,6 +361,10 @@ export const pedidoItems = pgTable(
     productoId: text("producto_id").notNull(),
     nombre: text("nombre").notNull(),
     cantidad: integer("cantidad").notNull(),
+    precioListaBs: dinero("precio_lista_bs"),
+    descuentoBs: dinero("descuento_bs").notNull().default(0),
+    ofertaId: integer("oferta_id"),
+    ofertaNombre: text("oferta_nombre"),
     precioUnitarioBs: dinero("precio_unitario_bs").notNull(),
     subtotalBs: dinero("subtotal_bs").notNull(),
   },
@@ -826,6 +840,10 @@ export const ventaItems = pgTable(
     productoId: text("producto_id").notNull(),
     nombre: text("nombre").notNull(),
     cantidad: integer("cantidad").notNull(),
+    precioListaBs: dinero("precio_lista_bs"),
+    descuentoBs: dinero("descuento_bs").notNull().default(0),
+    ofertaId: integer("oferta_id"),
+    ofertaNombre: text("oferta_nombre"),
     precioUnitarioBs: dinero("precio_unitario_bs").notNull(),
     subtotalBs: dinero("subtotal_bs").notNull(),
   },
@@ -903,6 +921,8 @@ export const destinosEventosArm = pgTable(
       .primaryKey()
       .references(() => negocios.tenantId, { onDelete: "cascade" }),
     url: text("url").notNull(),
+    /** Base HTTP del agente para la bandeja (opcional; si es null se usa el origen de `url`). */
+    urlApi: text("url_api"),
     secreto: text("secreto").notNull(),
     activo: boolean("activo").notNull().default(true),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
@@ -936,5 +956,119 @@ export const eventosSalida = pgTable(
     check("eventos_salida_estado_valido", sql`${t.estado} in ('pendiente','entregado','fallido')`),
     index("eventos_salida_cola").on(t.estado, t.proximoIntentoEn),
     index("eventos_salida_tenant").on(t.tenantId, t.estado, t.creado),
+  ],
+);
+
+/**
+ * Ofertas y descuentos publicados por el dueño del negocio (D1–D6).
+ * El ARM calcula y aplica las ofertas; el agente solo las consulta y comunica.
+ */
+export const ofertas = pgTable(
+  "ofertas",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
+    nombre: text("nombre").notNull(),
+    descripcion: text("descripcion"),
+    /** `porcentaje` | `monto` | `precio_especial` | `lleva_paga` */
+    tipo: text("tipo").notNull(),
+    /** Porcentaje (1–90), monto de descuento por unidad (Bs) o precio especial por unidad (Bs). */
+    valor: dinero("valor"),
+    /** Para `lleva_paga` (ej. lleva 3, paga 2). */
+    lleva: integer("lleva"),
+    paga: integer("paga"),
+    /** `producto` | `categoria` | `tienda` */
+    alcance: text("alcance").notNull(),
+    /** Mínimo de unidades en la línea para que aplique (defecto 1). */
+    desdeUnidades: integer("desde_unidades").notNull().default(1),
+    inicia: timestamp("inicia", { withTimezone: true }).notNull(),
+    termina: timestamp("termina", { withTimezone: true }),
+    activa: boolean("activa").notNull().default(true),
+    creadoPor: text("creado_por").notNull().default("sistema"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    actualizado: timestamp("actualizado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("ofertas_tenant_id_unique").on(t.tenantId, t.id),
+    index("ofertas_tenant_vigencia").on(t.tenantId, t.activa, t.inicia, t.termina),
+    check("ofertas_tipo_valido", sql`${t.tipo} in ('porcentaje','monto','precio_especial','lleva_paga')`),
+    check("ofertas_alcance_valido", sql`${t.alcance} in ('producto','categoria','tienda')`),
+    check("ofertas_porcentaje_rango", sql`${t.tipo} <> 'porcentaje' or (${t.valor} is not null and ${t.valor} >= 1 and ${t.valor} <= 90)`),
+    check("ofertas_valor_positivo", sql`${t.tipo} not in ('monto','precio_especial') or (${t.valor} is not null and ${t.valor} > 0)`),
+    check("ofertas_lleva_paga_valido", sql`${t.tipo} <> 'lleva_paga' or (${t.lleva} is not null and ${t.paga} is not null and ${t.paga} >= 1 and ${t.lleva} > ${t.paga})`),
+    check("ofertas_desde_unidades_positivo", sql`${t.desdeUnidades} >= 1`),
+    check("ofertas_fechas_validas", sql`${t.termina} is null or ${t.termina} >= ${t.inicia}`),
+  ],
+);
+
+/** Productos alcanzados por una oferta de alcance `producto`. */
+export const ofertaProductos = pgTable(
+  "oferta_productos",
+  {
+    tenantId: text("tenant_id").notNull(),
+    ofertaId: integer("oferta_id").notNull(),
+    productoId: text("producto_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.ofertaId, t.productoId] }),
+    foreignKey({
+      name: "oferta_productos_oferta_fk",
+      columns: [t.tenantId, t.ofertaId],
+      foreignColumns: [ofertas.tenantId, ofertas.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "oferta_productos_producto_fk",
+      columns: [t.tenantId, t.productoId],
+      foreignColumns: [productos.tenantId, productos.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** Categorías alcanzadas por una oferta de alcance `categoria`. */
+export const ofertaCategorias = pgTable(
+  "oferta_categorias",
+  {
+    tenantId: text("tenant_id").notNull(),
+    ofertaId: integer("oferta_id").notNull(),
+    categoriaId: integer("categoria_id").notNull().references(() => categorias.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.ofertaId, t.categoriaId] }),
+    foreignKey({
+      name: "oferta_categorias_oferta_fk",
+      columns: [t.tenantId, t.ofertaId],
+      foreignColumns: [ofertas.tenantId, ofertas.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Resumen enmascarado de conversaciones del canal para la bandeja del panel (D5, D9).
+ * Los mensajes completos viven en el agente; aquí solo se guarda el resumen para listar y avisar en vivo.
+ */
+export const conversacionesCanal = pgTable(
+  "conversaciones_canal",
+  {
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
+    conversacionId: text("conversacion_id").notNull(),
+    resourceId: text("resource_id").notNull(),
+    nombre: text("nombre"),
+    /** `agente` | `pide_persona` | `tomada` */
+    estado: text("estado").notNull().default("agente"),
+    tomadaPor: text("tomada_por"),
+    /** `cliente` | `agente` | `persona` | `sistema` */
+    ultimoAutor: text("ultimo_autor").notNull().default("cliente"),
+    vistaPrevia: text("vista_previa").notNull().default(""),
+    ultimoEn: timestamp("ultimo_en", { withTimezone: true }).notNull().defaultNow(),
+    pidePersona: boolean("pide_persona").notNull().default(false),
+    motivo: text("motivo"),
+    noLeidos: integer("no_leidos").notNull().default(0),
+    actualizado: timestamp("actualizado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.conversacionId] }),
+    check("conversaciones_canal_estado_valido", sql`${t.estado} in ('agente','pide_persona','tomada')`),
+    check("conversaciones_canal_autor_valido", sql`${t.ultimoAutor} in ('cliente','agente','persona','sistema')`),
+    index("conversaciones_canal_bandeja").on(t.tenantId, t.pidePersona, t.ultimoEn),
   ],
 );

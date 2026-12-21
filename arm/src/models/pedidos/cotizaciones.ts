@@ -4,7 +4,8 @@ import { ubicacionDeTexto } from "@nova/comun/ubicacion";
 import { db, schema } from "../db";
 import { emitirEvento } from "../eventos-salida";
 import { extraerDatosDelCliente } from "../clientes";
-import type { TxPedido } from "./historial";
+import { transicionarPedido } from "./estados";
+import { registrarHistorial, type TxPedido } from "./historial";
 
 /**
  * DELIVERY (empresa externa, SIEMPRE se cotiza). Va DESPUÉS de pagar el pedido:
@@ -179,7 +180,14 @@ export type ResultadoCotizacionEnvio =
 export async function cotizarEnvioDePedido(
   tenantId: string,
   codigo: string,
-  p: { costoClienteBs: number; transportista: string; costoRealBs?: number | null; usuario: string },
+  p: {
+    costoClienteBs: number;
+    transportista: string;
+    costoRealBs?: number | null;
+    notaTienda?: string | null;
+    tiempoEstimado?: string | null;
+    usuario: string;
+  },
 ): Promise<ResultadoCotizacionEnvio> {
   if (!p.usuario.trim()) throw new Error("Cotizar un envío requiere una persona identificada");
   const transportista = p.transportista.trim().slice(0, 120);
@@ -192,6 +200,8 @@ export async function cotizarEnvioDePedido(
   }
   const costoCliente = redondear(p.costoClienteBs);
   const costoReal = p.costoRealBs != null ? redondear(p.costoRealBs) : null;
+  const notaTienda = p.notaTienda ? limpiar(p.notaTienda, 300) || null : null;
+  const tiempoEstimado = p.tiempoEstimado ? limpiar(p.tiempoEstimado, 60) || null : null;
 
   return db.transaction(async (tx) => {
     const [ped] = await tx
@@ -211,7 +221,16 @@ export async function cotizarEnvioDePedido(
     const ahora = new Date();
     await tx
       .update(schema.cotizacionesEnvio)
-      .set({ transportista, costoClienteBs: costoCliente, costoRealBs: costoReal, estado: "cotizada", cotizadoPor: p.usuario, cotizadoEn: ahora })
+      .set({
+        transportista,
+        costoClienteBs: costoCliente,
+        costoRealBs: costoReal,
+        notaTienda,
+        tiempoEstimado,
+        estado: "cotizada",
+        cotizadoPor: p.usuario,
+        cotizadoEn: ahora,
+      })
       .where(eq(schema.cotizacionesEnvio.id, cot.id));
     await tx
       .update(schema.tareasHumanas)
@@ -223,15 +242,183 @@ export async function cotizarEnvioDePedido(
       accion: "envio_cotizado",
       entidad: "pedido",
       entidadId: codigo,
-      detalle: { transportista, costoClienteBs: costoCliente, costoRealBs: costoReal },
+      detalle: {
+        transportista,
+        costoClienteBs: costoCliente,
+        costoRealBs: costoReal,
+        ...(notaTienda ? { notaTienda } : {}),
+        ...(tiempoEstimado ? { tiempoEstimado } : {}),
+      },
     });
     await emitirEvento(tx, tenantId, {
       tipo: "envio_cotizado",
       pedidoCodigo: codigo,
       resourceId: ped.resourceId,
-      datos: { transportista, costoEnvioBs: costoCliente },
+      datos: {
+        transportista,
+        costoEnvioBs: costoCliente,
+        ...(notaTienda ? { notaTienda } : {}),
+        ...(tiempoEstimado ? { tiempoEstimado } : {}),
+      },
     });
     return { ok: true as const, pedidoCodigo: codigo, subtotalBs: ped.subtotalBs, envioBs: costoCliente, totalBs: redondear(ped.subtotalBs + costoCliente), transportista };
+  });
+}
+
+export type ResultadoPasarARecojo =
+  | { ok: true; pedidoCodigo: string; tipoEntrega: "recojo" }
+  | {
+      ok: false;
+      motivo: "no_existe" | "ya_pedido" | "no_es_delivery" | "requiere_persona";
+      mensaje: string;
+      tareaId?: number;
+    };
+
+/**
+ * Pasa a recojo en tienda un pedido PAGADO de delivery antes de que el delivery esté `pedida` (D4).
+ * Nunca cambia montos del pedido. Si el cliente ya pagó o envió comprobante del envío (`por_validar`
+ * o `aceptada` con modalidad `tienda`), no cambia nada y abre una tarea `atencion_cliente`.
+ */
+export async function pasarARecojo(
+  tenantId: string,
+  p: { pedidoCodigo?: string | null; resourceId?: string | null; usuario: string; origen: "cliente" | "panel" },
+): Promise<ResultadoPasarARecojo> {
+  const usuario = p.usuario.trim() || "sistema";
+  return db.transaction(async (tx) => {
+    const filtros = [
+      eq(schema.pedidos.tenantId, tenantId),
+      eq(schema.pedidos.pagoEstado, "pagado"),
+      ne(schema.pedidos.pedidoEstado, "cancelado"),
+    ];
+    if (p.pedidoCodigo?.trim()) {
+      filtros.push(eq(schema.pedidos.codigo, p.pedidoCodigo.trim().toUpperCase()));
+    } else {
+      filtros.push(eq(schema.pedidos.tipoEntrega, "delivery"));
+    }
+    if (p.resourceId?.trim()) {
+      filtros.push(eq(schema.pedidos.resourceId, p.resourceId.trim()));
+    }
+
+    const [ped] = await tx
+      .select()
+      .from(schema.pedidos)
+      .where(and(...filtros))
+      .orderBy(desc(schema.pedidos.numero))
+      .limit(1)
+      .for("update");
+
+    if (!ped) {
+      return { ok: false as const, motivo: "no_existe" as const, mensaje: "No encontré un pedido pagado para pasar a recojo." };
+    }
+    if (ped.tipoEntrega !== "delivery") {
+      return { ok: false as const, motivo: "no_es_delivery" as const, mensaje: `El pedido ${ped.codigo} ya es para recojo en tienda.` };
+    }
+
+    const [cot] = await tx
+      .select()
+      .from(schema.cotizacionesEnvio)
+      .where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.pedidoCodigo, ped.codigo)))
+      .orderBy(desc(schema.cotizacionesEnvio.id))
+      .limit(1)
+      .for("update");
+
+    if (cot?.estado === "pedida" || ped.entregaEstado === "en_camino" || ped.entregaEstado === "entregado") {
+      return {
+        ok: false as const,
+        motivo: "ya_pedido" as const,
+        mensaje: `El delivery del pedido ${ped.codigo} ya fue pedido a la empresa y no se puede cambiar a recojo.`,
+      };
+    }
+
+    if (cot && (cot.estado === "por_validar" || (cot.estado === "aceptada" && cot.modalidadPago === "tienda"))) {
+      const montoEnvio = cot.costoClienteBs ?? 0;
+      const [tarea] = await tx
+        .insert(schema.tareasHumanas)
+        .values({
+          tenantId,
+          resourceId: ped.resourceId ?? "sin-cliente",
+          motivo: "atencion_cliente",
+          pedidoCodigo: ped.codigo,
+          resumen: `El cliente prefiere recoger; ya pagó el envío: devolver Bs ${montoEnvio.toFixed(2)}`,
+          detalle: `Pedido ${ped.codigo} (${p.origen}). Cotización #${cot.id} en estado ${cot.estado} (${cot.modalidadPago ?? "tienda"}).`,
+        })
+        .returning({ id: schema.tareasHumanas.id });
+      await tx.insert(schema.auditoria).values({
+        tenantId,
+        quien: usuario,
+        accion: "delivery_recojo_requiere_persona",
+        entidad: "pedido",
+        entidadId: ped.codigo,
+        detalle: { origen: p.origen, cotizacionId: cot.id, estado: cot.estado, montoEnvioBs: montoEnvio, tareaId: tarea.id },
+      });
+      return {
+        ok: false as const,
+        motivo: "requiere_persona" as const,
+        mensaje: `Ya se registró pago o comprobante del envío del pedido ${ped.codigo}; una persona del equipo revisará el cambio a recojo y la devolución del envío.`,
+        tareaId: tarea.id,
+      };
+    }
+
+    const ahora = new Date();
+    if (cot && cot.estado !== "cancelada" && cot.estado !== "rechazada") {
+      await tx
+        .update(schema.cotizacionesEnvio)
+        .set({ estado: "rechazada" })
+        .where(eq(schema.cotizacionesEnvio.id, cot.id));
+    }
+
+    await tx
+      .update(schema.tareasHumanas)
+      .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
+      .where(
+        and(
+          eq(schema.tareasHumanas.tenantId, tenantId),
+          eq(schema.tareasHumanas.pedidoCodigo, ped.codigo),
+          inArray(schema.tareasHumanas.motivo, ["cotizar_delivery", "pedir_delivery"]),
+          eq(schema.tareasHumanas.estado, "abierto"),
+        ),
+      );
+
+    await tx
+      .update(schema.pedidos)
+      .set({ tipoEntrega: "recojo", direccion: null, zona: null })
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, ped.codigo)));
+
+    if (ped.entregaEstado === "por_cotizar" || ped.entregaEstado === "cotizado") {
+      await transicionarPedido(tx, tenantId, ped.codigo, {
+        entregaEstado: "por_preparar",
+        usuario,
+        nota: "Pasado a recojo en tienda",
+        auditar: false,
+      });
+    } else {
+      await registrarHistorial(tx, tenantId, {
+        pedidoCodigo: ped.codigo,
+        carril: "envio",
+        estadoAnterior: ped.entregaEstado,
+        estadoNuevo: ped.entregaEstado,
+        usuario,
+        nota: "Pasado a recojo en tienda",
+      });
+    }
+
+    await tx.insert(schema.auditoria).values({
+      tenantId,
+      quien: usuario,
+      accion: "delivery_pasado_a_recojo",
+      entidad: "pedido",
+      entidadId: ped.codigo,
+      detalle: { origen: p.origen, estadoPrevio: cot?.estado ?? null },
+    });
+
+    await emitirEvento(tx, tenantId, {
+      tipo: "envio_rechazado",
+      pedidoCodigo: ped.codigo,
+      resourceId: ped.resourceId,
+      datos: { origen: p.origen },
+    });
+
+    return { ok: true as const, pedidoCodigo: ped.codigo, tipoEntrega: "recojo" as const };
   });
 }
 

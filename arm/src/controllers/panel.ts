@@ -14,6 +14,7 @@ import {
   crearPedidoManual,
   marcarDeliveryPedido,
   marcarEnvioEntregado,
+  pasarARecojo,
   rechazarDevolucion,
   recibirDevolucion,
   registrarIncidenciaEnvio,
@@ -182,12 +183,36 @@ export async function cotizarDeliveryPanel(codigo: string, datos: FormData) {
   const costoClienteBs = Number(String(datos.get("costo_cliente") ?? "").trim().replace(",", "."));
   const costoRealStr = String(datos.get("costo_real") ?? "").trim().replace(",", ".");
   const costoRealBs = costoRealStr === "" ? null : Number(costoRealStr);
-  const r = await cotizarEnvioDePedido(s.tenantId, codigo, { costoClienteBs, transportista, costoRealBs, usuario: s.usuario });
+  const tiempoEstimado = String(datos.get("tiempo_estimado") ?? "").trim() || null;
+  const notaTienda = String(datos.get("nota_tienda") ?? "").trim() || null;
+  const r = await cotizarEnvioDePedido(s.tenantId, codigo, {
+    costoClienteBs,
+    transportista,
+    costoRealBs,
+    tiempoEstimado,
+    notaTienda,
+    usuario: s.usuario,
+  });
   revalidatePath("/panel");
   revalidatePath("/panel/pedidos");
   revalidatePath(`/panel/pedidos/${codigo}`);
   const volver = rutaInternaSegura(String(datos.get("volver") ?? ""), "/panel");
   if (!r.ok) redirigirConParam(volver, "aviso", `${codigo}: ${r.mensaje}`);
+}
+
+export async function pasarARecojoPanel(codigo: string, datos?: FormData) {
+  const s = await personaConSesion("entregas");
+  const r = await pasarARecojo(s.tenantId, {
+    pedidoCodigo: codigo,
+    usuario: s.usuario,
+    origen: "panel",
+  });
+  revalidatePath("/panel");
+  revalidatePath("/panel/pedidos");
+  revalidatePath(`/panel/pedidos/${codigo}`);
+  const volver = rutaInternaSegura(datos ? String(datos.get("volver") ?? "") : "", `/panel/pedidos/${codigo}`);
+  if (!r.ok) redirigirConParam(volver, "aviso", `${codigo}: ${r.mensaje}`);
+  redirigirConParam(volver, "ok", `Pedido ${codigo} pasado a recojo en tienda.`);
 }
 
 /** La persona ya pidió el delivery a la empresa: recién entonces el pedido puede pasar a «en camino». */

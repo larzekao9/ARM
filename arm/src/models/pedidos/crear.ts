@@ -17,6 +17,7 @@ import { db, schema } from "../db";
 import { leerCatalogo, leerTarifas } from "../datos";
 import { horasDeReserva, liberar, reservar } from "../inventario";
 import { cargarNegocio } from "../negocio";
+import { aplicarOfertas, ofertasParaProductos } from "../ofertas";
 import { estadoResumenPedido, transicionarPedido } from "./estados";
 import { registrarHistorial, type TxPedido } from "./historial";
 import { asegurarClienteMostrador, RESOURCE_MOSTRADOR } from "./mostrador";
@@ -77,6 +78,41 @@ async function calcular(tenantId: string, entrada: EntradaCalculo, opciones: { s
       subtotal_bs: redondear(p.precio_bs * it.cantidad),
     });
   }
+  let descuento = 0;
+  let lineasFinales = lineas;
+  if (lineas.length > 0 && errores.length === 0) {
+    const ahora = new Date();
+    const { zonaHoraria, ofertas, categoriasPorProducto } = await ofertasParaProductos(
+      tenantId,
+      lineas.map((l) => l.productoId),
+      ahora,
+    );
+    const conOferta = aplicarOfertas(
+      lineas.map((l) => ({
+        productoId: l.productoId,
+        categoriaId: categoriasPorProducto.get(l.productoId.toLowerCase()) ?? -1,
+        precio_bs: l.precio_unitario_bs,
+        cantidad: l.cantidad,
+      })),
+      ofertas,
+      ahora,
+      zonaHoraria,
+    );
+    lineasFinales = lineas.map((l, idx) => {
+      const o = conOferta[idx];
+      return {
+        productoId: l.productoId,
+        nombre: l.nombre,
+        cantidad: l.cantidad,
+        precio_lista_bs: o.precio_lista_bs,
+        descuento_bs: o.descuento_bs,
+        precio_unitario_bs: o.precio_unitario_bs,
+        subtotal_bs: o.subtotal_bs,
+        oferta: o.oferta,
+      };
+    });
+    descuento = redondear(lineasFinales.reduce((s, l) => s + (l.descuento_bs ?? 0), 0));
+  }
   const envio = 0;
   const zona = null as string | null;
   let envioPorCotizar = false;
@@ -84,17 +120,47 @@ async function calcular(tenantId: string, entrada: EntradaCalculo, opciones: { s
     if (negocio.entrega?.delivery === false) errores.push("Este negocio no hace delivery: solo recojo en tienda.");
     else envioPorCotizar = true;
   }
-  const subtotal = redondear(lineas.reduce((s, l) => s + l.subtotal_bs, 0));
-  return { errores, lineas, subtotal, envio, zona, total: redondear(subtotal + envio), moneda: tarifas.moneda, envioPorCotizar };
+  const subtotal = redondear(lineasFinales.reduce((s, l) => s + l.subtotal_bs, 0));
+  return {
+    errores,
+    lineas: lineasFinales,
+    descuento,
+    subtotal,
+    envio,
+    zona,
+    total: redondear(subtotal + envio),
+    moneda: tarifas.moneda,
+    envioPorCotizar,
+  };
 }
 
 export async function cotizarCarritoDe(tenantId: string, entrada: EntradaCotizarCarrito): Promise<Cotizacion> {
   const r = await calcular(tenantId, entrada, { soloVisibles: true });
   if (r.errores.length) return { ok: false, errores: r.errores };
   if (r.envioPorCotizar) {
-    return { ok: true, subtotal_bs: r.subtotal, envio_bs: null, total_bs: r.subtotal, zona: null, moneda: r.moneda, envioPorCotizar: true };
+    return {
+      ok: true,
+      subtotal_bs: r.subtotal,
+      descuento_bs: r.descuento,
+      lineas: r.lineas,
+      envio_bs: null,
+      total_bs: r.subtotal,
+      zona: null,
+      moneda: r.moneda,
+      envioPorCotizar: true,
+    };
   }
-  return { ok: true, subtotal_bs: r.subtotal, envio_bs: r.envio, total_bs: r.total, zona: r.zona, moneda: r.moneda, envioPorCotizar: false };
+  return {
+    ok: true,
+    subtotal_bs: r.subtotal,
+    descuento_bs: r.descuento,
+    lineas: r.lineas,
+    envio_bs: r.envio,
+    total_bs: r.total,
+    zona: r.zona,
+    moneda: r.moneda,
+    envioPorCotizar: false,
+  };
 }
 
 /** Anula un pedido pendiente de pago (sin comprobantes en revisión) y devuelve su stock. No toca pedidos pagados ni por validar. */
@@ -223,6 +289,9 @@ export async function guardarPedido(
     }
 
     const entregaInicial = datos.entregaEstado === "por_cotizar" ? "por_cotizar" : "por_preparar";
+    const descuentoTotal = redondear(
+      datos.descuento_bs ?? datos.items.reduce((s, i) => s + (i.descuento_bs ?? 0), 0),
+    );
     const [cab] = await tx
       .insert(schema.pedidos)
       .values({
@@ -237,6 +306,7 @@ export async function guardarPedido(
         tipoEntrega: datos.tipoEntrega,
         zona: datos.zona,
         subtotalBs: datos.subtotal_bs,
+        descuentoBs: descuentoTotal,
         envioBs: datos.envio_bs,
         totalBs: datos.total_bs,
         cotizacionId: datos.cotizacion?.id ?? null,
@@ -251,6 +321,10 @@ export async function guardarPedido(
         productoId: i.productoId,
         nombre: i.nombre,
         cantidad: i.cantidad,
+        precioListaBs: i.precio_lista_bs ?? i.precio_unitario_bs,
+        descuentoBs: i.descuento_bs ?? 0,
+        ofertaId: i.oferta?.id ?? null,
+        ofertaNombre: i.oferta?.nombre ?? null,
         precioUnitarioBs: i.precio_unitario_bs,
         subtotalBs: i.subtotal_bs,
       })),
@@ -297,6 +371,7 @@ export async function guardarPedido(
       zona: datos.zona,
       items: datos.items,
       subtotal_bs: cab.subtotalBs,
+      descuento_bs: cab.descuentoBs,
       envio_bs: cab.envioBs,
       total_bs: cab.totalBs,
       creado: cab.creado.toISOString(),
@@ -325,6 +400,7 @@ export async function crearPedidoDe(tenantId: string, entrada: EntradaCrearPedid
     entregaEstado: "por_preparar",
     items: r.lineas,
     subtotal_bs: r.subtotal,
+    descuento_bs: r.descuento,
     envio_bs: r.envio,
     total_bs: r.total,
   });

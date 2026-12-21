@@ -16,6 +16,7 @@ import { db, schema } from "../db";
 import { leerCatalogo } from "../datos";
 import { liberar, reservar } from "../inventario";
 import { cargarNegocio } from "../negocio";
+import { aplicarOfertaALinea, aplicarOfertas, ofertasParaProductos, ofertasPorIds } from "../ofertas";
 import { estadoResumenPedido } from "./estados";
 import { registrarHistorial } from "./historial";
 
@@ -111,8 +112,16 @@ export async function modificarPedido(tenantId: string, entrada: EntradaModifica
       for (const c of cantidades) despues.set(clave(c.productoId), c.cantidad);
       for (const a of agregar) despues.set(clave(a.productoId), (despues.get(clave(a.productoId)) ?? 0) + a.cantidad);
 
-      // ---- 2. Líneas resultantes con precios calculados por código ----
-      const lineas: ItemPedido[] = [];
+      // ---- 2. Líneas resultantes con precios calculados por código (D9) ----
+      const idsOfertasPrevias = itemsAntes.map((i) => i.ofertaId).filter((x): x is number => typeof x === "number");
+      const idsNuevos = [...despues.entries()]
+        .filter(([k, cant]) => cant > 0 && !antes.has(k))
+        .map(([k]) => enCatalogo.get(k)?.id ?? k);
+      const ahora = new Date();
+      const ofertasPreviasMap = await ofertasPorIds(tenantId, idsOfertasPrevias);
+      const ofertasNuevas = await ofertasParaProductos(tenantId, idsNuevos, ahora);
+
+      const lineas: Array<ItemPedido & { ofertaIdPersistida?: number | null; ofertaNombrePersistida?: string | null }> = [];
       const subidas: Array<{ productoId: string; cantidad: number }> = [];
       const bajadas: Array<{ productoId: string; cantidad: number }> = [];
       const cambios: CambioLineaPedido[] = [];
@@ -147,8 +156,61 @@ export async function modificarPedido(tenantId: string, entrada: EntradaModifica
         if (cant !== cantAntes) cambios.push({ productoId, nombre, antes: cantAntes, despues: cant });
         if (cant <= 0) continue;
 
-        const precio = previo ? previo.precioUnitarioBs : prod!.precio_bs;
-        lineas.push({ productoId, nombre, cantidad: cant, precio_unitario_bs: precio, subtotal_bs: redondear(precio * cant) });
+        if (previo) {
+          const lista = previo.precioListaBs ?? previo.precioUnitarioBs;
+          const ofertaGuardada = previo.ofertaId ? (ofertasPreviasMap.get(previo.ofertaId) ?? null) : null;
+          if (ofertaGuardada) {
+            const calc = aplicarOfertaALinea(productoId, lista, cant, ofertaGuardada);
+            lineas.push({
+              productoId,
+              nombre,
+              cantidad: cant,
+              precio_lista_bs: calc.precio_lista_bs,
+              descuento_bs: calc.descuento_bs,
+              precio_unitario_bs: calc.precio_unitario_bs,
+              subtotal_bs: calc.subtotal_bs,
+              oferta: calc.oferta,
+              ofertaIdPersistida: calc.oferta?.id ?? null,
+              ofertaNombrePersistida: calc.oferta?.nombre ?? null,
+            });
+          } else {
+            const unit = previo.precioUnitarioBs;
+            const sub = redondear(unit * cant);
+            const desc = redondear(Math.max(0, redondear(lista * cant) - sub));
+            lineas.push({
+              productoId,
+              nombre,
+              cantidad: cant,
+              precio_lista_bs: lista,
+              descuento_bs: desc,
+              precio_unitario_bs: unit,
+              subtotal_bs: sub,
+              oferta: previo.ofertaId && previo.ofertaNombre && desc > 0 ? { id: previo.ofertaId, nombre: previo.ofertaNombre, etiqueta: previo.ofertaNombre } : null,
+              ofertaIdPersistida: desc > 0 ? previo.ofertaId : null,
+              ofertaNombrePersistida: desc > 0 ? previo.ofertaNombre : null,
+            });
+          }
+        } else {
+          const catId = ofertasNuevas.categoriasPorProducto.get(prod!.id.toLowerCase()) ?? -1;
+          const [calc] = aplicarOfertas(
+            [{ productoId: prod!.id, categoriaId: catId, precio_bs: prod!.precio_bs, cantidad: cant }],
+            ofertasNuevas.ofertas,
+            ahora,
+            ofertasNuevas.zonaHoraria,
+          );
+          lineas.push({
+            productoId,
+            nombre,
+            cantidad: cant,
+            precio_lista_bs: calc.precio_lista_bs,
+            descuento_bs: calc.descuento_bs,
+            precio_unitario_bs: calc.precio_unitario_bs,
+            subtotal_bs: calc.subtotal_bs,
+            oferta: calc.oferta,
+            ofertaIdPersistida: calc.oferta?.id ?? null,
+            ofertaNombrePersistida: calc.oferta?.nombre ?? null,
+          });
+        }
       }
 
       if (errores.length) return fallo("pedido_invalido", errores.join(" "), { errores });
@@ -194,18 +256,23 @@ export async function modificarPedido(tenantId: string, entrada: EntradaModifica
           productoId: l.productoId,
           nombre: l.nombre,
           cantidad: l.cantidad,
+          precioListaBs: l.precio_lista_bs ?? l.precio_unitario_bs,
+          descuentoBs: l.descuento_bs ?? 0,
+          ofertaId: l.ofertaIdPersistida ?? l.oferta?.id ?? null,
+          ofertaNombre: l.ofertaNombrePersistida ?? l.oferta?.nombre ?? null,
           precioUnitarioBs: l.precio_unitario_bs,
           subtotalBs: l.subtotal_bs,
         })),
       );
       const subtotal = redondear(lineas.reduce((s, l) => s + l.subtotal_bs, 0));
+      const descuentoTotal = redondear(lineas.reduce((s, l) => s + (l.descuento_bs ?? 0), 0));
       // El envío se cotiza después del pago: el pedido sin pagar no lleva costo de envío.
       const envio = 0;
       const total = redondear(subtotal + envio);
 
       const [cab] = await tx
         .update(schema.pedidos)
-        .set({ subtotalBs: subtotal, envioBs: envio, totalBs: total, tipoEntrega: entregaNueva, direccion, zona: entregaNueva === "recojo" ? null : ped.zona })
+        .set({ subtotalBs: subtotal, descuentoBs: descuentoTotal, envioBs: envio, totalBs: total, tipoEntrega: entregaNueva, direccion, zona: entregaNueva === "recojo" ? null : ped.zona })
         .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, codigo)))
         .returning();
 
@@ -255,6 +322,9 @@ export async function modificarPedido(tenantId: string, entrada: EntradaModifica
         },
       });
 
+      const lineasSalida: ItemPedido[] = lineas.map(
+        ({ ofertaIdPersistida: _id, ofertaNombrePersistida: _nom, ...item }) => item,
+      );
       const pedido: Pedido = {
         codigo,
         tenantId,
@@ -263,8 +333,9 @@ export async function modificarPedido(tenantId: string, entrada: EntradaModifica
         pagoEstado: cab.pagoEstado as PagoEstado,
         tipoEntrega: entregaNueva,
         zona: cab.zona,
-        items: lineas,
+        items: lineasSalida,
         subtotal_bs: cab.subtotalBs,
+        descuento_bs: cab.descuentoBs,
         envio_bs: cab.envioBs,
         total_bs: cab.totalBs,
         creado: cab.creado.toISOString(),

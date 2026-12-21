@@ -17,6 +17,7 @@ export const TIPOS_EVENTO = [
   "pago_aprobado",
   "pago_rechazado",
   "envio_cotizado",
+  "envio_rechazado",
   "pedido_en_camino",
   "pedido_listo_para_recoger",
   "pedido_entregado",
@@ -28,6 +29,7 @@ export const TIPOS_EVENTO = [
   "atencion_tomada",
   "atencion_finalizada",
   "tienda_actualizada",
+  "ofertas_actualizadas",
 ] as const;
 export type TipoEvento = (typeof TIPOS_EVENTO)[number];
 

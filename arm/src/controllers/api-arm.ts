@@ -18,10 +18,12 @@ import {
   registrarAuditoriaApi,
 } from "@/models/api-arm";
 import { transaccionApi } from "@/models/db";
+import { avisarConversacion, type EntradaAvisoConversacion } from "@/models/atencion";
 import { enlacesPublicosDeProductos } from "@/models/catalogo";
 import { buscarConocimiento } from "@/models/conocimiento";
 import { leerCatalogo } from "@/models/datos";
 import { cargarInformacionNegocio, leerSlugTiendaActiva } from "@/models/negocio";
+import { buscarOfertas, mejorOfertaPorProducto } from "@/models/ofertas";
 import { registrarComprobante } from "@/models/pagos";
 import {
   cancelarPedido,
@@ -33,6 +35,7 @@ import {
   elegirPagoEnvio,
   estadoDePedidosCliente,
   modificarPedido,
+  pasarARecojo,
   registrarDatosDelivery,
   solicitarDevolucion,
 } from "@/models/pedidos";
@@ -130,10 +133,12 @@ async function ejecutarOperacion(
       ]);
       const filtrados = filtrarProductos(catalogo, d.texto);
       const enlaces = await enlacesPublicosDeProductos(tenantId, slugTienda, filtrados);
+      const ofertasPorProd = await mejorOfertaPorProducto(tenantId, filtrados);
       return {
         productos: filtrados.map((p) => ({
           ...p,
           ...(enlaces.get(p.id) ?? { enlace: null, enlaceCategoria: null, foto: null }),
+          oferta: ofertasPorProd.get(p.id) ?? null,
         })),
       };
     }
@@ -334,10 +339,39 @@ async function ejecutarOperacion(
       return r;
     }
 
+    case "pasarARecojo": {
+      const d = datos as { resourceId: string; pedidoCodigo?: string | null };
+      const r = await pasarARecojo(tenantId, {
+        resourceId: d.resourceId,
+        pedidoCodigo: d.pedidoCodigo ?? null,
+        usuario: `cliente:${d.resourceId}`,
+        origen: "cliente",
+      });
+      if (!r.ok) {
+        const mapa: Record<typeof r.motivo, { status: number; codigo: CodigoErrorApiArm }> = {
+          no_existe: { status: 404, codigo: "pedido_no_existe" },
+          no_es_delivery: { status: 409, codigo: "no_es_delivery" },
+          ya_pedido: { status: 409, codigo: "ya_pedido" },
+          requiere_persona: { status: 409, codigo: "requiere_persona" },
+        };
+        const err = mapa[r.motivo];
+        throw new ErrorApiNegocio(err.status, err.codigo, r.mensaje, {
+          ...(r.motivo === "requiere_persona" ? { requierePersona: true, tareaId: r.tareaId } : {}),
+        });
+      }
+      return r;
+    }
+
     case "consultarPoliticas": {
       const d = datos as { texto: string; k?: number };
       const hallazgos = await buscarConocimiento(tenantId, d.texto, d.k ?? 3);
       return { hallazgos };
+    }
+
+    case "consultarOfertas": {
+      const d = datos as { texto?: string; productoIds?: string[] };
+      const ofertas = await buscarOfertas(tenantId, d);
+      return { ofertas };
     }
 
     case "informacionNegocio": {
@@ -347,6 +381,11 @@ async function ejecutarOperacion(
     case "pedirPersona": {
       const d = datos as { resourceId: string; resumen: string; detalle?: string | null; pedidoCodigo?: string | null };
       return crearTareaAtencionCliente(tenantId, d);
+    }
+
+    case "avisarConversacion": {
+      const d = datos as EntradaAvisoConversacion;
+      return avisarConversacion(tenantId, d);
     }
   }
 }

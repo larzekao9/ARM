@@ -1,16 +1,24 @@
 import Link from "next/link";
-import type { ProductoPublico } from "@/models/catalogo";
-import { enlaceWhatsApp, type NegocioVista } from "@/controllers/tienda";
+import { enlaceWhatsApp, type NegocioVista, type ProductoPublicoConOferta } from "@/controllers/tienda";
 
 function formatearPrecio(moneda: string, monto: number): string {
   return `${moneda} ${monto.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export function FichaProducto({ negocio, producto }: { negocio: NegocioVista; producto: ProductoPublico }) {
+function hastaTexto(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return `hasta el ${dd}/${mm}`;
+}
+
+export function FichaProducto({ negocio, producto }: { negocio: NegocioVista; producto: ProductoPublicoConOferta }) {
   const base = `/tienda/${encodeURIComponent(negocio.slug)}`;
   const inicial = (producto.nombre.trim()[0] ?? "P").toUpperCase();
   const atributos = Object.entries(producto.atributos);
   const waHref = enlaceWhatsApp(negocio.whatsapp, producto.codigo);
+  const oferta = producto.oferta ?? null;
 
   return (
     <article className="space-y-6">
@@ -86,9 +94,32 @@ export function FichaProducto({ negocio, producto }: { negocio: NegocioVista; pr
             {producto.marca && <p className="text-sm text-[var(--arm-muted)]">{producto.marca}</p>}
           </div>
 
-          <p className="tabular-nums text-2xl font-bold text-[var(--arm-ink)]">
-            {formatearPrecio(negocio.moneda, producto.precioBs)}
-          </p>
+          <div className="space-y-1">
+            {oferta && oferta.precio_oferta_bs != null ? (
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <span className="tabular-nums text-base text-[var(--arm-muted)] line-through">
+                  {formatearPrecio(negocio.moneda, producto.precioBs)}
+                </span>
+                <span className="tabular-nums text-2xl font-bold text-[var(--arm-brand)]">
+                  {formatearPrecio(negocio.moneda, oferta.precio_oferta_bs)}
+                </span>
+              </div>
+            ) : (
+              <p className="tabular-nums text-2xl font-bold text-[var(--arm-ink)]">
+                {formatearPrecio(negocio.moneda, producto.precioBs)}
+              </p>
+            )}
+            {oferta && (
+              <p className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-amber-600 px-2.5 py-0.5 font-semibold text-white">
+                  {oferta.etiqueta}
+                </span>
+                {oferta.termina && (
+                  <span className="text-[var(--arm-muted)]">{hastaTexto(oferta.termina)}</span>
+                )}
+              </p>
+            )}
+          </div>
 
           <div>
             {producto.disponible ? (

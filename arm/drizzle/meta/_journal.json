@@ -211,6 +211,27 @@
       "when": 1797812289899,
       "tag": "0029_tienda_web",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797868968560,
+      "tag": "0030_ofertas",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797870370404,
+      "tag": "0031_delivery_nota_y_recojo",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797871178348,
+      "tag": "0032_bandeja_conversaciones",
+      "breakpoints": true
     }
   ]
 }

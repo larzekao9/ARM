@@ -1,4 +1,5 @@
-import { and, asc, count, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { contarPidenPersona } from "@/models/atencion";
 import { hayControlDeStock } from "@/models/datos";
 import { db, schema } from "@/models/db";
 
@@ -88,8 +89,45 @@ export async function extrasDetallePedido(tenantId: string, codigo: string, devo
   return { reembolsos, devLineas };
 }
 
+export type ChequeoComprobante = { ok: boolean; etiqueta: string; clave: string };
+
+/** C1/C2: resume las validaciones automáticas del comprobante y el aviso de confirmación si falla alguna. */
+export function resumenValidacionComprobante(c: {
+  validaciones: unknown;
+  montoBs?: number | null;
+  nroOperacion?: string | null;
+  destinatario?: string | null;
+  fechaOperacion?: string | null;
+  extraido?: unknown;
+}) {
+  const v = (c.validaciones ?? {}) as Partial<{
+    legible: boolean;
+    monto_ok: boolean;
+    destinatario_ok: boolean;
+    operacion_nueva: boolean;
+    fecha_ok: boolean;
+  }>;
+  const chequeos: ChequeoComprobante[] = [
+    { clave: "legible", ok: Boolean(v.legible), etiqueta: v.legible ? "Lectura completa" : "Lectura incompleta" },
+    {
+      clave: "monto_ok",
+      ok: Boolean(v.monto_ok),
+      etiqueta: v.monto_ok ? "Monto coincide" : c.montoBs != null ? `Monto distinto (Bs ${c.montoBs.toFixed(2)})` : "Verificar monto",
+    },
+    { clave: "destinatario_ok", ok: Boolean(v.destinatario_ok), etiqueta: v.destinatario_ok ? "Destinatario válido" : "Revisar destinatario" },
+    { clave: "operacion_nueva", ok: Boolean(v.operacion_nueva), etiqueta: v.operacion_nueva ? "Operación única" : "Operación repetida" },
+    { clave: "fecha_ok", ok: Boolean(v.fecha_ok), etiqueta: v.fecha_ok ? "Fecha reciente" : "Revisar fecha" },
+  ];
+  const fallidos = chequeos.filter((x) => !x.ok);
+  const todoOk = fallidos.length === 0;
+  const confirmarAprobacion = todoOk
+    ? undefined
+    : `Hay alertas en la revisión automática (${fallidos.map((f) => f.etiqueta).join(", ")}). ¿Confirma que verificó el pago en su banco y desea aprobarlo?`;
+  return { chequeos, todoOk, confirmarAprobacion, extraido: c.extraido ?? null };
+}
+
 export async function resumenBarraPanel(tenantId: string) {
-  const [neg, [comps], [cots], [devs], [ents], [atencs], prods] = await Promise.all([
+  const [neg, [comps], [cots], [devs], [ents], [atencs], prods, pidenPersona] = await Promise.all([
     db.select({ nombre: schema.negocios.nombre, estado: schema.negocios.estado }).from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId)),
     db.select({ n: sql<number>`count(*)::int` }).from(schema.comprobantes).where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.estado, "por_validar"))),
     db.select({ n: sql<number>`count(*)::int` }).from(schema.cotizacionesEnvio).where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.estado, "pendiente"))),
@@ -116,6 +154,7 @@ export async function resumenBarraPanel(tenantId: string) {
         ),
       ),
     db.select({ stock: schema.productos.stock, stockMinimo: schema.productos.stockMinimo }).from(schema.productos).where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.activo, true))),
+    contarPidenPersona(tenantId),
   ]);
 
   const alertasStock = prods.filter(
@@ -128,5 +167,6 @@ export async function resumenBarraPanel(tenantId: string) {
     totalPendientes,
     entregasActivas: ents?.n ?? 0,
     alertasStock,
+    pidenPersona,
   };
 }

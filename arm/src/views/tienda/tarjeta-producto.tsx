@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ProductoPublicoResumen } from "@/models/catalogo";
+import type { ProductoPublicoResumenConOferta } from "@/controllers/tienda";
 
 function formatearPrecio(moneda: string, monto: number): string {
   return `${moneda} ${monto.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -12,10 +12,11 @@ export function TarjetaProducto({
 }: {
   slug: string;
   moneda: string;
-  producto: ProductoPublicoResumen;
+  producto: ProductoPublicoResumenConOferta;
 }) {
   const href = `/tienda/${encodeURIComponent(slug)}/p/${encodeURIComponent(producto.codigo)}`;
   const inicial = (producto.nombre.trim()[0] ?? "P").toUpperCase();
+  const oferta = producto.oferta ?? null;
 
   return (
     <Link
@@ -23,6 +24,11 @@ export function TarjetaProducto({
       className="group flex flex-col overflow-hidden rounded-2xl border border-[var(--arm-border)] bg-[var(--arm-surface)] transition-colors hover:border-[var(--arm-brand)]"
     >
       <div className="relative aspect-square w-full overflow-hidden bg-[var(--arm-surface-muted)]">
+        {oferta && (
+          <span className="absolute left-2 top-2 z-10 rounded-full bg-amber-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+            {oferta.etiqueta}
+          </span>
+        )}
         {producto.foto ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -47,9 +53,22 @@ export function TarjetaProducto({
         <p className="line-clamp-2 text-sm font-medium leading-snug text-[var(--arm-ink)]">{producto.nombre}</p>
         {producto.marca && <p className="truncate text-xs text-[var(--arm-muted)]">{producto.marca}</p>}
         <div className="mt-auto flex flex-wrap items-center justify-between gap-1 pt-1">
-          <span className="tabular-nums text-sm font-semibold text-[var(--arm-ink)]">
-            {formatearPrecio(moneda, producto.precioBs)}
-          </span>
+          <div className="flex flex-wrap items-baseline gap-1.5">
+            {oferta && oferta.precio_oferta_bs != null ? (
+              <>
+                <span className="tabular-nums text-xs text-[var(--arm-muted)] line-through">
+                  {formatearPrecio(moneda, producto.precioBs)}
+                </span>
+                <span className="tabular-nums text-sm font-semibold text-[var(--arm-brand)]">
+                  {formatearPrecio(moneda, oferta.precio_oferta_bs)}
+                </span>
+              </>
+            ) : (
+              <span className="tabular-nums text-sm font-semibold text-[var(--arm-ink)]">
+                {formatearPrecio(moneda, producto.precioBs)}
+              </span>
+            )}
+          </div>
           <span
             className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
               producto.disponible

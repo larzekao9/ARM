@@ -46,6 +46,47 @@ export const NegocioSchema = z.object({
   estado: z.string().optional(),
 });
 
+// ---------- Ofertas ----------
+
+export const TipoOfertaSchema = z.enum(["porcentaje", "monto", "precio_especial", "lleva_paga"]);
+export const AlcanceOfertaSchema = z.enum(["producto", "categoria", "tienda"]);
+
+export const OfertaResumenSchema = z.object({
+  id: z.number().int(),
+  nombre: z.string(),
+  tipo: TipoOfertaSchema,
+  etiqueta: z.string(),
+  desde_unidades: z.number().int(),
+  termina: z.string().nullable(),
+});
+
+export const OfertaEnProductoSchema = OfertaResumenSchema.extend({
+  /** Precio final de 1 unidad con la oferta (`null` para `lleva_paga` o `desde_unidades > 1`). */
+  precio_oferta_bs: z.number().nullable(),
+});
+
+export const OfertaAplicadaLineaSchema = z.object({
+  id: z.number().int(),
+  nombre: z.string(),
+  etiqueta: z.string(),
+});
+
+export const OfertaPublicaSchema = OfertaResumenSchema.extend({
+  descripcion: z.string().nullable(),
+  alcance: AlcanceOfertaSchema,
+  inicia: z.string(),
+  productos: z
+    .array(
+      z.object({
+        id: z.string(),
+        nombre: z.string(),
+        precio_bs: z.number(),
+        precio_oferta_bs: z.number().nullable(),
+      }),
+    )
+    .max(10),
+});
+
 // ---------- Catálogo y envío ----------
 
 export const ProductoSchema = z.object({
@@ -65,6 +106,8 @@ export const ProductoSchema = z.object({
   enlaceCategoria: z.string().url().nullable().optional(),
   /** URL pública de su primera foto (null si no tiene foto o la tienda está apagada). */
   foto: z.string().url().nullable().optional(),
+  /** Mejor oferta vigente sobre el producto (null si no tiene). */
+  oferta: OfertaEnProductoSchema.nullable().optional(),
 });
 
 export const ZonaSchema = z.object({ id: z.string(), nombre: z.string(), costo_bs: z.number(), descripcion: z.string() });
@@ -84,6 +127,9 @@ export const ItemPedidoSchema = z.object({
   cantidad: z.number(),
   precio_unitario_bs: z.number(),
   subtotal_bs: z.number(),
+  precio_lista_bs: z.number().optional(),
+  descuento_bs: z.number().optional(),
+  oferta: OfertaAplicadaLineaSchema.nullable().optional(),
 });
 
 export const PedidoEstadoSchema = z.enum(["creado", "confirmado", "completado", "cancelado"]);
@@ -110,6 +156,7 @@ export const PedidoSchema = z.object({
   zona: z.string().nullable(),
   items: z.array(ItemPedidoSchema),
   subtotal_bs: z.number(),
+  descuento_bs: z.number().optional(),
   envio_bs: z.number(),
   total_bs: z.number(),
   creado: z.string(),
@@ -140,6 +187,8 @@ export const EstadoDePedidoSchema = z.object({
       cantidad: z.number(),
       precio_unitario_bs: z.number().optional(),
       subtotal_bs: z.number().optional(),
+      descuento_bs: z.number().optional(),
+      oferta_nombre: z.string().nullable().optional(),
     }),
   ),
   /** Suma de las líneas (sin envío). */
@@ -350,6 +399,12 @@ export const MotivoCancelacionFallidaSchema = z.enum(["no_existe", "ya_cancelado
 // ---------- Tipos ----------
 
 export type MetodoPago = z.infer<typeof MetodoPagoSchema>;
+export type TipoOfertaContrato = z.infer<typeof TipoOfertaSchema>;
+export type AlcanceOfertaContrato = z.infer<typeof AlcanceOfertaSchema>;
+export type OfertaResumen = z.infer<typeof OfertaResumenSchema>;
+export type OfertaEnProducto = z.infer<typeof OfertaEnProductoSchema>;
+export type OfertaAplicadaLinea = z.infer<typeof OfertaAplicadaLineaSchema>;
+export type OfertaPublica = z.infer<typeof OfertaPublicaSchema>;
 export type Ubicacion = z.infer<typeof UbicacionSchema>;
 export type Negocio = z.infer<typeof NegocioSchema>;
 export type Producto = z.infer<typeof ProductoSchema>;
@@ -423,8 +478,28 @@ export type ResultadoModificacion =
 
 /** Resultado de cotizar. En delivery (`envioPorCotizar: true`) el total son solo los productos: el envío se cotiza después del pago. */
 export type Cotizacion =
-  | { ok: true; subtotal_bs: number; envio_bs: number; total_bs: number; zona: string | null; moneda: string; envioPorCotizar: false }
-  | { ok: true; subtotal_bs: number; envio_bs: null; total_bs: number; zona: null; moneda: string; envioPorCotizar: true }
+  | {
+      ok: true;
+      subtotal_bs: number;
+      descuento_bs?: number;
+      lineas?: ItemPedido[];
+      envio_bs: number;
+      total_bs: number;
+      zona: string | null;
+      moneda: string;
+      envioPorCotizar: false;
+    }
+  | {
+      ok: true;
+      subtotal_bs: number;
+      descuento_bs?: number;
+      lineas?: ItemPedido[];
+      envio_bs: null;
+      total_bs: number;
+      zona: null;
+      moneda: string;
+      envioPorCotizar: true;
+    }
   | { ok: false; errores: string[] };
 
 export type EntradaRegistrarDatosDelivery = z.infer<typeof EntradaRegistrarDatosDeliverySchema>;

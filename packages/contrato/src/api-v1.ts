@@ -14,7 +14,9 @@ import {
   EntradaSolicitarDevolucionSchema,
   EstadoDePedidoSchema,
   HallazgoPoliticaSchema,
+  ItemPedidoSchema,
   MetodoPagoSchema,
+  OfertaPublicaSchema,
   PedidoSchema,
   ProductoSchema,
   TipoEntregaSchema,
@@ -59,6 +61,9 @@ export const CodigoErrorApiArmSchema = z.enum([
   "sin_datos",
   "sin_cotizacion",
   "no_cotizada",
+  "no_es_delivery",
+  "ya_pedido",
+  "requiere_persona",
   "items_invalidos",
   "cantidad_excedida",
   // Cotización comercial del carrito (ARM #5). Distintos de `sin_cotizacion`/`no_cotizada`, que son del delivery.
@@ -104,7 +109,8 @@ export const EntradaCrearPedidoV1Schema = EntradaCrearPedidoSchema.extend({
 });
 
 // ---------- Cotización comercial versionada (ARM #5) ----------
-// Operaciones nuevas: `cotizarCarrito` no cambia porque el agente desplegado rechaza campos desconocidos.
+// En `cotizarCarrito` los campos de ofertas (`descuento_bs`, `lineas`) son opcionales (D12):
+// desplegar el agente primero para que los acepte con `extra="forbid"`.
 
 const ResourceIdV1Schema = z.string().trim().min(1).max(200);
 const QuoteIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -170,6 +176,8 @@ export const SalidaCotizarCarritoSchema = z.union([
   z.object({
     ok: z.literal(true),
     subtotal_bs: z.number(),
+    descuento_bs: z.number().optional(),
+    lineas: z.array(ItemPedidoSchema).optional(),
     envio_bs: z.number(),
     total_bs: z.number(),
     zona: z.string().nullable(),
@@ -179,6 +187,8 @@ export const SalidaCotizarCarritoSchema = z.union([
   z.object({
     ok: z.literal(true),
     subtotal_bs: z.number(),
+    descuento_bs: z.number().optional(),
+    lineas: z.array(ItemPedidoSchema).optional(),
     envio_bs: z.null(),
     total_bs: z.number(),
     zona: z.null(),
@@ -186,6 +196,43 @@ export const SalidaCotizarCarritoSchema = z.union([
     envioPorCotizar: z.literal(true),
   }),
 ]);
+
+export const EntradaPasarARecojoSchema = z.object({
+  resourceId: z.string().min(1).max(200),
+  pedidoCodigo: z.string().trim().max(30).nullable().optional(),
+});
+
+export const SalidaPasarARecojoSchema = z.object({
+  ok: z.literal(true),
+  pedidoCodigo: z.string(),
+  tipoEntrega: z.literal("recojo"),
+});
+
+export const EntradaAvisarConversacionSchema = z.object({
+  conversacionId: z.string().trim().min(1).max(120),
+  resourceId: z.string().trim().min(1).max(200),
+  nombre: z.string().trim().max(120).nullable().optional(),
+  estado: z.enum(["agente", "pide_persona", "tomada"]),
+  tomadaPor: z.string().trim().max(120).nullable().optional(),
+  ultimoAutor: z.enum(["cliente", "agente", "persona", "sistema"]),
+  vistaPrevia: z.string().max(120),
+  ultimoEn: z.string(),
+  pidePersona: z.boolean().optional(),
+  motivo: z.string().trim().max(200).nullable().optional(),
+});
+
+export const SalidaAvisarConversacionSchema = z.object({
+  ok: z.literal(true),
+});
+
+export const EntradaConsultarOfertasSchema = z.object({
+  texto: z.string().trim().max(200).optional(),
+  productoIds: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+});
+
+export const SalidaConsultarOfertasSchema = z.object({
+  ofertas: z.array(OfertaPublicaSchema),
+});
 
 export const SalidaCrearPedidoSchema = PedidoSchema;
 
@@ -350,10 +397,20 @@ export const OPERACIONES_API_V1 = {
     entrada: EntradaElegirPagoEnvioSchema,
     salida: SalidaElegirPagoEnvioSchema,
   },
+  pasarARecojo: {
+    escritura: true,
+    entrada: EntradaPasarARecojoSchema,
+    salida: SalidaPasarARecojoSchema,
+  },
   consultarPoliticas: {
     escritura: false,
     entrada: EntradaConsultarPoliticasSchema,
     salida: SalidaConsultarPoliticasSchema,
+  },
+  consultarOfertas: {
+    escritura: false,
+    entrada: EntradaConsultarOfertasSchema,
+    salida: SalidaConsultarOfertasSchema,
   },
   informacionNegocio: {
     escritura: false,
@@ -364,6 +421,11 @@ export const OPERACIONES_API_V1 = {
     escritura: true,
     entrada: EntradaPedirPersonaSchema,
     salida: SalidaPedirPersonaSchema,
+  },
+  avisarConversacion: {
+    escritura: true,
+    entrada: EntradaAvisarConversacionSchema,
+    salida: SalidaAvisarConversacionSchema,
   },
 } as const;
 

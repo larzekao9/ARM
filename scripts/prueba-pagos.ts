@@ -2,6 +2,7 @@
 // Tenant propio "demo-pagos" (copia de la demo): no toca tus datos.
 import { ContextoTurno as RequestContext, crearPedido } from "./_pedido";
 import { and, eq } from "drizzle-orm";
+import { resumenValidacionComprobante } from "../arm/src/controllers/consultas";
 import { db, pool, schema } from "../arm/src/models/db";
 import { sembrar } from "../arm/src/models/db/seed";
 import { guardarImagenPrivada, leerImagenPrivada, ImagenInvalida } from "../arm/src/models/almacen";
@@ -115,6 +116,29 @@ async function main() {
     try { await intento(); } catch (e) { if (e instanceof ImagenInvalida) bad++; }
   }
   ok(bad === 4, "se rechaza: archivo que no es imagen, imagen de 9 MB, ruta con ../ y tenantId malicioso");
+
+  // ---- C3: validaciones visibles y confirmación extra en la vista ----
+  const revOk = resumenValidacionComprobante({
+    validaciones: { legible: true, monto_ok: true, destinatario_ok: true, operacion_nueva: true, fecha_ok: true },
+    montoBs: 38,
+    nroOperacion: "OP-1001",
+    destinatario: "Casa Electro",
+    fechaOperacion: "2026-12-21",
+    extraido: { montoBs: 38 },
+  });
+  ok(revOk.todoOk && revOk.chequeos.length === 5 && revOk.confirmarAprobacion === undefined, "C3: comprobante sin alertas no pide confirmación extra");
+
+  const revFail = resumenValidacionComprobante({
+    validaciones: { legible: true, monto_ok: false, destinatario_ok: true, operacion_nueva: false, fecha_ok: true },
+    montoBs: 10,
+    nroOperacion: "OP-1001",
+  });
+  ok(
+    !revFail.todoOk &&
+      Boolean(revFail.confirmarAprobacion?.includes("Monto distinto")) &&
+      Boolean(revFail.confirmarAprobacion?.includes("Operación repetida")),
+    "C3: comprobante con alertas devuelve los chequeos y confirmación extra con los motivos",
+  );
 }
 
 main()

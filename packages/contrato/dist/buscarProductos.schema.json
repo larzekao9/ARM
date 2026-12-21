@@ -86,6 +86,65 @@
                   "type": "null"
                 }
               ]
+            },
+            "oferta": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "nombre": {
+                      "type": "string"
+                    },
+                    "tipo": {
+                      "type": "string",
+                      "enum": [
+                        "porcentaje",
+                        "monto",
+                        "precio_especial",
+                        "lleva_paga"
+                      ]
+                    },
+                    "etiqueta": {
+                      "type": "string"
+                    },
+                    "desde_unidades": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "termina": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "precio_oferta_bs": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "nombre",
+                    "tipo",
+                    "etiqueta",
+                    "desde_unidades",
+                    "termina",
+                    "precio_oferta_bs"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -142,6 +201,9 @@
           "sin_datos",
           "sin_cotizacion",
           "no_cotizada",
+          "no_es_delivery",
+          "ya_pedido",
+          "requiere_persona",
           "items_invalidos",
           "cantidad_excedida",
           "cotizacion_invalida",

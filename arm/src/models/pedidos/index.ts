@@ -64,6 +64,7 @@ export {
   deliveryDeCliente,
   registrarDatosDelivery,
   cotizarEnvioDePedido,
+  pasarARecojo,
   elegirPagoEnvio,
   abrirTareaPedirDelivery,
   marcarDeliveryPedido,
@@ -74,6 +75,7 @@ export {
   type DatosDelivery,
   type ResultadoDatosDelivery,
   type ResultadoCotizacionEnvio,
+  type ResultadoPasarARecojo,
   type ResultadoPagoEnvio,
   type ResultadoPedirDelivery,
 } from "./cotizaciones";
