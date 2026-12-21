@@ -46,3 +46,24 @@ export {
   type MotivoErrorFotoLote,
   type ResultadoFotosLote,
 } from "./extra";
+
+export {
+  POR_PAGINA_TIENDA,
+  categoriasPublicas,
+  enlacesPublicosDeProductos,
+  fotoPublicaRegistrada,
+  negocioPorSlug,
+  productoPublico,
+  productosPublicos,
+  slugUrlCategoria,
+  urlPublicaTienda,
+  validarUrlPublicaProduccion,
+  verificarUrlPublicaAlArrancar,
+  type CategoriaPublica,
+  type EnlacesPublicosProducto,
+  type NegocioPublico,
+  type ProductoPublico,
+  type ProductoPublicoResumen,
+  type ResultadoSlug,
+} from "./publico";
+

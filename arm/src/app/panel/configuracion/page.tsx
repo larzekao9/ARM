@@ -3,8 +3,10 @@ import { redirect } from "next/navigation";
 import { leerConfiguracion } from "@/models/negocio";
 import { listarFuentes } from "@/models/conocimiento";
 import { horarioVacio } from "@/models/configuracion";
+import { fotosDeProductos, urlPublicaTienda } from "@/models/catalogo";
+import { productosActivosCatalogo } from "@/controllers/consultas";
 import { eliminarPolitica, publicarPolitica } from "../../../controllers/configuracion";
-import { FormEditarPolitica, FormEntrega, FormHorario, FormNegocio, FormPagos, FormPolitica, FormUbicacion } from "../../../views/panel/configuracion";
+import { FormEditarPolitica, FormEntrega, FormHorario, FormNegocio, FormPagos, FormPolitica, FormTienda, FormUbicacion } from "../../../views/panel/configuracion";
 import { BotonSubmit } from "../../../views/panel/controles";
 import { MarcoPanel, sesionConPermiso } from "../../../views/panel/ui";
 
@@ -32,7 +34,13 @@ async function Contenido() {
   const s = await sesionConPermiso("config");
   const c = await leerConfiguracion(s.tenantId);
   if (!c) redirect("/panel/login");
-  const politicas = await listarFuentes(s.tenantId);
+  const [politicas, productos] = await Promise.all([
+    listarFuentes(s.tenantId),
+    productosActivosCatalogo(s.tenantId),
+  ]);
+  const fotos = await fotosDeProductos(s.tenantId, productos.map((p) => p.id));
+  const visiblesSinFoto = productos.filter((p) => p.visibleClientes && (fotos.get(p.id)?.length ?? 0) === 0).length;
+  const urlBase = urlPublicaTienda("x")?.replace(/\/tienda\/x$/, "") ?? null;
 
   return (
     <MarcoPanel activa="configuracion" sesion={s} titulo="Configuración" subtitulo="Los datos que el agente de WhatsApp lee de su negocio.">
@@ -87,6 +95,16 @@ async function Contenido() {
             </ul>
           )}
           <FormPolitica />
+        </Bloque>
+
+        <Bloque titulo="Tienda web" ayuda="Página pública de catálogo para compartir por WhatsApp. Solo para mirar: los pedidos siguen en el chat.">
+          <FormTienda
+            activa={c.tienda.activa}
+            slug={c.tienda.slug}
+            whatsapp={c.tienda.whatsapp}
+            urlBase={urlBase}
+            visiblesSinFoto={visiblesSinFoto}
+          />
         </Bloque>
       </div>
     </MarcoPanel>

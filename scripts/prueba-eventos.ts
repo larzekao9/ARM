@@ -12,6 +12,7 @@ import { crearTareaAtencionCliente, marcarAtencionAtendida, marcarAtencionTomada
 import { crearNegocioYCuenta } from "../arm/src/models/cuentas";
 import { db, schema } from "../arm/src/models/db";
 import { altaProducto } from "../arm/src/casos-de-uso/alta-producto";
+import { guardarTiendaNegocio } from "../arm/src/models/negocio";
 import { aprobarComprobante, registrarComprobante, rechazarComprobante } from "../arm/src/models/pagos";
 import {
   aprobarDevolucion,
@@ -273,6 +274,20 @@ async function main() {
     const envC = await crearPedidoDe(T, { resourceId: "wa:+59170000026", tipoEntrega: "recojo", zona: null, items: [{ productoId: "MART-01", cantidad: 1 }] });
     await cancelarPedido(T, { codigo: envC.codigo, resourceId: "wa:+59170000026", motivo: "Ya no lo quiero", usuario: "cliente" });
     ok(!(await delTipo("pedido_cancelado", envC.codigo)), "si cancela el cliente no se le avisa dos veces");
+
+    console.log("10) Tienda web: tienda_actualizada al encender, cambiar slug y apagar (no sin cambios)");
+    const contarTienda = async () => (await listarEventos(T, { limite: 200 })).filter((e) => e.tipo === "tienda_actualizada");
+    const slugEv1 = `ev-tienda-${suf}`;
+    const slugEv2 = `ev-tienda-2-${suf}`;
+    ok((await guardarTiendaNegocio(T, { activa: true, slug: slugEv1, whatsapp: "59171234567" }, "dueno")).ok, "enciende tienda emite evento");
+    const trasEncender = await contarTienda();
+    ok(trasEncender.length === 1 && !JSON.stringify(trasEncender[0].datos).includes(slugEv1), "tienda_actualizada se emite al encender sin incluir el slug en datos");
+    ok((await guardarTiendaNegocio(T, { activa: true, slug: slugEv1, whatsapp: "59179999999" }, "dueno")).ok, "guarda sin cambiar activa ni slug");
+    ok((await contarTienda()).length === 1, "no emite tienda_actualizada si no cambian activa ni slug");
+    ok((await guardarTiendaNegocio(T, { activa: true, slug: slugEv2, whatsapp: "59179999999" }, "dueno")).ok, "cambia slug emite evento");
+    ok((await contarTienda()).length === 2, "emite tienda_actualizada al cambiar slug");
+    ok((await guardarTiendaNegocio(T, { activa: false, slug: slugEv2, whatsapp: "59179999999" }, "dueno")).ok, "apaga tienda emite evento");
+    ok((await contarTienda()).length === 3, "emite tienda_actualizada al apagar");
   } finally {
     servidor.close();
     await db.delete(schema.eventosSalida).where(eq(schema.eventosSalida.tenantId, T));

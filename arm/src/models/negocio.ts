@@ -2,7 +2,9 @@ import { asc, eq } from "drizzle-orm";
 import { db, schema } from "./db";
 import { plantillaDe } from "@nova/comun/rubros";
 import { guardarImagenPrivada, ImagenInvalida, leerImagenPrivada } from "./almacen";
+import { urlPublicaTienda } from "./catalogo";
 import { armarPagos, armarUbicacion, horarioATexto, limpiarTexto, validarHorario, type Horario } from "./configuracion";
+import { emitirEvento } from "./eventos-salida";
 
 import type { Negocio, Ubicacion } from "@nova/contrato";
 export type { MetodoPago, Negocio, Ubicacion } from "@nova/contrato";
@@ -35,7 +37,7 @@ export async function leerQrPago(tenantId: string): Promise<{ mime: string; base
   const qr = (fila?.config as { cuenta_qr?: CuentaQr | null } | undefined)?.cuenta_qr;
   if (!qr || !qrVigente(qr)) return null;
   try {
-    return { mime: qr.imagenMime ?? "image/png", base64: leerImagenPrivada(qr.imagenRef!).toString("base64") };
+    return { mime: qr.imagenMime ?? "image/png", base64: (await leerImagenPrivada(qr.imagenRef!)).toString("base64") };
   } catch {
     return null;
   }
@@ -49,12 +51,22 @@ function conCiudadYPais(direccion: string, negocio: { ciudad?: string; pais?: st
   return [direccion, ...extras].join(", ");
 }
 
+export async function leerSlugTiendaActiva(tenantId: string): Promise<string | null> {
+  const [fila] = await db
+    .select({ tiendaActiva: schema.negocios.tiendaActiva, tiendaSlug: schema.negocios.tiendaSlug })
+    .from(schema.negocios)
+    .where(eq(schema.negocios.tenantId, tenantId));
+  return fila?.tiendaActiva && fila.tiendaSlug ? fila.tiendaSlug : null;
+}
+
 export async function cargarInformacionNegocio(tenantId: string) {
   const [fila] = await db
     .select({
       nombre: schema.negocios.nombre,
       recojoDireccion: schema.negocios.recojoDireccion,
       recojoHorario: schema.negocios.recojoHorario,
+      tiendaSlug: schema.negocios.tiendaSlug,
+      tiendaActiva: schema.negocios.tiendaActiva,
     })
     .from(schema.negocios)
     .where(eq(schema.negocios.tenantId, tenantId));
@@ -78,6 +90,7 @@ export async function cargarInformacionNegocio(tenantId: string) {
     recojoHorario: fila.recojoHorario ?? "",
     metodosPago: negocio.metodos_pago ?? [],
     qr,
+    enlaceTienda: fila.tiendaActiva && fila.tiendaSlug ? urlPublicaTienda(fila.tiendaSlug) : null,
   };
 }
 
@@ -115,6 +128,12 @@ export async function leerConfiguracion(tenantId: string) {
       vigenteHasta: cuenta?.vigenteHasta ?? null,
     },
     delivery: config.entrega?.delivery !== false,
+    tienda: {
+      activa: fila.tiendaActiva,
+      slug: fila.tiendaSlug ?? "",
+      whatsapp: String(config.tienda?.whatsapp ?? ""),
+      url: fila.tiendaSlug ? urlPublicaTienda(fila.tiendaSlug) : null,
+    },
   };
 }
 
@@ -192,7 +211,7 @@ export async function guardarPagosNegocio(
       if (!d.confirmaVigencia) return { ok: false, error: "Confirme que el QR que sube no vence durante al menos 1 año." };
       if (d.imagenQr.length > MAX_BYTES_QR) return { ok: false, error: "La imagen del QR supera 3 MB." };
       try {
-        const g = guardarImagenPrivada(tenantId, d.imagenQr);
+        const g = await guardarImagenPrivada(tenantId, d.imagenQr);
         const hasta = new Date(Date.now() + DIAS_VIGENCIA_QR * 86_400_000).toISOString().slice(0, 10);
         cuentaQr = { ...cuentaQr, imagenRef: g.ref, imagenMime: g.mime, vigenteHasta: hasta };
       } catch (err) {
@@ -213,4 +232,117 @@ export async function guardarPagosNegocio(
 export async function guardarEntregaNegocio(tenantId: string, delivery: boolean, usuario: string): Promise<ResultadoGuardado> {
   await guardar(tenantId, usuario, "entrega", { config: (c) => ({ ...c, entrega: { ...(c.entrega ?? {}), delivery } }) });
   return { ok: true, mensaje: delivery ? "Guardado: recojo en tienda y delivery." : "Guardado: solo recojo en tienda." };
+}
+
+// ---------- Tienda web pública (escritor único de tienda_slug, tienda_activa y tienda_slugs) ----------
+
+const REGEX_SLUG_TIENDA = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
+const SLUGS_RESERVADOS = new Set(["panel", "api", "registro", "tienda", "admin", "login", "static", "_next", "favicon", "www"]);
+
+/** Normaliza el texto del dueño a un slug válido de tienda (`Ferretería Don José` → `ferreteria-don-jose`). */
+export function normalizarSlugTienda(valor: unknown): string {
+  return String(valor ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+export async function guardarTiendaNegocio(
+  tenantId: string,
+  d: { activa: boolean; slug: unknown; whatsapp: unknown },
+  usuario: string,
+): Promise<ResultadoGuardado> {
+  if (!usuario.trim()) throw new Error("Configurar el negocio requiere una persona identificada");
+
+  // 1. Slug
+  const slug = normalizarSlugTienda(d.slug);
+  if (slug && !REGEX_SLUG_TIENDA.test(slug)) {
+    return { ok: false, error: "El nombre del enlace debe tener entre 3 y 40 caracteres (letras, números y guiones)." };
+  }
+  if (!slug && d.activa) {
+    return { ok: false, error: "Indique un nombre de enlace para encender la tienda." };
+  }
+
+  // 2. Palabras reservadas
+  if (slug && SLUGS_RESERVADOS.has(slug)) {
+    return { ok: false, error: "Ese nombre está reservado. Elija otro." };
+  }
+
+  // 4. WhatsApp (solo dígitos, 8–15 dígitos; obligatorio para encender)
+  const whatsapp = String(d.whatsapp ?? "").replace(/\D/g, "");
+  if (whatsapp && (whatsapp.length < 8 || whatsapp.length > 15)) {
+    return { ok: false, error: "El WhatsApp debe tener entre 8 y 15 dígitos (con código de país, ej. 59171234567)." };
+  }
+  if (!whatsapp && d.activa) {
+    return { ok: false, error: "Indique el número de WhatsApp de la tienda para encenderla." };
+  }
+
+  // 3 y guardado en transacción (los slugs antiguos se conservan en tienda_slugs para redirigir)
+  return db.transaction(async (tx) => {
+    const [n] = await tx
+      .select({
+        config: schema.negocios.config,
+        tiendaActiva: schema.negocios.tiendaActiva,
+        tiendaSlug: schema.negocios.tiendaSlug,
+      })
+      .from(schema.negocios)
+      .where(eq(schema.negocios.tenantId, tenantId))
+      .for("update");
+    if (!n) throw new Error(`No existe el negocio "${tenantId}".`);
+
+    if (slug) {
+      const [existente] = await tx
+        .select({ tenantId: schema.tiendaSlugs.tenantId })
+        .from(schema.tiendaSlugs)
+        .where(eq(schema.tiendaSlugs.slug, slug));
+      if (existente && existente.tenantId !== tenantId) {
+        return { ok: false, error: "Ese nombre ya está en uso." };
+      }
+    }
+
+    const config = (n.config ?? {}) as Config;
+    const nuevaConfig: Config = { ...config, tienda: { ...(config.tienda ?? {}), whatsapp } };
+    const nuevoSlug = slug || null;
+    const cambioActiva = n.tiendaActiva !== d.activa;
+    const cambioSlug = (n.tiendaSlug ?? null) !== nuevoSlug;
+
+    await tx
+      .update(schema.negocios)
+      .set({
+        tiendaSlug: nuevoSlug,
+        tiendaActiva: d.activa,
+        config: nuevaConfig,
+      })
+      .where(eq(schema.negocios.tenantId, tenantId));
+
+    if (slug) {
+      await tx.insert(schema.tiendaSlugs).values({ slug, tenantId }).onConflictDoNothing();
+    }
+
+    if (cambioActiva || cambioSlug) {
+      await emitirEvento(tx, tenantId, {
+        tipo: "tienda_actualizada",
+        datos: { cambioActiva, cambioSlug, activa: d.activa },
+      });
+    }
+
+    await tx.insert(schema.auditoria).values({
+      tenantId,
+      quien: usuario,
+      accion: "config_tienda",
+      entidad: "negocio",
+      entidadId: tenantId,
+      detalle: { activa: d.activa, slug: nuevoSlug },
+    });
+
+    return {
+      ok: true,
+      mensaje: d.activa ? "Tienda web encendida y guardada." : "Configuración de tienda web guardada.",
+    };
+  });
 }

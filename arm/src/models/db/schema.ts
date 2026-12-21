@@ -22,25 +22,46 @@ import {
  */
 const dinero = (nombre: string) => numeric(nombre, { precision: 12, scale: 2, mode: "number" });
 
-export const negocios = pgTable("negocios", {
-  tenantId: text("tenant_id").primaryKey(),
-  nombre: text("nombre").notNull(),
-  /** Contenido de negocio.json: horario, métodos de pago, políticas. */
-  config: jsonb("config").notNull(),
-  moneda: text("moneda").notNull().default("Bs"),
-  recojoDireccion: text("recojo_direccion").notNull().default(""),
-  recojoHorario: text("recojo_horario").notNull().default(""),
-  /** `borrador` mientras el dueño configura; `publicado` cuando el dueño lo publica. */
-  estado: text("estado").notNull().default("borrador"),
-  plan: text("plan").notNull().default("prueba"),
-  /** { direccion, link, lat, lng } */
-  ubicacion: jsonb("ubicacion"),
-  /** Semana estructurada: { lunes: [{desde:"08:00",hasta:"18:30"}], ..., domingo: [] } */
-  horario: jsonb("horario"),
-  /** Qué secciones confirmó el dueño: { negocio:true, horario:true, ... } */
-  onboarding: jsonb("onboarding").notNull().default({}),
-  creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
-});
+export const negocios = pgTable(
+  "negocios",
+  {
+    tenantId: text("tenant_id").primaryKey(),
+    nombre: text("nombre").notNull(),
+    /** Contenido de negocio.json: horario, métodos de pago, políticas. */
+    config: jsonb("config").notNull(),
+    moneda: text("moneda").notNull().default("Bs"),
+    recojoDireccion: text("recojo_direccion").notNull().default(""),
+    recojoHorario: text("recojo_horario").notNull().default(""),
+    /** `borrador` mientras el dueño configura; `publicado` cuando el dueño lo publica. */
+    estado: text("estado").notNull().default("borrador"),
+    plan: text("plan").notNull().default("prueba"),
+    /** { direccion, link, lat, lng } */
+    ubicacion: jsonb("ubicacion"),
+    /** Semana estructurada: { lunes: [{desde:"08:00",hasta:"18:30"}], ..., domingo: [] } */
+    horario: jsonb("horario"),
+    /** Qué secciones confirmó el dueño: { negocio:true, horario:true, ... } */
+    onboarding: jsonb("onboarding").notNull().default({}),
+    /** Slug público elegido por el negocio para /tienda/<slug>. Nulo = nunca se configuró. */
+    tiendaSlug: text("tienda_slug"),
+    tiendaActiva: boolean("tienda_activa").notNull().default(false),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("negocios_tienda_slug").on(t.tiendaSlug).where(sql`${t.tiendaSlug} is not null`),
+    check("negocios_tienda_slug_valido", sql`${t.tiendaSlug} ~ '^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$'`),
+  ],
+);
+
+/** Todos los slugs que tuvo cada negocio (para redirigir enlaces viejos y evitar que otro negocio tome un slug usado). */
+export const tiendaSlugs = pgTable(
+  "tienda_slugs",
+  {
+    slug: text("slug").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => negocios.tenantId, { onDelete: "cascade" }),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("tienda_slugs_tenant").on(t.tenantId)],
+);
 
 /**
  * Tipos de producto (categorías) de cada negocio. `slug` = nombre sin tildes/mayúsculas: evita que «Herramientas» y

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
-  guardarDatosNegocio, guardarEntregaNegocio, guardarHorarioNegocio, guardarPagosNegocio, guardarUbicacionNegocio, type ResultadoGuardado,
+  guardarDatosNegocio, guardarEntregaNegocio, guardarHorarioNegocio, guardarPagosNegocio, guardarTiendaNegocio, guardarUbicacionNegocio, type ResultadoGuardado,
 } from "@/models/negocio";
 import { actualizarFuente, crearFuente, eliminarFuente, publicarFuente } from "@/models/conocimiento";
 import { DIAS, horarioVacio } from "@/models/configuracion";
@@ -68,6 +68,17 @@ export async function guardarPagos(_: unknown, f: FormData): Promise<Resultado> 
 export async function guardarEntrega(_: unknown, f: FormData): Promise<Resultado> {
   const s = await sesionConfig();
   return responder(await guardarEntregaNegocio(s.tenantId, f.get("delivery") === "on", s.usuario));
+}
+
+export async function guardarTienda(_: unknown, f: FormData): Promise<Resultado> {
+  const s = await sesionConfig();
+  return responder(
+    await guardarTiendaNegocio(
+      s.tenantId,
+      { activa: f.get("activa") === "on", slug: f.get("slug"), whatsapp: f.get("whatsapp") },
+      s.usuario,
+    ),
+  );
 }
 
 /** La política queda en BORRADOR: el agente no la usa hasta que el dueño la publica. */

@@ -27,6 +27,7 @@ export const TIPOS_EVENTO = [
   "pedido_cancelado",
   "atencion_tomada",
   "atencion_finalizada",
+  "tienda_actualizada",
 ] as const;
 export type TipoEvento = (typeof TIPOS_EVENTO)[number];
 

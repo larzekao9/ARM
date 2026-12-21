@@ -204,6 +204,13 @@
       "when": 1797545492419,
       "tag": "0028_cotizaciones_carrito",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797812289899,
+      "tag": "0029_tienda_web",
+      "breakpoints": true
     }
   ]
 }

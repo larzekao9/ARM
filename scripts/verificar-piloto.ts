@@ -9,6 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
+import { validarUrlPublicaProduccion } from "../arm/src/models/catalogo";
 
 const conBuild = process.argv.includes("--con-build");
 
@@ -36,6 +37,15 @@ async function main() {
   console.log("━━ 1. Variables de entorno (sin mostrar valores) ━━");
   ok(Boolean(process.env.DATABASE_URL?.trim()), "DATABASE_URL configurada (base del ARM)");
   ok((process.env.PANEL_SECRET?.trim().length ?? 0) >= 32, "PANEL_SECRET configurada (mínimo 32 caracteres)");
+  const urlPub = validarUrlPublicaProduccion();
+  aviso(urlPub.ok, urlPub.ok ? `ARM_URL_PUBLICA válida (${urlPub.base})` : urlPub.motivo);
+  const driverAlmacen = (process.env.ALMACEN_DRIVER ?? "local").trim().toLowerCase();
+  aviso(
+    driverAlmacen === "blob",
+    driverAlmacen === "blob"
+      ? "ALMACEN_DRIVER=blob configurado para almacenamiento persistente en la nube"
+      : "ALMACEN_DRIVER sigue en 'local' (en servidores sin disco persistente como Vercel usar ALMACEN_DRIVER=blob)",
+  );
 
   console.log("\n━━ 2. Higiene de la base del ARM ━━");
   const cuentasPrueba = await db.select({ email: schema.cuentas.email }).from(schema.cuentas).where(eq(schema.cuentas.email, "marta@electrohogar.test"));

@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useState, type ReactNode } from "react";
 import { DIAS, NOMBRE_DIA, type Horario } from "@/models/configuracion";
-import { agregarPolitica, editarPolitica, guardarEntrega, guardarHorario, guardarNegocio, guardarPagos, guardarUbicacion, type Resultado } from "../../controllers/configuracion";
+import { agregarPolitica, editarPolitica, guardarEntrega, guardarHorario, guardarNegocio, guardarPagos, guardarTienda, guardarUbicacion, type Resultado } from "../../controllers/configuracion";
 import { BotonSubmit } from "./controles";
 
 const campo = "w-full rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] focus:border-[#0b5d4b] focus:outline-none";
@@ -148,6 +149,111 @@ export function FormEntrega({ delivery }: { delivery: boolean }) {
       <p className="text-sm">El recojo en tienda está siempre disponible.</p>
       <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="delivery" defaultChecked={delivery} /> También hago delivery</label>
       <p className="text-xs text-[var(--arm-muted)]">El costo del envío se cotiza en cada pedido, después de que el cliente paga.</p>
+    </Formulario>
+  );
+}
+
+function normalizarSlugPreview(v: string): string {
+  return v
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+export function FormTienda(p: { activa: boolean; slug: string; whatsapp: string; urlBase: string | null; visiblesSinFoto: number }) {
+  const [activa, setActiva] = useState(p.activa);
+  const [slugInput, setSlugInput] = useState(p.slug);
+  const [copiado, setCopiado] = useState(false);
+
+  const slugLimpio = normalizarSlugPreview(slugInput);
+  const baseMostrar = p.urlBase ?? "";
+  const urlPreview = slugLimpio ? `${baseMostrar}/tienda/${slugLimpio}` : "";
+  const cambioSlug = Boolean(p.slug && slugLimpio && slugLimpio !== p.slug);
+
+  async function copiarEnlace() {
+    if (!urlPreview) return;
+    try {
+      await navigator.clipboard.writeText(urlPreview);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      /* navegador sin permisos de portapapeles */
+    }
+  }
+
+  return (
+    <Formulario accion={guardarTienda} boton="Guardar tienda web">
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--arm-border)] bg-[#f8faf9] px-3 py-2.5">
+        <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-[#111917]">
+          <input
+            type="checkbox"
+            name="activa"
+            checked={activa}
+            onChange={(e) => setActiva(e.target.checked)}
+            className="size-4 accent-[#0b5d4b]"
+          />
+          <span>{activa ? "Tienda web encendida" : "Tienda web apagada"}</span>
+        </label>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${activa ? "bg-emerald-50 text-emerald-800" : "bg-neutral-200 text-neutral-700"}`}>
+          {activa ? "Pública" : "Oculta"}
+        </span>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className={etiqueta}>Nombre del enlace</span>
+          <input
+            name="slug"
+            value={slugInput}
+            onChange={(e) => setSlugInput(e.target.value)}
+            placeholder="mi-ferreteria"
+            maxLength={60}
+            className={campo}
+          />
+        </label>
+        <label className="block">
+          <span className={etiqueta}>WhatsApp de la tienda (con código de país)</span>
+          <input
+            name="whatsapp"
+            defaultValue={p.whatsapp}
+            inputMode="numeric"
+            placeholder="59171234567"
+            maxLength={20}
+            className={campo}
+          />
+        </label>
+      </div>
+
+      {urlPreview && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--arm-border)] bg-[#f8faf9] px-3 py-2 text-xs">
+          <span className="truncate font-mono text-[#111917]">{urlPreview}</span>
+          <button
+            type="button"
+            onClick={copiarEnlace}
+            className="shrink-0 cursor-pointer rounded-md border border-[var(--arm-border)] bg-white px-2.5 py-1 font-medium text-[#111917] hover:bg-[#eef1ef]"
+          >
+            {copiado ? "Copiado" : "Copiar enlace"}
+          </button>
+        </div>
+      )}
+
+      {cambioSlug && (
+        <p className="text-xs text-[var(--arm-muted)]">Los enlaces anteriores seguirán funcionando.</p>
+      )}
+
+      {p.visiblesSinFoto > 0 && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {p.visiblesSinFoto} {p.visiblesSinFoto === 1 ? "producto visible sin foto" : "productos visibles sin foto"}.{" "}
+          <Link href="/panel/catalogo?sinFoto=1" className="font-medium underline">
+            Ver en Catálogo
+          </Link>
+        </p>
+      )}
     </Formulario>
   );
 }
