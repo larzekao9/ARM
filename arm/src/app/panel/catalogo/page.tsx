@@ -5,10 +5,11 @@ import { hayControlDeStock } from "@/models/datos";
 import { MAX_FOTOS_POR_PRODUCTO, fotosDeProductos } from "@/models/catalogo";
 import { crearProductoPanel, guardarProducto, mostrarAClientes, quitarFotoProductoPanel, subirFotoProductoPanel } from "../../../controllers/panel";
 import { BotonSubmit } from "../../../views/panel/controles";
+import { SubirFotosLote } from "../../../views/panel/fotos-lote";
 import { AvisoBanner, MarcoPanel, bs, sesionConPermiso } from "../../../views/panel/ui";
 
 export const metadata = { title: "Catálogo y precios · ARM" };
-type Props = { searchParams: Promise<{ q?: string; cat?: string; ok?: string; error?: string; pag?: string }> };
+type Props = { searchParams: Promise<{ q?: string; cat?: string; ok?: string; error?: string; pag?: string; sinFoto?: string }> };
 
 export default function Catalogo(props: Props) {
   return (
@@ -25,21 +26,33 @@ const campo =
 
 async function Contenido({ searchParams }: Props) {
   const s = await sesionConPermiso("catalogo");
-  const { q = "", cat = "", ok, error, pag } = await searchParams;
+  const { q = "", cat = "", ok, error, pag, sinFoto } = await searchParams;
+  const soloSinFoto = sinFoto === "1";
   const todos = await productosActivosCatalogo(s.tenantId);
+  const fotos = await fotosDeProductos(s.tenantId, todos.map((p) => p.id));
 
+  const visiblesSinFoto = todos.filter((p) => p.visibleClientes && (fotos.get(p.id)?.length ?? 0) === 0).length;
   const categorias = [...new Set(todos.map((p) => p.categoria))].sort((a, b) => a.localeCompare(b, "es"));
   const palabras = norm(q).split(/\s+/).filter(Boolean);
   const filtrados = todos.filter(
     (p) =>
       (!cat || p.categoria === cat) &&
+      (!soloSinFoto || (p.visibleClientes && (fotos.get(p.id)?.length ?? 0) === 0)) &&
       palabras.every((w) => norm(`${p.id} ${p.nombre} ${p.marca} ${p.categoria}`).includes(w)),
   );
   const pagina = Math.max(1, Math.floor(Number(pag)) || 1);
   const filas = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
-  const fotos = await fotosDeProductos(s.tenantId, filas.map((p) => p.id));
   const urlFoto = (ref: string) => `/api/publico/fotos/${s.tenantId}/${ref.split("/").pop()}`;
-  const volver = `/panel/catalogo?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&pag=${pagina}`;
+  const urlLista = (p: number, sf = soloSinFoto) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (cat) params.set("cat", cat);
+    if (sf) params.set("sinFoto", "1");
+    if (p > 1) params.set("pag", String(p));
+    const qs = params.toString();
+    return `/panel/catalogo${qs ? `?${qs}` : ""}`;
+  };
+  const volver = urlLista(pagina);
 
   return (
     <MarcoPanel
@@ -123,8 +136,22 @@ async function Contenido({ searchParams }: Props) {
         </form>
       </details>
 
+      {/* Subida de fotos en lote */}
+      <details className="rounded-xl border border-[var(--arm-border)] bg-white">
+        <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-[#111917] select-none">
+          <span>Subir fotos en lote por código</span>
+          <span className="tabular-nums text-xs font-normal text-[var(--arm-muted)]">
+            {visiblesSinFoto === 0
+              ? "Todos los productos visibles tienen foto"
+              : `${visiblesSinFoto} ${visiblesSinFoto === 1 ? "producto visible sin foto" : "productos visibles sin foto"}`}
+          </span>
+        </summary>
+        <SubirFotosLote />
+      </details>
+
       {/* Buscador y filtro por categoría */}
       <form method="get" className="flex flex-wrap items-center gap-2">
+        {soloSinFoto && <input type="hidden" name="sinFoto" value="1" />}
         <input
           name="q"
           defaultValue={q}
@@ -150,7 +177,17 @@ async function Contenido({ searchParams }: Props) {
         <button type="submit" className="min-h-10 cursor-pointer rounded-lg bg-[#0b5d4b] px-4 py-2 text-sm font-medium text-white hover:bg-[#084739]">
           Filtrar
         </button>
-        {(q || cat) && (
+        <Link
+          href={urlLista(1, !soloSinFoto)}
+          className={`min-h-10 inline-flex items-center rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+            soloSinFoto
+              ? "bg-amber-100 text-amber-950 ring-1 ring-amber-300"
+              : "border border-[var(--arm-border)] bg-white text-[#2c3834] hover:bg-[#eef1ef]"
+          }`}
+        >
+          {visiblesSinFoto} {visiblesSinFoto === 1 ? "producto visible sin foto" : "productos visibles sin foto"}
+        </Link>
+        {(q || cat || soloSinFoto) && (
           <Link href="/panel/catalogo" className="min-h-10 inline-flex items-center rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[var(--arm-muted)] hover:text-[#111917]">
             Limpiar
           </Link>
@@ -287,7 +324,7 @@ async function Contenido({ searchParams }: Props) {
             {pagina > 1 && (
               <Link
                 className="inline-flex min-h-9 items-center rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-1.5 font-medium hover:bg-[#f2f5f3]"
-                href={`/panel/catalogo?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&pag=${pagina - 1}`}
+                href={urlLista(pagina - 1)}
               >
                 ← Página anterior
               </Link>
@@ -300,7 +337,7 @@ async function Contenido({ searchParams }: Props) {
             {pagina * POR_PAGINA < filtrados.length && (
               <Link
                 className="inline-flex min-h-9 items-center rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-1.5 font-medium hover:bg-[#f2f5f3]"
-                href={`/panel/catalogo?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&pag=${pagina + 1}`}
+                href={urlLista(pagina + 1)}
               >
                 Siguiente página →
               </Link>

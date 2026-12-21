@@ -20,7 +20,7 @@ import {
   registrarReembolso,
 } from "@/models/pedidos";
 import { db, schema } from "@/models/db";
-import { editarProducto, fijarActivo, fijarVisibleClientes, quitarFotoProducto, subirFotoProducto } from "@/models/catalogo";
+import { editarProducto, fijarActivo, fijarVisibleClientes, quitarFotoProducto, subirFotoProducto, subirFotosEnLote, type ResultadoFotosLote } from "@/models/catalogo";
 import { crearProducto } from "@/casos-de-uso/alta-producto";
 import { ajustarStock, fijarStockMinimo } from "@/models/inventario";
 import { aprobarComprobante, rechazarComprobante } from "@/models/pagos";
@@ -360,6 +360,18 @@ export async function subirFotoProductoPanel(productoId: string, datos: FormData
   }
   revalidatePath("/panel/catalogo");
   redirigirConParam(base, "ok", productoId);
+}
+
+export type ResultadoLoteFotosPanel = ResultadoFotosLote;
+
+/** Sube fotos en lote: el nombre del archivo (sin extensión) debe coincidir con el código del producto. */
+export async function subirFotosEnLotePanel(_: unknown, datos: FormData): Promise<ResultadoLoteFotosPanel> {
+  const s = await personaConSesion("catalogo");
+  const archivos = datos.getAll("fotos").filter((f): f is File => f instanceof File);
+  const lista = await Promise.all(archivos.map(async (f) => ({ nombre: f.name, bytes: Buffer.from(await f.arrayBuffer()) })));
+  const r = await subirFotosEnLote(s.tenantId, lista, s.usuario);
+  revalidatePath("/panel/catalogo");
+  return r;
 }
 
 export async function quitarFotoProductoPanel(imagenId: number, datos: FormData) {

@@ -31,8 +31,10 @@ export {
 } from "./productos";
 
 export {
+  MAX_ARCHIVOS_LOTE,
   MAX_FOTOS_POR_PRODUCTO,
   agregarImagenProducto,
+  codigoDesdeNombreArchivo,
   crearVariante,
   eliminarImagenProducto,
   fotosDeProductos,
@@ -40,5 +42,7 @@ export {
   listarVariantes,
   quitarFotoProducto,
   subirFotoProducto,
+  subirFotosEnLote,
+  type MotivoErrorFotoLote,
+  type ResultadoFotosLote,
 } from "./extra";
-

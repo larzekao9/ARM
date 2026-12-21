@@ -1,7 +1,7 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { redondear } from "@nova/contrato";
 import { db, schema } from "../db";
-import { ImagenInvalida, NOMBRE_FOTO, borrarFotoProducto, guardarFotoProducto } from "../almacen";
+import { ImagenInvalida, NOMBRE_FOTO, borrarFotoProducto, esFotoProductoValida, guardarFotoProducto } from "../almacen";
 
 /**
  * VARIANTES (talla, color...) E IMÁGENES DE PRODUCTO.
@@ -74,16 +74,16 @@ export async function listarVariantes(tenantId: string, productoId: string) {
 export async function agregarImagenProducto(
   tenantId: string,
   p: { productoId: string; imagenRef: string; orden?: number; alt?: string | null; usuario: string },
-): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: number } | { ok: false; error: string; motivo: MotivoErrorFotoLote }> {
   if (!p.usuario.trim()) throw new Error("Agregar imagen requiere una persona identificada");
   const ref = p.imagenRef.trim().slice(0, 300);
-  if (!ref || ref.includes("..")) return { ok: false, error: "Referencia de imagen inválida." };
+  if (!ref || ref.includes("..")) return { ok: false, error: "Referencia de imagen inválida.", motivo: "archivo_invalido" };
 
   const [prod] = await db
     .select({ id: schema.productos.id })
     .from(schema.productos)
     .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, p.productoId)));
-  if (!prod) return { ok: false, error: "No existe ese producto." };
+  if (!prod) return { ok: false, error: "No existe ese producto.", motivo: "producto_no_existe" };
 
   const [img] = await db
     .insert(schema.imagenesProducto)
@@ -123,6 +123,63 @@ export async function eliminarImagenProducto(tenantId: string, imagenId: number)
 }
 
 export const MAX_FOTOS_POR_PRODUCTO = 6;
+export const MAX_ARCHIVOS_LOTE = 50;
+
+export type MotivoErrorFotoLote = "producto_no_existe" | "limite_fotos" | "archivo_invalido";
+export type ResultadoFotosLote = { ok: true; subidas: number; errores: Array<{ archivo: string; motivo: MotivoErrorFotoLote }> };
+
+const CODIGO_DESDE_ARCHIVO = /^[A-Za-z0-9_-]{1,40}$/;
+
+/** Extrae el código de producto desde el nombre del archivo (sin extensión, en mayúsculas y recortado). Si trae espacios o símbolos extra, devuelve null (no adivina). */
+export function codigoDesdeNombreArchivo(nombre: string): string | null {
+  const base = (nombre.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, "").trim().toUpperCase();
+  return CODIGO_DESDE_ARCHIVO.test(base) ? base : null;
+}
+
+/** Sube un lote de fotos asociando cada archivo por su nombre al código del producto del negocio. Máx. 50 archivos por envío. */
+export async function subirFotosEnLote(
+  tenantId: string,
+  archivos: Array<{ nombre: string; bytes: Buffer }>,
+  usuario: string,
+): Promise<ResultadoFotosLote> {
+  if (!usuario.trim()) throw new Error("Subir fotos requiere una persona identificada");
+  const lote = archivos.slice(0, MAX_ARCHIVOS_LOTE);
+  const errores: Array<{ archivo: string; motivo: MotivoErrorFotoLote }> = [];
+  for (const extra of archivos.slice(MAX_ARCHIVOS_LOTE)) {
+    errores.push({ archivo: extra.nombre, motivo: "limite_fotos" });
+  }
+
+  const candidatos = [...new Set(lote.map((f) => codigoDesdeNombreArchivo(f.nombre)).filter((c): c is string => !!c))];
+  const idRealPorCodigo = new Map<string, string>();
+  if (candidatos.length > 0) {
+    const filas = await db
+      .select({ id: schema.productos.id })
+      .from(schema.productos)
+      .where(and(eq(schema.productos.tenantId, tenantId), inArray(sql`upper(${schema.productos.id})`, candidatos)));
+    for (const fila of filas) idRealPorCodigo.set(fila.id.toUpperCase(), fila.id);
+  }
+
+  let subidas = 0;
+  for (const f of lote) {
+    if (!esFotoProductoValida(f.bytes)) {
+      errores.push({ archivo: f.nombre, motivo: "archivo_invalido" });
+      continue;
+    }
+    const codigo = codigoDesdeNombreArchivo(f.nombre);
+    const idReal = codigo ? idRealPorCodigo.get(codigo) : undefined;
+    if (!idReal) {
+      errores.push({ archivo: f.nombre, motivo: "producto_no_existe" });
+      continue;
+    }
+    const r = await subirFotoProducto(tenantId, { productoId: idReal, bytes: f.bytes, alt: null, usuario });
+    if (r.ok) {
+      subidas++;
+    } else {
+      errores.push({ archivo: f.nombre, motivo: r.motivo });
+    }
+  }
+  return { ok: true, subidas, errores };
+}
 
 /** Fotos de varios productos de una vez (para el listado del panel). */
 export async function fotosDeProductos(tenantId: string, productoIds: string[]) {
@@ -144,18 +201,20 @@ export async function fotosDeProductos(tenantId: string, productoIds: string[]) 
 export async function subirFotoProducto(
   tenantId: string,
   p: { productoId: string; bytes: Buffer; alt?: string | null; usuario: string },
-): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: number } | { ok: false; error: string; motivo: MotivoErrorFotoLote }> {
   const existentes = await listarImagenesProducto(tenantId, p.productoId);
-  if (existentes.length >= MAX_FOTOS_POR_PRODUCTO) return { ok: false, error: `Un producto admite hasta ${MAX_FOTOS_POR_PRODUCTO} fotos. Quite una antes de subir otra.` };
+  if (existentes.length >= MAX_FOTOS_POR_PRODUCTO) {
+    return { ok: false, error: `Un producto admite hasta ${MAX_FOTOS_POR_PRODUCTO} fotos. Quite una antes de subir otra.`, motivo: "limite_fotos" };
+  }
   let ref: string;
   try {
-    ref = guardarFotoProducto(tenantId, p.bytes);
+    ref = await guardarFotoProducto(tenantId, p.bytes);
   } catch (e) {
-    if (e instanceof ImagenInvalida) return { ok: false, error: e.message };
+    if (e instanceof ImagenInvalida) return { ok: false, error: e.message, motivo: "archivo_invalido" };
     throw e;
   }
   const r = await agregarImagenProducto(tenantId, { productoId: p.productoId, imagenRef: ref, orden: existentes.length, alt: p.alt, usuario: p.usuario });
-  if (!r.ok) borrarFotoProducto(ref);
+  if (!r.ok) await borrarFotoProducto(ref);
   return r;
 }
 
@@ -168,7 +227,7 @@ export async function quitarFotoProducto(tenantId: string, imagenId: number, usu
     .where(and(eq(schema.imagenesProducto.tenantId, tenantId), eq(schema.imagenesProducto.id, imagenId)));
   if (!img) return false;
   await eliminarImagenProducto(tenantId, imagenId);
-  borrarFotoProducto(img.imagenRef);
+  await borrarFotoProducto(img.imagenRef);
   await db.insert(schema.auditoria).values({ tenantId, quien: usuario, accion: "imagen_producto_eliminada", entidad: "producto", entidadId: img.productoId, detalle: { imagenId } });
   return true;
 }
