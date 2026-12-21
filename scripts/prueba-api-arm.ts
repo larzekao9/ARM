@@ -17,6 +17,7 @@ import { db, schema } from "../arm/src/models/db";
 import { altaProducto } from "../arm/src/casos-de-uso/alta-producto";
 import { crearCredencialApi, hashParametros, limpiarLimiteTasa, revocarCredencialApi } from "../arm/src/models/api-arm";
 import { crearFuente, publicarFuente } from "../arm/src/models/conocimiento";
+import { guardarTiendaNegocio } from "../arm/src/models/negocio";
 import { aprobarComprobante } from "../arm/src/models/pagos";
 import { avanzarEntrega, cotizarEnvioDePedido } from "../arm/src/models/pedidos";
 import { manejarOperacionApiV1 } from "../arm/src/controllers/api-arm";
@@ -446,6 +447,69 @@ async function main() {
         body: {},
       });
       ok(rInfoCruzado.status === 403, "informacionNegocio rechaza acceso cruzado entre negocios (403)");
+
+      // Enlaces de la tienda web (§5): apagada → null; encendida → URL con ARM_URL_PUBLICA y /p/<codigo>
+      ok(infoA.enlaceTienda === null, "con tienda apagada, informacionNegocio.enlaceTienda === null");
+      const rCatApagada = await reqApi("buscarProductos", { tenantId: tenantA, token: credA.clave, body: {} });
+      const catApagada = await rCatApagada.json();
+      ok(
+        rCatApagada.status === 200 &&
+          catApagada.productos.length > 0 &&
+          catApagada.productos.every((p: { enlace?: string | null }) => p.enlace === null),
+        "con tienda apagada, buscarProductos devuelve enlace === null",
+      );
+      ok(
+        catApagada.productos.every(
+          (p: { enlaceCategoria?: string | null; foto?: string | null }) => p.enlaceCategoria === null && p.foto === null,
+        ),
+        "con tienda apagada, buscarProductos devuelve enlaceCategoria === null y foto === null",
+      );
+
+      const prevUrlPublica = process.env.ARM_URL_PUBLICA;
+      process.env.ARM_URL_PUBLICA = "https://arm.ejemplo.test";
+      try {
+        const slugPrueba = `ferreteria-api-${suf}`;
+        const gTienda = await guardarTiendaNegocio(tenantA, { activa: true, slug: slugPrueba, whatsapp: "59171234567" }, "dueno@a");
+        ok(gTienda.ok, "enciende tienda web para negocio A");
+
+        const rInfoOn = await reqApi("informacionNegocio", { tenantId: tenantA, token: credA.clave, body: {} });
+        const infoOn = await rInfoOn.json();
+        ok(
+          rInfoOn.status === 200 && infoOn.enlaceTienda === `https://arm.ejemplo.test/tienda/${slugPrueba}`,
+          "con tienda encendida, informacionNegocio.enlaceTienda usa ARM_URL_PUBLICA",
+        );
+
+        const rCatOn = await reqApi("buscarProductos", { tenantId: tenantA, token: credA.clave, body: {} });
+        const catOn = await rCatOn.json();
+        ok(
+          rCatOn.status === 200 &&
+            catOn.productos.length > 0 &&
+            catOn.productos.every(
+              (p: { id: string; enlace?: string | null }) =>
+                typeof p.enlace === "string" &&
+                p.enlace.startsWith("https://arm.ejemplo.test/tienda/") &&
+                p.enlace.endsWith(`/p/${encodeURIComponent(p.id)}`),
+            ),
+          "con tienda encendida, buscarProductos devuelve enlace que empieza por ARM_URL_PUBLICA y termina en /p/<codigo>",
+        );
+        const base = `https://arm.ejemplo.test/tienda/${slugPrueba}`;
+        ok(
+          catOn.productos.every(
+            (p: { enlaceCategoria?: string | null }) =>
+              typeof p.enlaceCategoria === "string" && p.enlaceCategoria.startsWith(`${base}/c/`),
+          ),
+          "con tienda encendida, cada producto trae enlaceCategoria a /c/<categoria> de su tienda",
+        );
+        ok(
+          catOn.productos.every(
+            (p: { foto?: string | null }) => p.foto === null || (typeof p.foto === "string" && p.foto.startsWith(`${base}/foto/`)),
+          ),
+          "con tienda encendida, foto es null o una URL pública /foto/<archivo> de su tienda",
+        );
+      } finally {
+        if (prevUrlPublica === undefined) delete process.env.ARM_URL_PUBLICA;
+        else process.env.ARM_URL_PUBLICA = prevUrlPublica;
+      }
 
       // Pedir persona (`atencion_cliente`)
       const rPers = await reqApi("pedirPersona", {

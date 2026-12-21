@@ -85,6 +85,17 @@
             "type": "null"
           }
         ]
+      },
+      "enlaceTienda": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uri"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [

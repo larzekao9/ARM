@@ -277,6 +277,8 @@ export const SalidaInformacionNegocioSchema = z.object({
   recojoHorario: z.string(),
   metodosPago: z.array(MetodoPagoSchema),
   qr: QrPagoApiV1Schema.nullable(),
+  /** Enlace público a la portada de la tienda (null si está apagada o sin ARM_URL_PUBLICA). */
+  enlaceTienda: z.string().url().nullable().optional(),
 });
 
 export const SalidaPedirPersonaSchema = z.object({

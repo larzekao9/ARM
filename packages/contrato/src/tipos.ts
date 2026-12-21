@@ -59,6 +59,12 @@ export const ProductoSchema = z.object({
   precio_mayoreo_desde_unidades: z.number(),
   /** Atributos del rubro (medida, talla...). Vacío si el negocio no los usa. */
   atributos: z.record(z.string(), z.string()),
+  /** Enlace público a la ficha del producto (null si la tienda está apagada o sin ARM_URL_PUBLICA). */
+  enlace: z.string().url().nullable().optional(),
+  /** Enlace público a la página de su categoría (mismas condiciones que `enlace`). */
+  enlaceCategoria: z.string().url().nullable().optional(),
+  /** URL pública de su primera foto (null si no tiene foto o la tienda está apagada). */
+  foto: z.string().url().nullable().optional(),
 });
 
 export const ZonaSchema = z.object({ id: z.string(), nombre: z.string(), costo_bs: z.number(), descripcion: z.string() });

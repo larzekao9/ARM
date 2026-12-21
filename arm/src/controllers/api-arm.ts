@@ -18,9 +18,10 @@ import {
   registrarAuditoriaApi,
 } from "@/models/api-arm";
 import { transaccionApi } from "@/models/db";
+import { enlacesPublicosDeProductos } from "@/models/catalogo";
 import { buscarConocimiento } from "@/models/conocimiento";
 import { leerCatalogo } from "@/models/datos";
-import { cargarInformacionNegocio } from "@/models/negocio";
+import { cargarInformacionNegocio, leerSlugTiendaActiva } from "@/models/negocio";
 import { registrarComprobante } from "@/models/pagos";
 import {
   cancelarPedido,
@@ -123,8 +124,18 @@ async function ejecutarOperacion(
   switch (operacion) {
     case "buscarProductos": {
       const d = datos as { texto?: string };
-      const catalogo = await leerCatalogo(tenantId, { soloVisibles: true });
-      return { productos: filtrarProductos(catalogo, d.texto) };
+      const [catalogo, slugTienda] = await Promise.all([
+        leerCatalogo(tenantId, { soloVisibles: true }),
+        leerSlugTiendaActiva(tenantId),
+      ]);
+      const filtrados = filtrarProductos(catalogo, d.texto);
+      const enlaces = await enlacesPublicosDeProductos(tenantId, slugTienda, filtrados);
+      return {
+        productos: filtrados.map((p) => ({
+          ...p,
+          ...(enlaces.get(p.id) ?? { enlace: null, enlaceCategoria: null, foto: null }),
+        })),
+      };
     }
 
     case "cotizarCarrito": {
