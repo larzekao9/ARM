@@ -85,14 +85,18 @@ async function Contenido({ searchParams }: Props) {
                   <span className="font-semibold text-[#111917]">{c.nombre || c.resourceId}</span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      c.estado === "pide_persona"
+                      c.motivo?.startsWith("molestia")
+                        ? "bg-rose-100 text-rose-900"
+                        : c.estado === "pide_persona"
                         ? "bg-amber-100 text-amber-900"
                         : c.estado === "tomada"
                           ? "bg-sky-100 text-sky-900"
                           : "bg-neutral-100 text-neutral-700"
                     }`}
                   >
-                    {c.estado === "pide_persona"
+                    {c.motivo?.startsWith("molestia")
+                      ? "Cortada por molestar"
+                      : c.estado === "pide_persona"
                       ? "Pide persona"
                       : c.estado === "tomada"
                         ? `Tomada${c.tomadaPor ? ` · ${c.tomadaPor}` : ""}`

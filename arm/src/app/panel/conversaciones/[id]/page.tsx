@@ -50,6 +50,7 @@ async function Contenido({ params }: Props) {
               conversacionId={conversacion.id}
               estado={conversacion.estado}
               tomadaPor={conversacion.tomadaPor}
+              motivo={conversacion.motivo}
               ventana24hAbierta={conversacion.ventana24hAbierta}
               mensajes={mensajes}
             />

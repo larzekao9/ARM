@@ -272,6 +272,12 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
                         ? "Los chequeos automáticos coinciden; verifique en su extracto bancario antes de aprobar."
                         : "Hay alertas en la lectura automática: revise la captura con cuidado."}
                     </p>
+                    {!v.operacion_nueva && (
+                      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        Ese número de operación ya se usó en otro comprobante. Si ya está en un pago aprobado, el sistema no deja
+                        aprobar este: recháselo (motivo «operación repetida») y pida al cliente un comprobante nuevo.
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <form action={aprobar.bind(null, c.id)}>
                         <BotonSubmit variante="exito" cargandoTexto="Aprobando…" confirmar={confirmarAprobacion}>

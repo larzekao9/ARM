@@ -40,13 +40,17 @@ export function ConversacionChat({
   tomadaPor,
   ventana24hAbierta,
   mensajes,
+  motivo = null,
 }: {
   conversacionId: string;
   estado: "agente" | "pide_persona" | "tomada";
   tomadaPor: string | null;
+  motivo?: string | null;
   ventana24hAbierta: boolean;
   mensajes: MensajeVista[];
 }) {
+  // El agente cortó la charla por mensajes fuera de tema seguidos; «Devolver» la reabre.
+  const cortada = estado === "pide_persona" && Boolean(motivo?.startsWith("molestia"));
   const [borrador, setBorrador] = useState("");
   const [aviso, setAviso] = useState<ResultadoAccionBandeja>(null);
   const [pendiente, startTransition] = useTransition();
@@ -87,14 +91,18 @@ export function ConversacionChat({
           <span className="font-medium">Estado:</span>
           <span
             className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-              estado === "pide_persona"
+              cortada
+                ? "bg-rose-100 text-rose-900"
+                : estado === "pide_persona"
                 ? "bg-amber-100 text-amber-900"
                 : estado === "tomada"
                   ? "bg-sky-100 text-sky-900"
                   : "bg-emerald-100 text-emerald-900"
             }`}
           >
-            {estado === "pide_persona"
+            {cortada
+              ? "Cortada por molestar · el agente no responde por 24 h"
+              : estado === "pide_persona"
               ? "Pide persona"
               : estado === "tomada"
                 ? `Tomada${tomadaPor ? ` por ${tomadaPor}` : ""}`

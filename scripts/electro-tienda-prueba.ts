@@ -23,7 +23,7 @@ import { MAX_ARCHIVOS_LOTE, subirFotosEnLote } from "../arm/src/models/catalogo"
 export const CUENTA_ELECTRO_TIENDA = { email: "dueno@casaelectro.test", nombre: "Rosa Villarroel", clave: "CasaElectro-2026" };
 const NOMBRE = "Casa Electro Andina";
 const SLUG_TIENDA = "casa-electro-andina";
-const WHATSAPP_TIENDA = "59170000111";
+const WHATSAPP_TIENDA = "59165035771";
 
 type P = Omit<NuevoProducto, "categoria">;
 const CATALOGO: Array<{ categoria: string; productos: P[] }> = [
