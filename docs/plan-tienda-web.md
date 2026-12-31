@@ -14,7 +14,7 @@ WhatsApp ──► agente responde + enlace ──► /tienda/<slug>/p/<codigo> 
 ```
 
 **Fuera de alcance** (no construir): cuenta de cliente, carrito, pago web, pedido creado desde la web, logo/colores del negocio, analítica.
-El pedido y el pago siguen en el chat; el pago lo valida una persona (regla 1 de `CLAUDE.md`).
+El pedido y el pago siguen en el chat; el pago lo valida una persona (regla 1 de `contexto del proyecto`).
 
 ### Orden de trabajo
 

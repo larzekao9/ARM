@@ -43,7 +43,7 @@ Tareas:
 1. En el repo `Agente`: `uv sync`, `uv run pytest`, `uv run ruff check src`, `uv run mypy src`, `scripts/verify_phase0.py`. Registrar qué pasa y qué falla, y corregir lo roto antes de la Fase 2.
 2. Revisar que el repo público no contenga secretos (`.env.example` sin valores, historial de git).
 3. Hacer la lista de huecos: qué funciones del Nova en TypeScript borrado (commit `4423209`) aún no tiene el agente Python (carrito por código, delivery tras el pago, postventa, cancelaciones, guardia de salida, pase a humano). Cada hueco entra como tarea en la Fase 2 o 4, implementada en Python.
-4. Anotar el cambio en `CLAUDE.md` (agente = repo Python, conectado por API).
+4. Anotar el cambio en `contexto del proyecto` (agente = repo Python, conectado por API).
 
 Entregable: informe corto con el estado de las pruebas y la lista de huecos.
 Criterio de cierre: el dueño aprueba D1 y D3–D6 (D2 ya está decidida).
@@ -136,7 +136,7 @@ Tareas:
 3. Despliegue: agente en un servidor siempre encendido; ARM con su Postgres; secretos solo en variables de entorno.
 4. Inferencia: medir con un modelo mayor que el de desarrollo antes de abrir a clientes.
 5. Piloto con un negocio, medición de costo por conversación (tokens + mensajes de WhatsApp).
-6. Actualizar `CLAUDE.md` con la nueva frontera y la decisión.
+6. Actualizar `contexto del proyecto` con la nueva frontera y la decisión.
 
 Criterio de cierre: checklist del piloto (`docs/checklist-piloto-f5.md`) completo.
 

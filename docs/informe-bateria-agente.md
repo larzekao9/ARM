@@ -31,7 +31,7 @@ Ejemplos reales de la corrida:
 En cada mensaje, Claude devuelve unas 20 palabras: una etiqueta de una lista fija (`buscar`, `agregar`, `aconsejar`…).
 Todo lo demás lo hace el programa con reglas: 224 patrones de texto y 211 respuestas fijas.
 La IA nunca ve el catálogo junto con la pregunta, así que no puede pensar «500 − 560 = no le alcanza» ni «media = 1/2».
-Esto se diseñó así porque el modelo local de 8B (Qwen) no sabía usar herramientas (lo dice el CLAUDE.md).
+Esto se diseñó así porque el modelo local de 8B (Qwen) no sabía usar herramientas (lo dice el contexto del proyecto).
 **Con Claude ese motivo ya no existe**, pero la estructura quedó igual.
 
 **2. Los filtros borran las respuestas buenas.**

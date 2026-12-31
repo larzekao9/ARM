@@ -159,7 +159,7 @@ Objetivo: dejar el panel coherente con los módulos.
 - [x] **Pantalla Ventas nueva** ([arm/src/app/panel/ventas/page.tsx](../arm/src/app/panel/ventas/page.tsx) + entrada en la navegación de [ui.tsx](../arm/src/views/panel/ui.tsx)): KPIs (neto, bruto, reembolsado, hoy), formulario para registrar venta de mostrador (con [selector-productos.tsx](../arm/src/views/panel/selector-productos.tsx), método de pago y descuento con motivo), filtros por origen/método/estado, búsqueda y anulación con motivo.
 - [x] **Pantalla Pedidos** ([arm/src/app/panel/pedidos/page.tsx](../arm/src/app/panel/pedidos/page.tsx)): botón y formulario «+ Nuevo pedido» conectado a `crearPedidoManualPanel`.
 - [x] **Presentación sin consultas directas a BD**: se creó [arm/src/controllers/consultas.ts](../arm/src/controllers/consultas.ts) y se migraron los 7 archivos restantes de `app/` y `views/` (`api/panel/qr`, `api/publico/fotos`, `mi-negocio`, `panel`, `panel/catalogo`, `panel/pedidos/[codigo]`, `views/panel/ui.tsx`).
-- [x] **Documentación actualizada**: `CLAUDE.md` y este documento reflejan el estado final de los 4 módulos.
+- [x] **Documentación actualizada**: `contexto del proyecto` y este documento reflejan el estado final de los 4 módulos.
 - [ ] Revisión a mano en el navegador de cada pantalla *(pendiente de recorrido visual del usuario en `npm run dev`)*.
 
 Cierre: `prueba:modulos` en modo estricto (7/7 reglas en verde, 0 fallos, 0 avisos); `npx tsc --noEmit`, `npm run build` (18/18 rutas) y **23/23 suites** de `npm run pruebas` en verde.

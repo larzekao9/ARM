@@ -84,7 +84,7 @@ Son cuatro piezas con una frontera clara: **ARM**, **Nova**, **contrato** y **ba
 
 ## 4. Principios que no cambian
 
-Salen de las reglas del `CLAUDE.md` y se mantienen:
+Salen de las reglas del `contexto del proyecto` y se mantienen:
 
 1. Nova **nunca confirma pagos**. No existe una operación `confirmar_pago` en el contrato.
 2. Precios, totales y envío los calcula **el ARM por código**; Nova solo los comunica.
@@ -314,7 +314,7 @@ nova/                              (raíz del repositorio git)
 ├── scripts/  evals/               Pruebas integradas (importan las dos aplicaciones)
 ├── data/  storage/                Datos de ejemplo y comprobantes (solo los usa el ARM)
 ├── docs/                          Este plan, requerimientos, investigación y casos de uso
-└── CLAUDE.md
+└── contexto del proyecto
 ```
 
 Flecha de dependencias permitida: `nova → contrato ← arm`, y ambos → `comun`. Nunca `nova → arm` ni `arm → nova`. La vigila `npm run prueba:frontera`.
@@ -418,7 +418,7 @@ En este orden de prioridad:
 | 2 | **Dónde vive `canales`** (número → negocio) | En Nova, registrada cuando el ARM da de alta el negocio |
 | 3 | **Monorepo o dos repositorios** | Monorepo con workspaces mientras trabaja una sola persona |
 | 4 | **Variantes en el piloto** | Solo si el piloto vende ropa o electro con muchos colores y tallas |
-| 5 | **Significado de «ARM»** | En el `CLAUDE.md` «ARM» era el sistema del equipo de ventas (vendedores y comisiones), ya descartado. Redefinirlo allí como «el sistema de gestión del negocio, separado de Nova» |
+| 5 | **Significado de «ARM»** | En el `contexto del proyecto` «ARM» era el sistema del equipo de ventas (vendedores y comisiones), ya descartado. Redefinirlo allí como «el sistema de gestión del negocio, separado de Nova» |
 | 6 | **Costo real del transporte** | Guardarlo en `cotizaciones_envio` para calcular margen |
 | 7 | **Funciones con IA del panel del dueño** (leer PDF con IA, chat configurador, asistente de consulta): hoy usan un modelo, pero son del ARM | Para no romper la regla «el ARM no tiene IA conversacional»: dejarlas en un módulo aislado y opcional del ARM con su propia variable de modelo, y valorar moverlas más adelante a Nova como un segundo agente para el dueño que consulte la API del ARM |
 
@@ -431,7 +431,7 @@ En este orden de prioridad:
 | Latencia extra por la llamada HTTP | Medirla en F1; cachear solo `obtener_negocio` |
 | Que la separación se vaya erosionando con el tiempo (un atajo que importa del otro lado) | Comprobación automática de importaciones en `npm run verificar` y las dos pruebas de la sección 3.1 |
 | Dos aplicaciones aumentan el trabajo de operación | Mantener el monorepo y un solo comando `npm run verificar` para todo |
-| El `CLAUDE.md` pide no construir piezas de Fase 2 | Este plan cambia el rumbo: actualizar el `CLAUDE.md` al aprobarlo |
+| El `contexto del proyecto` pide no construir piezas de Fase 2 | Este plan cambia el rumbo: actualizar el `contexto del proyecto` al aprobarlo |
 | Modelo de 8B con variabilidad | Sigue pendiente medir con un modelo mayor antes del piloto (F5) |
 
 ## 16. Qué no cambia con este plan
@@ -445,5 +445,5 @@ En este orden de prioridad:
 
 Si apruebas este plan:
 
-1. Actualizar el `CLAUDE.md` (rumbo nuevo, ARM como sistema separado de Nova, estado).
+1. Actualizar el `contexto del proyecto` (rumbo nuevo, ARM como sistema separado de Nova, estado).
 2. Empezar **F0**: definir el contrato `ArmClient` y mover el acceso a datos detrás de esa interfaz, sin cambiar el comportamiento.
