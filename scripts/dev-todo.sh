@@ -3,7 +3,7 @@
 # Las claves viven en `.env.local` (ARM) y `.env` (agente), nunca en este script.
 set -u
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
-AGENTE_DIR="${AGENTE_DIR:-$RAIZ/../agente}"
+AGENTE_DIR="${AGENTE_DIR:-$RAIZ/../agente-fusion}"
 
 if [ ! -d "$AGENTE_DIR" ]; then
   echo "No encuentro el agente en $AGENTE_DIR (defina AGENTE_DIR)"; exit 1
@@ -25,7 +25,7 @@ done
 echo
 
 echo "▶ Agente → http://localhost:8000"
-(cd "$AGENTE_DIR" && uv run uvicorn nova.main:app --app-dir src --port 8000) 2>&1 | sed -u 's/^/[agente] /' &
+(cd "$AGENTE_DIR" && env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY uv run uvicorn nova.main:app --app-dir src --port 8000) 2>&1 | sed -u 's/^/[agente] /' &
 pids+=($!)
 
 echo "▶ Envío de avisos ARM → agente (cada 3 s)"
