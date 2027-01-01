@@ -1,3 +1,5 @@
+import { PAISES, esMoneda, monedaDe, paisDe } from "@nova/comun/moneda";
+import { datosDePais } from "./cuentas";
 import { asc, eq } from "drizzle-orm";
 import { db, schema } from "./db";
 import { plantillaDe } from "@nova/comun/rubros";
@@ -5,6 +7,7 @@ import { guardarImagenPrivada, ImagenInvalida, leerImagenPrivada } from "./almac
 import { urlPublicaTienda } from "./catalogo";
 import { armarPagos, armarUbicacion, horarioATexto, limpiarTexto, validarHorario, type Horario } from "./configuracion";
 import { emitirEvento } from "./eventos-salida";
+import { existenTablasPlataforma, marcarCambio } from "./plataforma";
 
 import type { Negocio, Ubicacion } from "@nova/contrato";
 export type { MetodoPago, Negocio, Ubicacion } from "@nova/contrato";
@@ -117,6 +120,8 @@ export async function leerConfiguracion(tenantId: string) {
     rubro: String(config.negocio?.rubro ?? ""),
     ciudad: String(config.negocio?.ciudad ?? ""),
     pais: String(config.negocio?.pais ?? ""),
+    paisCodigo: paisDe(config.negocio?.pais_codigo).codigo,
+    moneda: monedaDe(fila.moneda).codigo,
     horario: (fila.horario as Horario | null) ?? null,
     ubicacion: (fila.ubicacion as Ubicacion | null) ?? null,
     pagos: {
@@ -138,8 +143,14 @@ export async function leerConfiguracion(tenantId: string) {
 }
 
 /** Mezcla cambios en `config` con la fila bloqueada y deja constancia en la auditoría. */
-async function guardar(tenantId: string, usuario: string, seccion: string, cambios: { config?: (c: Config) => Config; columnas?: Columnas }) {
+async function guardar(
+  tenantId: string,
+  usuario: string,
+  seccion: string,
+  cambios: { config?: (c: Config) => Config; columnas?: Columnas; sincronizarAgente?: boolean },
+) {
   if (!usuario.trim()) throw new Error("Configurar el negocio requiere una persona identificada");
+  const marcar = cambios.sincronizarAgente ? await existenTablasPlataforma() : false;
   await db.transaction(async (tx) => {
     const [n] = await tx.select({ config: schema.negocios.config }).from(schema.negocios).where(eq(schema.negocios.tenantId, tenantId)).for("update");
     if (!n) throw new Error(`No existe el negocio "${tenantId}".`);
@@ -149,6 +160,7 @@ async function guardar(tenantId: string, usuario: string, seccion: string, cambi
       .set({ ...(cambios.columnas ?? {}), config: cambios.config ? cambios.config(config) : config })
       .where(eq(schema.negocios.tenantId, tenantId));
     await tx.insert(schema.auditoria).values({ tenantId, quien: usuario, accion: `config_${seccion}`, entidad: "negocio", entidadId: tenantId });
+    if (marcar) await marcarCambio(tx, tenantId);
   });
 }
 
@@ -158,13 +170,28 @@ export async function guardarDatosNegocio(tenantId: string, d: { nombre: unknown
   if (nombre.length < 2 || rubro.length < 2) return { ok: false, error: "Indique el nombre y a qué se dedica el negocio." };
   await guardar(tenantId, usuario, "negocio", {
     columnas: { nombre },
+    sincronizarAgente: true,
     config: (c) => ({
       ...c,
-      negocio: { ciudad: "", ...(c.negocio ?? {}), nombre, rubro, moneda: "Bs" },
+      negocio: { ciudad: "", ...(c.negocio ?? {}), nombre, rubro },
       destinatarios_validos: Array.from(new Set([...((c.destinatarios_validos as string[]) ?? []), nombre])).slice(0, 6),
     }),
   });
   return { ok: true, mensaje: "Datos del negocio guardados." };
+}
+
+/** País y moneda. El país fija la hora local y el código de teléfono; la moneda puede ser otra. */
+export async function guardarPaisNegocio(tenantId: string, d: { pais: unknown; moneda: unknown }, usuario: string): Promise<ResultadoGuardado> {
+  const pais = PAISES.find((p) => p.codigo === d.pais);
+  const moneda = String(d.moneda ?? "");
+  if (!pais) return { ok: false, error: "Elija el país del negocio." };
+  if (!esMoneda(moneda)) return { ok: false, error: "Elija la moneda en la que vende." };
+  await guardar(tenantId, usuario, "negocio", {
+    columnas: { moneda },
+    sincronizarAgente: true,
+    config: (c) => ({ ...c, negocio: { ...(c.negocio ?? {}), ...datosDePais(pais.codigo, moneda) } }),
+  });
+  return { ok: true, mensaje: `Listo: vende en ${monedaDe(moneda).nombre.toLowerCase()}, con la hora de ${pais.nombre}.` };
 }
 
 export async function guardarHorarioNegocio(tenantId: string, horario: Horario, usuario: string): Promise<ResultadoGuardado> {
@@ -174,6 +201,7 @@ export async function guardarHorarioNegocio(tenantId: string, horario: Horario, 
   if (!texto) return { ok: false, error: "Indique al menos un día con horario de atención." };
   await guardar(tenantId, usuario, "horario", {
     columnas: { horario, recojoHorario: texto },
+    sincronizarAgente: true,
     config: (c) => ({ ...c, horario_atencion: { ...(c.horario_atencion ?? {}), texto } }),
   });
   return { ok: true, mensaje: `Horario guardado: ${texto}.` };

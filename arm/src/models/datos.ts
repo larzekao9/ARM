@@ -1,3 +1,4 @@
+import { formatearMonto, monedaDe } from "@nova/comun/moneda";
 import { and, asc, eq, getTableColumns } from "drizzle-orm";
 import { db, schema } from "./db";
 
@@ -89,4 +90,19 @@ export async function leerTareasHumanas(tenantId: string, soloAbiertas = false):
     .where(and(...conds))
     .orderBy(asc(schema.tareasHumanas.id));
   return filas.map(aEscalamiento);
+}
+
+/** Moneda y zona horaria del negocio. Sin configurar: bolivianos y La Paz, como siempre. */
+export async function localDelNegocio(tenantId: string, ejecutor: Pick<typeof db, "select"> = db): Promise<{ moneda: string; zona: string }> {
+  const [n] = await ejecutor
+    .select({ moneda: schema.negocios.moneda, config: schema.negocios.config })
+    .from(schema.negocios)
+    .where(eq(schema.negocios.tenantId, tenantId));
+  const zona = (n?.config as { negocio?: { zona_horaria?: unknown } } | null)?.negocio?.zona_horaria;
+  return { moneda: monedaDe(n?.moneda).codigo, zona: typeof zona === "string" && zona ? zona : "America/La_Paz" };
+}
+/** Función que escribe montos en la moneda del negocio. */
+export async function montosDe(tenantId: string, ejecutor: Pick<typeof db, "select"> = db): Promise<(n: number) => string> {
+  const { moneda } = await localDelNegocio(tenantId, ejecutor);
+  return (n) => formatearMonto(n, moneda);
 }

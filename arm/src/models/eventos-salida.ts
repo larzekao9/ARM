@@ -39,7 +39,10 @@ const ESPERA_BASE_MS = 30_000;
 const ESPERA_MAXIMA_MS = 6 * 60 * 60 * 1000;
 const TIEMPO_ENTREGA_MS = 10_000;
 /** Mientras se entrega un evento queda "reservado" este tiempo para que otro proceso no lo envíe a la vez. */
-const RESERVA_ENTREGA_MS = 60_000;
+const RESERVA_ENTREGA_MS = 5 * 60_000;
+/** Tiempo máximo que un evento pendiente puede bloquear a los siguientes del mismo pedido. */
+export const BLOQUEO_MAXIMO_MS = 2 * 60 * 60 * 1000;
+const CONCURRENCIA_NEGOCIOS = 5;
 
 type Tx = Pick<typeof db, "select" | "insert" | "update" | "delete">;
 
@@ -78,8 +81,28 @@ export async function emitirEvento(tx: Tx, tenantId: string, e: EntradaEvento): 
     pedidoCodigo: e.pedidoCodigo ?? null,
     resourceId: e.resourceId ?? null,
     datos: e.datos ?? {},
+    creado: sql`clock_timestamp()`,
   });
   return id;
+}
+
+/** Indica si el negocio tiene destino activo de eventos y el cliente usa WhatsApp (`wa:` o `bsuid:`). */
+export async function avisaAlCliente(tenantId: string, resourceId: string | null | undefined): Promise<boolean> {
+  if (!resourceId?.startsWith("wa:") && !resourceId?.startsWith("bsuid:")) return false;
+  const [destino] = await db
+    .select({ activo: schema.destinosEventosArm.activo })
+    .from(schema.destinosEventosArm)
+    .where(eq(schema.destinosEventosArm.tenantId, tenantId));
+  return Boolean(destino?.activo);
+}
+
+/**
+ * Resuelve el secreto de un destino de eventos: si guarda la palabra `env`,
+ * lee `AGENTE_SECRETO` del entorno; si no, usa el valor guardado (destinos existentes).
+ */
+export function secretoDe(destino: { secreto: string }): string {
+  if (destino.secreto === "env") return process.env.AGENTE_SECRETO?.trim() ?? "";
+  return destino.secreto;
 }
 
 /** Firma el cuerpo crudo. El receptor debe calcular lo mismo con el secreto compartido. */
@@ -110,22 +133,44 @@ export type ResultadoEnvio = { entregados: number; reintentos: number; fallidos:
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
- * Entrega los eventos vencidos. Reserva cada lote con `FOR UPDATE SKIP LOCKED` para que dos procesos no
- * envíen el mismo evento a la vez. `fetchFn` y `ahora` se inyectan solo en pruebas.
+ * Entrega los eventos vencidos en orden por `(tenantId, pedidoCodigo)`.
+ * - Filtra en la consulta los bloqueados por un evento anterior pendiente del mismo pedido (salvo > 2h o si también está listo en este lote).
+ * - Procesa hasta 5 negocios en paralelo y en fila dentro de cada uno.
+ * - Si uno falla, los siguientes del mismo pedido en el lote se devuelven a su `proximoIntentoEn` anterior sin contar intento.
  */
 export async function enviarPendientes(
   opciones: { limite?: number; ahora?: Date; fetchFn?: FetchFn; azar?: () => number } = {},
 ): Promise<ResultadoEnvio> {
   const ahora = opciones.ahora ?? new Date();
+  const corteBloqueo = new Date(ahora.getTime() - BLOQUEO_MAXIMO_MS);
   const fetchFn: FetchFn = opciones.fetchFn ?? ((url, init) => fetch(url, init));
   const resultado: ResultadoEnvio = { entregados: 0, reintentos: 0, fallidos: 0 };
 
   const lote = await db.transaction(async (tx) => {
+    // Serializa solo la reserva (~1 ms) para que dos procesos concurrentes nunca dividan dos eventos del mismo pedido.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('eventos_salida_lote'))`);
     const filas = await tx
       .select()
       .from(schema.eventosSalida)
-      .where(and(eq(schema.eventosSalida.estado, "pendiente"), lte(schema.eventosSalida.proximoIntentoEn, ahora)))
-      .orderBy(asc(schema.eventosSalida.creado))
+      .where(
+        and(
+          eq(schema.eventosSalida.estado, "pendiente"),
+          lte(schema.eventosSalida.proximoIntentoEn, ahora),
+          sql`(
+            ${schema.eventosSalida.pedidoCodigo} is null
+            or not exists (
+              select 1 from eventos_salida prev
+              where prev.tenant_id = ${schema.eventosSalida.tenantId}
+                and prev.pedido_codigo = ${schema.eventosSalida.pedidoCodigo}
+                and prev.estado = 'pendiente'
+                and prev.creado > ${corteBloqueo}
+                and prev.proximo_intento_en > ${ahora}
+                and (prev.creado < ${schema.eventosSalida.creado} or (prev.creado = ${schema.eventosSalida.creado} and prev.id < ${schema.eventosSalida.id}))
+            )
+          )`,
+        ),
+      )
+      .orderBy(asc(schema.eventosSalida.creado), asc(schema.eventosSalida.id))
       .limit(opciones.limite ?? 20)
       .for("update", { skipLocked: true });
     for (const f of filas) {
@@ -137,66 +182,159 @@ export async function enviarPendientes(
     return filas;
   });
 
+  if (lote.length === 0) return resultado;
+
+  // Agrupar por negocio manteniendo el orden `(creado, id)` dentro de cada negocio.
+  const porNegocio = new Map<string, typeof lote>();
   for (const ev of lote) {
-    const [destino] = await db.select().from(schema.destinosEventosArm).where(eq(schema.destinosEventosArm.tenantId, ev.tenantId));
-    let error: string | null = null;
-    if (!destino?.activo) {
-      error = "El negocio no tiene un destino de eventos activo";
-    } else {
-      const cuerpo = JSON.stringify({
-        id: ev.id,
-        tipo: ev.tipo,
-        tenantId: ev.tenantId,
-        pedidoCodigo: ev.pedidoCodigo,
-        resourceId: ev.resourceId,
-        ocurridoEn: ev.creado.toISOString(),
-        datos: ev.datos,
-      });
-      const timestamp = String(Math.floor(ahora.getTime() / 1000));
-      try {
-        const res = await fetchFn(destino.url, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-arm-delivery-id": ev.id,
-            "x-arm-timestamp": timestamp,
-            "x-arm-signature": firmarEvento(destino.secreto, timestamp, cuerpo),
-          },
-          body: cuerpo,
-          signal: AbortSignal.timeout(TIEMPO_ENTREGA_MS),
+    const lista = porNegocio.get(ev.tenantId);
+    if (lista) lista.push(ev);
+    else porNegocio.set(ev.tenantId, [ev]);
+  }
+  const grupos = [...porNegocio.entries()];
+  let indice = 0;
+
+  const procesarNegocio = async (tenantId: string, eventos: typeof lote) => {
+    const [destino] = await db.select().from(schema.destinosEventosArm).where(eq(schema.destinosEventosArm.tenantId, tenantId));
+    const pedidosBloqueados = new Set<string>();
+
+    for (const ev of eventos) {
+      if (ev.pedidoCodigo && pedidosBloqueados.has(ev.pedidoCodigo)) {
+        // Devolver su proximoIntentoEn anterior sin enviar ni contar intento.
+        await db
+          .update(schema.eventosSalida)
+          .set({ proximoIntentoEn: ev.proximoIntentoEn })
+          .where(eq(schema.eventosSalida.id, ev.id));
+        continue;
+      }
+
+      let error: string | null = null;
+      if (!destino?.activo) {
+        error = "El negocio no tiene un destino de eventos activo";
+      } else {
+        const cuerpo = JSON.stringify({
+          id: ev.id,
+          tipo: ev.tipo,
+          tenantId: ev.tenantId,
+          pedidoCodigo: ev.pedidoCodigo,
+          resourceId: ev.resourceId,
+          ocurridoEn: ev.creado.toISOString(),
+          datos: ev.datos,
         });
-        if (!res.ok) error = `El destino respondió HTTP ${res.status}`;
-      } catch (e) {
-        error = e instanceof Error ? e.message.slice(0, 200) : "Error de red";
+        const timestamp = String(Math.floor(ahora.getTime() / 1000));
+        try {
+          const res = await fetchFn(destino.url, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-arm-delivery-id": ev.id,
+              "x-arm-timestamp": timestamp,
+              "x-arm-signature": firmarEvento(secretoDe(destino), timestamp, cuerpo),
+            },
+            body: cuerpo,
+            signal: AbortSignal.timeout(TIEMPO_ENTREGA_MS),
+          });
+          if (!res.ok) error = `El destino respondió HTTP ${res.status}`;
+        } catch (e) {
+          error = e instanceof Error ? e.message.slice(0, 200) : "Error de red";
+        }
+      }
+
+      const intentos = ev.intentos + 1;
+      if (!error) {
+        await db
+          .update(schema.eventosSalida)
+          .set({ estado: "entregado", intentos, entregadoEn: ahora, ultimoError: null })
+          .where(eq(schema.eventosSalida.id, ev.id));
+        resultado.entregados++;
+      } else if (ahora.getTime() - ev.creado.getTime() >= VENTANA_REINTENTOS_MS) {
+        await db
+          .update(schema.eventosSalida)
+          .set({ estado: "fallido", intentos, ultimoError: error })
+          .where(eq(schema.eventosSalida.id, ev.id));
+        resultado.fallidos++;
+      } else {
+        await db
+          .update(schema.eventosSalida)
+          .set({
+            intentos,
+            ultimoError: error,
+            proximoIntentoEn: new Date(ahora.getTime() + esperaReintentoMs(intentos, opciones.azar)),
+          })
+          .where(eq(schema.eventosSalida.id, ev.id));
+        resultado.reintentos++;
+        if (ev.pedidoCodigo && ev.creado.getTime() > corteBloqueo.getTime()) {
+          pedidosBloqueados.add(ev.pedidoCodigo);
+        }
       }
     }
+  };
 
-    const intentos = ev.intentos + 1;
-    if (!error) {
-      await db
-        .update(schema.eventosSalida)
-        .set({ estado: "entregado", intentos, entregadoEn: ahora, ultimoError: null })
-        .where(eq(schema.eventosSalida.id, ev.id));
-      resultado.entregados++;
-    } else if (ahora.getTime() - ev.creado.getTime() >= VENTANA_REINTENTOS_MS) {
-      await db
-        .update(schema.eventosSalida)
-        .set({ estado: "fallido", intentos, ultimoError: error })
-        .where(eq(schema.eventosSalida.id, ev.id));
-      resultado.fallidos++;
-    } else {
-      await db
-        .update(schema.eventosSalida)
-        .set({
-          intentos,
-          ultimoError: error,
-          proximoIntentoEn: new Date(ahora.getTime() + esperaReintentoMs(intentos, opciones.azar)),
-        })
-        .where(eq(schema.eventosSalida.id, ev.id));
-      resultado.reintentos++;
-    }
-  }
+  const trabajadores = Math.min(CONCURRENCIA_NEGOCIOS, grupos.length);
+  await Promise.all(
+    Array.from({ length: trabajadores }, async () => {
+      while (indice < grupos.length) {
+        const actual = grupos[indice++];
+        await procesarNegocio(actual[0], actual[1]);
+      }
+    }),
+  );
+
   return resultado;
+}
+
+/** Alarma de salud de avisos: cuántos llevan > 5 min pendientes (sin contar los que esperan a otro) y cuántos fallaron en 24 h. */
+export async function saludAvisos(
+  tenantId: string,
+  ahora = new Date(),
+): Promise<{ pendientesDemorados: number; fallidos24h: number; total: number }> {
+  const [destino] = await db
+    .select({ activo: schema.destinosEventosArm.activo })
+    .from(schema.destinosEventosArm)
+    .where(eq(schema.destinosEventosArm.tenantId, tenantId));
+  if (!destino?.activo) return { pendientesDemorados: 0, fallidos24h: 0, total: 0 };
+
+  const hace5m = new Date(ahora.getTime() - 5 * 60_000);
+  const hace24h = new Date(ahora.getTime() - 24 * 60 * 60 * 1000);
+  const corteBloqueo = new Date(ahora.getTime() - BLOQUEO_MAXIMO_MS);
+
+  const [[pend], [fall]] = await Promise.all([
+    db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.eventosSalida)
+      .where(
+        and(
+          eq(schema.eventosSalida.tenantId, tenantId),
+          eq(schema.eventosSalida.estado, "pendiente"),
+          lte(schema.eventosSalida.creado, hace5m),
+          sql`(
+            ${schema.eventosSalida.pedidoCodigo} is null
+            or not exists (
+              select 1 from eventos_salida prev
+              where prev.tenant_id = ${schema.eventosSalida.tenantId}
+                and prev.pedido_codigo = ${schema.eventosSalida.pedidoCodigo}
+                and prev.estado = 'pendiente'
+                and prev.creado > ${corteBloqueo}
+                and (prev.creado < ${schema.eventosSalida.creado} or (prev.creado = ${schema.eventosSalida.creado} and prev.id < ${schema.eventosSalida.id}))
+            )
+          )`,
+        ),
+      ),
+    db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.eventosSalida)
+      .where(
+        and(
+          eq(schema.eventosSalida.tenantId, tenantId),
+          eq(schema.eventosSalida.estado, "fallido"),
+          sql`${schema.eventosSalida.creado} >= ${hace24h}`,
+        ),
+      ),
+  ]);
+
+  const pendientesDemorados = pend?.n ?? 0;
+  const fallidos24h = fall?.n ?? 0;
+  return { pendientesDemorados, fallidos24h, total: pendientesDemorados + fallidos24h };
 }
 
 export async function listarEventos(tenantId: string, filtro: { estado?: "pendiente" | "entregado" | "fallido"; limite?: number } = {}) {
