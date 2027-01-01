@@ -164,11 +164,14 @@ async function main() {
   const stockHeDespuesDev = await stockDe("HE-001");
   ok(recDev.ok && stockHeDespuesDev === stockHeAntesDev + 1, `18. recibirDevolucion con reintegro devuelve el stock (${stockHeAntesDev} → ${stockHeDespuesDev})`);
 
-  // Reembolso: rechaza exceso, registra el correcto y pasa pagoEstado a reembolsado
+  // Reembolso: rechaza exceso, parcial mantiene `pagado` y al completar el total pasa a `reembolsado`
   const reemExceso = await registrarReembolso(TENANT, { pedidoCodigo: pedEnv.codigo, devolucionId: sol1.ok ? sol1.devolucionId : null, montoBs: 99999, metodo: "transferencia", usuario: "dueno@tienda.test" });
-  const reemOk = await registrarReembolso(TENANT, { pedidoCodigo: pedEnv.codigo, devolucionId: sol1.ok ? sol1.devolucionId : null, montoBs: 1450, metodo: "transferencia", referencia: "REF-REEM-1", usuario: "dueno@tienda.test" });
+  const reemParcial = await registrarReembolso(TENANT, { pedidoCodigo: pedEnv.codigo, devolucionId: sol1.ok ? sol1.devolucionId : null, montoBs: 1450, metodo: "transferencia", referencia: "REF-REEM-1", usuario: "dueno@tienda.test" });
+  const [pedReemParcial] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, pedEnv.codigo)));
+  const resto = Math.round((pedEnv.total_bs - 1450) * 100) / 100;
+  const reemTotal = await registrarReembolso(TENANT, { pedidoCodigo: pedEnv.codigo, montoBs: resto, metodo: "transferencia", referencia: "REF-REEM-2", usuario: "dueno@tienda.test" });
   const [pedReem] = await db.select().from(schema.pedidos).where(and(eq(schema.pedidos.tenantId, TENANT), eq(schema.pedidos.codigo, pedEnv.codigo)));
-  ok(!reemExceso.ok && reemOk.ok && pedReem.pagoEstado === "reembolsado", "19. registrarReembolso valida tope, registra reembolso y pasa pago_estado a `reembolsado`");
+  ok(!reemExceso.ok && reemParcial.ok && pedReemParcial.pagoEstado === "pagado" && reemTotal.ok && pedReem.pagoEstado === "reembolsado", "19. registrarReembolso valida tope, parcial deja `pagado` y al completar el total pasa a `reembolsado`");
 
   // Rechazo de devolución sobre otra línea + aislamiento entre tenants
   const sol2 = await solicitarDevolucion(TENANT, { pedidoCodigo: pedEnv.codigo, resourceId: CLI, motivo: "Sin caja", items: [{ productoId: "PL-001", cantidad: 1 }] });

@@ -33,7 +33,7 @@ async function main() {
 
   const vacio = await resumenDeGestion(T);
   ok(vacio.ventas.total === 0 && vacio.ventas.pedidos === 0 && vacio.ventas.ticketPromedio === 0 && vacio.topProductos.length === 0, "negocio sin ventas: todo en cero (sin errores)");
-  ok(vacio.porDia.length === 14 && vacio.porDia.every((d) => d.total === 0), "…y 14 días en cero para el gráfico");
+  ok(vacio.porDia.length === 30 && vacio.porDia.every((d) => d.total === 0), "…y 30 días en cero para el gráfico");
 
   // 3 pedidos: 2 pagados (uno de hoy, uno de hace 3 días), 1 por cobrar
   const p1 = await pedir("cli-1", [{ productoId: a.id, cantidad: 2 }]);

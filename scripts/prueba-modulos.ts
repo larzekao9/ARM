@@ -30,21 +30,23 @@ const ESTRICTA = {
   escritorCatalogo: true,   // F1: solo models/catalogo/ escribe catálogo (salvo stock en inventario)
   escritorInventario: true, // F2: solo models/inventario/ escribe stock y movimientos
   escritorOfertas: true,    // Ofertas: solo models/ofertas/ escribe ofertas y sus enlaces
+  escritorPlataforma: true, // Plataforma: solo models/plataforma/ escribe tablas de plataforma
   escritorPedidos: true,    // F3: solo models/pedidos/ escribe tablas de pedidos
   escritorVentas: true,     // F4: solo models/ventas/ escribe ventas y venta_items
   vistasSinBd: true,        // F5: app/ y views/ no consultan la BD directamente
 };
 
-const MODULOS = ["catalogo", "inventario", "ofertas", "pedidos", "ventas"] as const;
+const MODULOS = ["catalogo", "inventario", "ofertas", "pedidos", "ventas", "plataforma"] as const;
 type Modulo = (typeof MODULOS)[number];
 
 /** Qué módulos puede importar cada módulo (sección 3.1). */
 const PROHIBIDOS: Record<Modulo, Modulo[]> = {
   catalogo: ["inventario", "ofertas", "pedidos", "ventas"],
-  inventario: ["ofertas", "pedidos", "ventas"],
-  ofertas: ["inventario", "pedidos", "ventas"],
-  pedidos: ["ventas"],
-  ventas: [],
+  inventario: ["ofertas", "pedidos", "ventas", "plataforma"],
+  ofertas: ["inventario", "pedidos", "ventas", "plataforma"],
+  pedidos: ["ventas", "plataforma"],
+  ventas: ["plataforma"],
+  plataforma: ["catalogo", "inventario", "ofertas", "pedidos", "ventas"],
 };
 
 const todos = (dir: string): string[] => {
@@ -268,6 +270,34 @@ for (const archivo of archivosModels) {
   }
 }
 if (hallazgosOfe === 0) console.log("✅ escritor de ofertas: solo models/ofertas/ escribe ofertas");
+
+// 5c) Un solo escritor de plataforma
+const TABLAS_PLATAFORMA = [
+  "planes",
+  "suscripciones",
+  "agenteConfig",
+  "cuentasAdmin",
+  "cobrosPlataforma",
+  "accesosSoporte",
+  "enlacesUnUso",
+  "auditoriaPlataforma",
+  "intentosAcceso",
+];
+let hallazgosPlt = 0;
+for (const archivo of archivosModels) {
+  if (moduloDe(archivo) === "plataforma") continue;
+  const codigo = readFileSync(archivo, "utf8");
+  const escritas = escribeTabla(codigo, TABLAS_PLATAFORMA);
+  if (escritas.length > 0) {
+    hallazgosPlt++;
+    reportar(
+      ESTRICTA.escritorPlataforma,
+      "Plataforma",
+      `${rel(archivo)} escribe tablas de plataforma (${escritas.join(", ")}) fuera de models/plataforma/`,
+    );
+  }
+}
+if (hallazgosPlt === 0) console.log("✅ escritor de plataforma: solo models/plataforma/ escribe tablas de plataforma");
 
 // 6) Páginas y vistas no consultan la base directamente (F5)
 let hallazgosVistas = 0;

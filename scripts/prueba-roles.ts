@@ -2,7 +2,7 @@
 import { eq } from "drizzle-orm";
 import { db, pool, schema } from "../arm/src/models/db";
 import { crearNegocioYCuenta, verificarCuenta } from "../arm/src/models/cuentas";
-import { esRol, puede, ROLES, type Accion } from "../arm/src/controllers/permisos";
+import { esRol, puede, puedeEscribir, ROLES, type Accion } from "../arm/src/controllers/permisos";
 import { crearToken, leerToken } from "../arm/src/controllers/sesion";
 
 let fallos = 0;
@@ -13,7 +13,8 @@ async function main() {
   ok(acciones.every((a) => puede("dueno", a) && puede("admin", a)), "el dueño y el administrador pueden todo en el panel");
   ok(!puede("vendedor", "pagos") && !puede("vendedor", "ver_panel"), "el rol «vendedor» ya no existe: no puede nada");
   ok(!puede("hacker", "pagos") && !puede(undefined, "ver_panel") && !puede("", "casos") && !puede(null, "pagos"), "un rol desconocido o vacío no puede nada");
-  ok(ROLES.length === 2 && esRol("dueno") && esRol("admin") && !esRol("vendedor") && !esRol("superusuario"), "solo existen dos roles: dueño y administrador");
+  ok(ROLES.length === 3 && esRol("dueno") && esRol("admin") && esRol("soporte") && !esRol("vendedor") && !esRol("superusuario"), "existen tres roles: dueño, administrador y soporte");
+  ok(puede("soporte", "ver_panel") && !puede("soporte", "pagos") && !puedeEscribir("soporte"), "soporte ve el panel (sin pagos) y no escribe");
 
   // ---------- sesión ----------
   process.env.PANEL_SECRET ||= "x".repeat(40);
