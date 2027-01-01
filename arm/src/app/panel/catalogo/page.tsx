@@ -1,15 +1,22 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { productosActivosCatalogo } from "@/controllers/consultas";
-import { hayControlDeStock } from "@/models/datos";
+import { infoCatalogoPanel, productosActivosCatalogo } from "@/controllers/consultas";
 import { MAX_FOTOS_POR_PRODUCTO, fotosDeProductos } from "@/models/catalogo";
-import { crearProductoPanel, guardarProducto, mostrarAClientes, quitarFotoProductoPanel, subirFotoProductoPanel } from "../../../controllers/panel";
-import { BotonSubmit } from "../../../views/panel/controles";
-import { SubirFotosLote } from "../../../views/panel/fotos-lote";
-import { AvisoBanner, MarcoPanel, bs, sesionConPermiso } from "../../../views/panel/ui";
+import { hayControlDeStock } from "@/models/datos";
+import { coincideBusqueda } from "@/views/panel/buscar";
+import {
+  FormCrearProducto,
+  FormEditarProducto,
+  FormFijarFotoPrincipal,
+  FormMostrarAClientes,
+  FormQuitarFoto,
+  FormSubirFoto,
+} from "@/views/panel/formularios/producto";
+import { SubirFotosLote } from "@/views/panel/fotos-lote";
+import { MarcoPanel, bs, sesionConPermiso } from "@/views/panel/ui";
 
 export const metadata = { title: "Catálogo y precios · ARM" };
-type Props = { searchParams: Promise<{ q?: string; cat?: string; ok?: string; error?: string; pag?: string; sinFoto?: string }> };
+type Props = { searchParams: Promise<{ q?: string; cat?: string; pag?: string; sinFoto?: string; duplicar?: string; nuevo?: string }> };
 
 export default function Catalogo(props: Props) {
   return (
@@ -19,26 +26,37 @@ export default function Catalogo(props: Props) {
   );
 }
 
-const norm = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const POR_PAGINA = 30;
-const campo =
-  "mt-1 w-full rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] focus:border-[#0b5d4b] focus:outline-none";
 
 async function Contenido({ searchParams }: Props) {
   const s = await sesionConPermiso("catalogo");
-  const { q = "", cat = "", ok, error, pag, sinFoto } = await searchParams;
+  const { q = "", cat = "", pag, sinFoto, duplicar, nuevo } = await searchParams;
   const soloSinFoto = sinFoto === "1";
-  const todos = await productosActivosCatalogo(s.tenantId);
-  const fotos = await fotosDeProductos(s.tenantId, todos.map((p) => p.id));
+  const [todos, info] = await Promise.all([
+    productosActivosCatalogo(s.tenantId),
+    infoCatalogoPanel(s.tenantId),
+  ]);
+  const fotos = await fotosDeProductos(
+    s.tenantId,
+    todos.map((p) => p.id),
+  );
 
   const visiblesSinFoto = todos.filter((p) => p.visibleClientes && (fotos.get(p.id)?.length ?? 0) === 0).length;
-  const categorias = [...new Set(todos.map((p) => p.categoria))].sort((a, b) => a.localeCompare(b, "es"));
-  const palabras = norm(q).split(/\s+/).filter(Boolean);
+  const conteoCat = new Map<string, number>();
+  for (const p of todos) conteoCat.set(p.categoria, (conteoCat.get(p.categoria) ?? 0) + 1);
+  const categorias = [...conteoCat.keys()].sort((a, b) => a.localeCompare(b, "es"));
+  const categoriasPopulares = [...conteoCat.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"))
+    .map(([c]) => c);
+  const baseDuplicar = duplicar ? todos.find((p) => p.id === duplicar) : undefined;
+  const sinProductos = todos.length === 0;
+  const abrirAlta = Boolean(baseDuplicar) || nuevo === "1" || sinProductos;
+  const mostrarLimitePlan = info.maxProductos > 0 && todos.length / info.maxProductos >= 0.8;
   const filtrados = todos.filter(
     (p) =>
       (!cat || p.categoria === cat) &&
       (!soloSinFoto || (p.visibleClientes && (fotos.get(p.id)?.length ?? 0) === 0)) &&
-      palabras.every((w) => norm(`${p.id} ${p.nombre} ${p.marca} ${p.categoria}`).includes(w)),
+      coincideBusqueda(q, `${p.id} ${p.nombre} ${p.marca} ${p.categoria}`),
   );
   const pagina = Math.max(1, Math.floor(Number(pag)) || 1);
   const filas = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
@@ -52,7 +70,6 @@ async function Contenido({ searchParams }: Props) {
     const qs = params.toString();
     return `/panel/catalogo${qs ? `?${qs}` : ""}`;
   };
-  const volver = urlLista(pagina);
 
   return (
     <MarcoPanel
@@ -61,110 +78,124 @@ async function Contenido({ searchParams }: Props) {
       titulo="Catálogo y precios"
       subtitulo={
         <>
-          Agregue productos nuevos o ajuste precios, nombres y descripciones. Un cambio de precio aplica a pedidos nuevos; los anteriores conservan su monto. Para existencias vaya a{" "}
-          <Link className="font-medium text-[#0b5d4b] underline" href="/panel/inventario">
-            Inventario
+          Agregue productos o ajuste precios y fotos. Un cambio de precio aplica solo a pedidos nuevos. También puede{" "}
+          <Link className="font-medium text-[var(--arm-brand)] underline" href="/panel/catalogo/importar">
+            traer su lista de Excel
           </Link>{" "}
+          o ir a{" "}
+          <Link className="font-medium text-[var(--arm-brand)] underline" href="/panel/inventario">
+            Inventario
+          </Link>
           .
         </>
       }
     >
-      {error && <AvisoBanner tipo="error" texto={error} />}
-      {ok && <AvisoBanner tipo="ok" texto={`Cambios guardados en el producto ${ok}.`} />}
-
-      {/* Alta rápida de un producto suelto (F3) */}
-      <details open={Boolean(error && !todos.some((p) => p.id === ok))} className="rounded-xl border border-[var(--arm-border)] bg-white">
-        <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-[#111917] select-none">
-          <span>+ Agregar producto nuevo al catálogo</span>
-          <span className="text-xs font-normal text-[var(--arm-muted)]">Sin subir Excel · disponible al instante</span>
-        </summary>
-        <form action={crearProductoPanel} className="grid gap-3 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="text-xs font-medium text-[#2c3834]">
-            Código único (SKU)
-            <input
-              name="id"
-              required
-              pattern="[A-Za-z0-9_\-]{2,40}"
-              placeholder="Ej. TAL-001"
-              className={campo}
-            />
-          </label>
-          <label className="text-xs font-medium text-[#2c3834] sm:col-span-2">
-            Nombre comercial
-            <input name="nombre" required placeholder="Ej. Taladro percutor 750W" className={campo} />
-          </label>
-          <label className="text-xs font-medium text-[#2c3834]">
-            Categoría
-            <input name="categoria" required list="lista-categorias" placeholder="Ej. Herramientas" className={campo} />
-            <datalist id="lista-categorias">
-              {categorias.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-          </label>
-          <label className="text-xs font-medium text-[#2c3834]">
-            Marca
-            <input name="marca" placeholder="Ej. Bosch (opcional)" className={campo} />
-          </label>
-          <label className="text-xs font-medium text-[#2c3834]">
-            Precio de venta (Bs)
-            <input name="precio" type="number" step="0.01" min="0.01" required placeholder="0.00" className={campo} />
-          </label>
-          <label className="text-xs font-medium text-[#2c3834]">
-            Stock inicial
-            <input name="stock" type="number" step="1" min="0" defaultValue={0} required className={campo} />
-          </label>
-          <label className="text-xs font-medium text-[#2c3834]">
-            Alerta de stock mínimo
-            <input name="stock_minimo" type="number" step="1" min="0" defaultValue={3} className={campo} />
-          </label>
-          <label className="text-xs font-medium text-[#2c3834]">
-            Mayoreo desde (unid.)
-            <input name="mayoreo" type="number" step="1" min="1" defaultValue={10} className={campo} />
-          </label>
-          <label className="text-xs font-medium text-[#2c3834] sm:col-span-2 lg:col-span-3">
-            Descripción / especificaciones para el cliente
-            <input name="descripcion" maxLength={500} placeholder="Detalles clave del producto" className={campo} />
-          </label>
-          <label className="flex items-center gap-2 text-xs font-medium text-[#2c3834] sm:col-span-2 lg:col-span-4">
-            <input name="visible" type="checkbox" defaultChecked className="size-4" />
-            Mostrar a los clientes (si lo desmarca, solo queda en su inventario y mostrador)
-          </label>
-          <div className="flex items-end sm:col-span-2 lg:col-span-4">
-            <BotonSubmit cargandoTexto="Creando producto…">Publicar producto</BotonSubmit>
-          </div>
-        </form>
-      </details>
-
-      {/* Subida de fotos en lote */}
-      <details className="rounded-xl border border-[var(--arm-border)] bg-white">
-        <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-[#111917] select-none">
-          <span>Subir fotos en lote por código</span>
-          <span className="tabular-nums text-xs font-normal text-[var(--arm-muted)]">
-            {visiblesSinFoto === 0
-              ? "Todos los productos visibles tienen foto"
-              : `${visiblesSinFoto} ${visiblesSinFoto === 1 ? "producto visible sin foto" : "productos visibles sin foto"}`}
+      {/* Aviso informativo de límite del plan desde 80 % (nunca bloquea) */}
+      {mostrarLimitePlan && (
+        <div
+          role="status"
+          className="rounded-xl border border-[var(--arm-pend)] bg-[var(--arm-pend-soft)] px-4 py-2.5 text-sm font-medium text-[var(--arm-pend-soft-ink)]"
+        >
+          <span className="tabular-nums">
+            {todos.length} de {info.maxProductos} productos de su plan.
           </span>
+        </div>
+      )}
+
+      {/* Catálogo vacío: invitación clara sin filtros ni aviso engañoso de fotos */}
+      {sinProductos && (
+        <section className="space-y-3 rounded-xl border border-[var(--arm-brand)] bg-[var(--arm-brand-soft)] p-5 text-[var(--arm-brand-soft-ink)]">
+          <h2 className="text-base font-semibold">Agregue su primer producto</h2>
+          <p className="text-sm">
+            Puede cargar uno a mano abajo o subir toda su lista desde Excel en segundos.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href="#nuevo-producto"
+              className="inline-flex min-h-11 items-center rounded-lg bg-[var(--arm-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--arm-brand-hover)]"
+            >
+              Agregue su primer producto
+            </a>
+            <Link
+              href="/panel/catalogo/importar"
+              className="inline-flex min-h-11 items-center rounded-lg border border-[var(--arm-control)] bg-white px-4 text-sm font-semibold text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
+            >
+              Traer mi lista de Excel
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {/* Alta rápida */}
+      <details id="nuevo-producto" open={abrirAlta} className="rounded-xl border border-[var(--arm-border)] bg-white">
+        <summary className="flex min-h-12 cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 text-base font-semibold text-[var(--arm-ink)] select-none">
+          <span>{baseDuplicar ? `+ Duplicando «${baseDuplicar.nombre}»` : "+ Agregar producto nuevo"}</span>
+          <span className="text-sm font-normal text-[var(--arm-muted)]">Disponible al instante</span>
         </summary>
-        <SubirFotosLote />
+        <div className="border-t border-[var(--arm-border)] bg-[var(--arm-bg)]/50 p-4">
+          <FormCrearProducto
+            key={baseDuplicar ? `dup-${baseDuplicar.id}` : "nuevo"}
+            categorias={categorias}
+            categoriasPopulares={categoriasPopulares}
+            controlaStock={info.controlaStock}
+            inicial={
+              baseDuplicar
+                ? {
+                    nombre: baseDuplicar.nombre,
+                    precioBs: baseDuplicar.precioBs,
+                    categoria: baseDuplicar.categoria,
+                    marca: baseDuplicar.marca,
+                    descripcion: baseDuplicar.descripcion,
+                    stockMinimo: baseDuplicar.stockMinimo,
+                    mayoreoDesdeUnidades: baseDuplicar.mayoreoDesdeUnidades,
+                    visibleClientes: baseDuplicar.visibleClientes,
+                  }
+                : undefined
+            }
+          />
+        </div>
       </details>
 
-      {/* Buscador y filtro por categoría */}
+      {/* Muchas fotos a la vez (solo si ya hay productos) */}
+      {!sinProductos && (
+        <details id="subir-fotos" className="rounded-xl border border-[var(--arm-border)] bg-white">
+          <summary className="flex min-h-12 cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 text-base font-semibold text-[var(--arm-ink)] select-none">
+            <span>Subir varias fotos a la vez</span>
+            <span className="tabular-nums text-sm font-normal text-[var(--arm-muted)]">
+              {visiblesSinFoto === 0
+                ? "Todos los productos visibles tienen foto"
+                : `${visiblesSinFoto} ${visiblesSinFoto === 1 ? "producto visible sin foto" : "productos visibles sin foto"}`}
+            </span>
+          </summary>
+          <SubirFotosLote
+            productos={todos.map((p) => ({
+              id: p.id,
+              nombre: p.nombre,
+              marca: p.marca,
+              categoria: p.categoria,
+            }))}
+          />
+        </details>
+      )}
+
+      {/* Buscador y filtros (solo si ya hay productos) */}
+      {!sinProductos && (
       <form method="get" className="flex flex-wrap items-center gap-2">
         {soloSinFoto && <input type="hidden" name="sinFoto" value="1" />}
         <input
           name="q"
+          type="search"
           defaultValue={q}
           aria-label="Buscar en catálogo"
-          placeholder="Buscar por nombre, código, marca o categoría…"
-          className="min-h-10 w-full rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] sm:w-80"
+          placeholder="Buscar por nombre, código o marca…"
+          className="min-h-11 lg:min-h-10 w-full rounded-lg border border-[var(--arm-control)] bg-white px-3 py-2 text-base lg:text-sm text-[var(--arm-ink)] sm:w-80 focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
         />
         {categorias.length > 1 && (
           <select
             name="cat"
             defaultValue={cat}
             aria-label="Filtrar por categoría"
-            className="min-h-10 rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917]"
+            className="min-h-11 lg:min-h-10 rounded-lg border border-[var(--arm-control)] bg-white px-3 py-2 text-base lg:text-sm text-[var(--arm-ink)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
           >
             <option value="">Todas las categorías ({todos.length})</option>
             {categorias.map((c) => (
@@ -174,145 +205,173 @@ async function Contenido({ searchParams }: Props) {
             ))}
           </select>
         )}
-        <button type="submit" className="min-h-10 cursor-pointer rounded-lg bg-[#0b5d4b] px-4 py-2 text-sm font-medium text-white hover:bg-[#084739]">
+        <button
+          type="submit"
+          className="min-h-11 lg:min-h-10 cursor-pointer rounded-lg bg-[var(--arm-brand)] px-4 text-sm font-medium text-white hover:bg-[var(--arm-brand-hover)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
+        >
           Filtrar
         </button>
         <Link
           href={urlLista(1, !soloSinFoto)}
-          className={`min-h-10 inline-flex items-center rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+          className={`inline-flex min-h-11 lg:min-h-10 items-center rounded-lg px-3 text-sm lg:text-xs font-medium transition-colors ${
             soloSinFoto
-              ? "bg-amber-100 text-amber-950 ring-1 ring-amber-300"
-              : "border border-[var(--arm-border)] bg-white text-[#2c3834] hover:bg-[#eef1ef]"
+              ? "bg-[var(--arm-pend-soft)] text-[var(--arm-pend-soft-ink)]"
+              : "border border-[var(--arm-border)] bg-white text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
           }`}
         >
-          {visiblesSinFoto} {visiblesSinFoto === 1 ? "producto visible sin foto" : "productos visibles sin foto"}
+          {visiblesSinFoto} sin foto
         </Link>
         {(q || cat || soloSinFoto) && (
-          <Link href="/panel/catalogo" className="min-h-10 inline-flex items-center rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[var(--arm-muted)] hover:text-[#111917]">
+          <Link
+            href="/panel/catalogo"
+            className="inline-flex min-h-11 lg:min-h-10 items-center rounded-lg border border-[var(--arm-border)] bg-white px-3 text-sm text-[var(--arm-muted)] hover:text-[var(--arm-ink)]"
+          >
             Limpiar
           </Link>
         )}
-        <span className="tabular-nums ml-auto text-xs font-medium text-[var(--arm-muted)]">
+        <span className="tabular-nums ml-auto text-sm text-[var(--arm-muted)]">
           {filtrados.length} {filtrados.length === 1 ? "producto activo" : "productos activos"}
         </span>
       </form>
+      )}
 
       {/* Lista editable */}
-      <div className="space-y-2">
-        {filas.map((p) => (
-          <details key={p.id} className="group rounded-xl border border-[var(--arm-border)] bg-white transition-colors open:border-[#0b5d4b]">
-            <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
-              <div className="flex min-w-0 items-center gap-3">
-                {fotos.get(p.id)?.[0] ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={urlFoto(fotos.get(p.id)![0].imagenRef)} alt={fotos.get(p.id)![0].alt ?? p.nombre} className="size-12 shrink-0 rounded-lg border border-[var(--arm-border)] object-cover" />
-                ) : (
-                  <span className="grid size-12 shrink-0 place-items-center rounded-lg border border-dashed border-[var(--arm-border)] text-[10px] text-[var(--arm-muted)]">Sin foto</span>
-                )}
-                <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-[#111917]">{p.nombre}</span>
-                  <span className="rounded bg-[#f0f3f1] px-1.5 py-0.5 font-mono text-xs text-[#2c3834]">{p.id}</span>
-                  {!p.visibleClientes && <span className="rounded-full bg-neutral-200 px-2 py-0.5 text-[11px] font-medium text-neutral-700">Oculto a clientes</span>}
+      <div className="space-y-2.5">
+        {filas.map((p) => {
+          const fotosProd = fotos.get(p.id) ?? [];
+          return (
+            <details
+              key={`${p.id}-${p.precioBs}-${p.nombre}-${p.visibleClientes}`}
+              className="group rounded-xl border border-[var(--arm-border)] bg-white transition-colors open:border-[var(--arm-brand)]"
+            >
+              <summary className="flex min-h-16 cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                <div className="flex min-w-0 items-center gap-3">
+                  {fotosProd[0] ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={urlFoto(fotosProd[0].imagenRef)}
+                      alt={fotosProd[0].alt ?? p.nombre}
+                      className="size-12 shrink-0 rounded-lg border border-[var(--arm-border)] object-cover"
+                    />
+                  ) : (
+                    <span className="grid size-12 shrink-0 place-items-center rounded-lg border border-dashed border-[var(--arm-border)] text-xs text-[var(--arm-muted)]">
+                      Sin foto
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-base font-semibold text-[var(--arm-ink)]">{p.nombre}</span>
+                      <span className="rounded bg-[var(--arm-bg)] px-1.5 py-0.5 font-mono text-xs text-[var(--arm-muted)]">
+                        {p.id}
+                      </span>
+                      {!p.visibleClientes && (
+                        <span className="rounded-full bg-[var(--arm-surface-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--arm-muted)]">
+                          Oculto a clientes
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-sm text-[var(--arm-muted)]">
+                      {p.categoria} · {p.marca || "Sin marca"}
+                    </p>
+                  </div>
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--arm-muted)]">
-                  {p.categoria} · {p.marca || "Sin marca"}
-                  {p.descripcion ? ` · ${p.descripcion.slice(0, 70)}${p.descripcion.length > 70 ? "…" : ""}` : ""}
-                </p>
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <p className="tabular-nums text-lg font-bold text-[var(--arm-ink)]">{bs(p.precioBs)}</p>
+                    <p className="tabular-nums text-xs text-[var(--arm-muted)]">
+                      {hayControlDeStock(p.stock)
+                        ? p.stock === 0
+                          ? "Agotado"
+                          : `Stock: ${p.stock}`
+                        : "Sin control de stock"}
+                    </p>
+                  </div>
+                  <span className="rounded-lg border border-[var(--arm-control)] px-3 py-1.5 text-xs font-semibold text-[var(--arm-ink)] group-open:border-[var(--arm-brand)] group-open:bg-[var(--arm-brand-soft)] group-open:text-[var(--arm-brand-soft-ink)]">
+                    Editar
+                  </span>
                 </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="text-right">
-                  <p className="tabular-nums font-semibold text-[#111917]">{bs(p.precioBs)}</p>
-                  <p className="tabular-nums text-xs text-[var(--arm-muted)]">
-                    {hayControlDeStock(p.stock) ? (p.stock === 0 ? "Agotado (0)" : `Stock: ${p.stock}`) : "Sin control de stock"}
+              </summary>
+
+              <div className="space-y-4 border-t border-[var(--arm-border)] p-4">
+                {/* Fotos */}
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-[var(--arm-ink)]">
+                    Fotos ({fotosProd.length} de {MAX_FOTOS_POR_PRODUCTO}) · la primera es la principal
                   </p>
+                  {fotosProd.length > 0 && (
+                    <ul className="flex flex-wrap gap-3">
+                      {fotosProd.map((f, idx) => (
+                        <li key={f.id} className="w-28 space-y-1.5">
+                          <div className="relative">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={urlFoto(f.imagenRef)}
+                              alt={f.alt ?? p.nombre}
+                              className="size-28 rounded-lg border border-[var(--arm-border)] object-cover"
+                            />
+                            {idx === 0 && (
+                              <span className="absolute left-1.5 top-1.5 rounded bg-[var(--arm-nav)] px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                                Principal
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            {idx > 0 && <FormFijarFotoPrincipal imagenId={f.id} />}
+                            <FormQuitarFoto imagenId={f.id} />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {fotosProd.length < MAX_FOTOS_POR_PRODUCTO && <FormSubirFoto productoId={p.id} />}
                 </div>
-                <span className="rounded-lg border border-[var(--arm-border)] px-2.5 py-1 text-xs font-medium text-[#2c3834] group-open:bg-[#e6f3ef] group-open:text-[#0b5d4b]">
-                  Editar
-                </span>
+
+                {/* Visibilidad */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--arm-border)] pt-3">
+                  <p className="text-sm text-[var(--arm-muted)]">
+                    {p.visibleClientes ? "Los clientes ven este producto." : "Los clientes no ven este producto."}
+                  </p>
+                  <FormMostrarAClientes productoId={p.id} visible={p.visibleClientes} />
+                </div>
+
+                {/* Datos y precio */}
+                <div className="border-t border-[var(--arm-border)] pt-3">
+                  <FormEditarProducto
+                    producto={{
+                      id: p.id,
+                      nombre: p.nombre,
+                      marca: p.marca,
+                      categoria: p.categoria,
+                      descripcion: p.descripcion,
+                      precioBs: p.precioBs,
+                      mayoreoDesdeUnidades: p.mayoreoDesdeUnidades,
+                    }}
+                    categorias={categorias}
+                  />
+                  <div className="mt-3 flex flex-wrap items-center gap-4">
+                    <Link
+                      href={`/panel/catalogo?duplicar=${encodeURIComponent(p.id)}#nuevo-producto`}
+                      className="inline-flex min-h-10 items-center rounded-lg border border-[var(--arm-control)] bg-white px-3 text-sm font-medium text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
+                    >
+                      Duplicar
+                    </Link>
+                    <Link
+                      href={`/panel/inventario?q=${encodeURIComponent(p.id)}`}
+                      className="text-sm font-medium text-[var(--arm-brand)] underline"
+                    >
+                      Ajustar stock o dejar de vender en Inventario →
+                    </Link>
+                  </div>
+                </div>
               </div>
-            </summary>
+            </details>
+          );
+        })}
 
-            <div className="border-t border-[var(--arm-border)] bg-white p-4">
-              <p className="text-xs font-medium text-[#2c3834]">
-                Fotos del producto ({(fotos.get(p.id) ?? []).length} de {MAX_FOTOS_POR_PRODUCTO}) · la primera es la principal
-              </p>
-              {(fotos.get(p.id) ?? []).length > 0 && (
-                <ul className="mt-2 flex flex-wrap gap-3">
-                  {(fotos.get(p.id) ?? []).map((f) => (
-                    <li key={f.id} className="w-24">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={urlFoto(f.imagenRef)} alt={f.alt ?? p.nombre} className="size-24 rounded-lg border border-[var(--arm-border)] object-cover" />
-                      <form action={quitarFotoProductoPanel.bind(null, f.id)} className="mt-1">
-                        <input type="hidden" name="volver" value={volver} />
-                        <BotonSubmit cargandoTexto="Quitando…" confirmar="¿Quitar esta foto?">Quitar</BotonSubmit>
-                      </form>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {(fotos.get(p.id) ?? []).length < MAX_FOTOS_POR_PRODUCTO && (
-                <form action={subirFotoProductoPanel.bind(null, p.id)} className="mt-3 flex flex-wrap items-end gap-3">
-                  <input type="hidden" name="volver" value={volver} />
-                  <label className="text-xs font-medium text-[#2c3834]">
-                    Subir foto (JPG, PNG o WEBP, hasta 5 MB)
-                    <input name="foto" type="file" accept="image/jpeg,image/png,image/webp" multiple required className={campo} />
-                  </label>
-                  <label className="text-xs font-medium text-[#2c3834]">
-                    Descripción de la foto (opcional)
-                    <input name="alt" maxLength={160} className={campo} />
-                  </label>
-                  <BotonSubmit cargandoTexto="Subiendo…">Subir foto</BotonSubmit>
-                </form>
-              )}
-            </div>
-
-            <form action={mostrarAClientes.bind(null, p.id, !p.visibleClientes)} className="flex flex-wrap items-center gap-3 border-t border-[var(--arm-border)] p-4">
-              <p className="text-xs text-[#2c3834]">{p.visibleClientes ? "Los clientes ven este producto." : "Los clientes no ven este producto."}</p>
-              <BotonSubmit chico variante="secundario" cargandoTexto="…">{p.visibleClientes ? "Ocultar a clientes" : "Mostrar a clientes"}</BotonSubmit>
-            </form>
-
-            <form action={guardarProducto.bind(null, p.id)} className="grid gap-3 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4 sm:grid-cols-2">
-              <input type="hidden" name="volver" value={volver} />
-              <label className="text-xs font-medium text-[#2c3834] sm:col-span-2">
-                Nombre comercial
-                <input name="nombre" defaultValue={p.nombre} required className={campo} />
-              </label>
-              <label className="text-xs font-medium text-[#2c3834]">
-                Marca
-                <input name="marca" defaultValue={p.marca} className={campo} />
-              </label>
-              <label className="text-xs font-medium text-[#2c3834]">
-                Categoría
-                <input name="categoria" defaultValue={p.categoria} required className={campo} />
-              </label>
-              <label className="text-xs font-medium text-[#2c3834]">
-                Precio de venta (Bs)
-                <input name="precio" type="number" step="0.01" min="0.01" defaultValue={p.precioBs} required className={campo} />
-              </label>
-              <label className="text-xs font-medium text-[#2c3834]">
-                Mayoreo a partir de (unidades)
-                <input name="mayoreo" type="number" min="1" step="1" defaultValue={p.mayoreoDesdeUnidades} required className={campo} />
-              </label>
-              <label className="text-xs font-medium text-[#2c3834] sm:col-span-2">
-                Descripción
-                <textarea name="descripcion" defaultValue={p.descripcion} rows={2} maxLength={600} className={campo} />
-              </label>
-              <div className="flex items-center justify-between gap-2 sm:col-span-2">
-                <Link href={`/panel/inventario?q=${encodeURIComponent(p.id)}`} className="text-xs font-medium text-[#0b5d4b] underline">
-                  Ajustar stock o descontinuar en Inventario →
-                </Link>
-                <BotonSubmit cargandoTexto="Guardando…">Guardar cambios</BotonSubmit>
-              </div>
-            </form>
-          </details>
-        ))}
-
-        {filas.length === 0 && (
+        {!sinProductos && filas.length === 0 && (
           <div className="rounded-xl border border-[var(--arm-border)] bg-white p-8 text-center">
-            <p className="text-sm font-medium text-[#111917]">No se encontraron productos con ese criterio.</p>
-            <p className="mt-1 text-xs text-[var(--arm-muted)]">Pruebe con otra palabra o agregue un producto nuevo arriba.</p>
+            <p className="text-base font-medium text-[var(--arm-ink)]">Ningún producto coincide con la búsqueda.</p>
+            <p className="mt-1 text-sm text-[var(--arm-muted)]">Pruebe con otra palabra o limpie los filtros.</p>
           </div>
         )}
       </div>
@@ -323,20 +382,20 @@ async function Contenido({ searchParams }: Props) {
           <div>
             {pagina > 1 && (
               <Link
-                className="inline-flex min-h-9 items-center rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-1.5 font-medium hover:bg-[#f2f5f3]"
+                className="inline-flex min-h-11 items-center rounded-lg border border-[var(--arm-control)] bg-white px-4 font-medium hover:bg-[var(--arm-bg)]"
                 href={urlLista(pagina - 1)}
               >
                 ← Página anterior
               </Link>
             )}
           </div>
-          <span className="tabular-nums text-xs text-[var(--arm-muted)]">
+          <span className="tabular-nums text-sm text-[var(--arm-muted)]">
             Página {pagina} de {Math.max(1, Math.ceil(filtrados.length / POR_PAGINA))}
           </span>
           <div>
             {pagina * POR_PAGINA < filtrados.length && (
               <Link
-                className="inline-flex min-h-9 items-center rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-1.5 font-medium hover:bg-[#f2f5f3]"
+                className="inline-flex min-h-11 items-center rounded-lg border border-[var(--arm-control)] bg-white px-4 font-medium hover:bg-[var(--arm-bg)]"
                 href={urlLista(pagina + 1)}
               >
                 Siguiente página →

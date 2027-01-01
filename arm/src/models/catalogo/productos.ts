@@ -42,7 +42,9 @@ export type CambiosProducto = {
   mayoreoDesdeUnidades?: number;
 };
 
-export type ResultadoEdicion = { ok: true; cambios: string[] } | { ok: false; error: string };
+export type ResultadoEdicion =
+  | { ok: true; cambios: string[]; auditoriaId?: number; nombre?: string; precioAntes?: number; precioDespues?: number }
+  | { ok: false; error: string };
 
 /**
  * Crea la ficha maestra de un producto dentro de una transacción (con stock inicial 0).
@@ -152,17 +154,102 @@ export async function editarProducto(
     const cambiados: string[] = [];
     const ant = antes as Record<string, unknown>;
     for (const [k, v] of Object.entries(nuevo)) if (ant[k] !== v) cambiados.push(k);
-    if (cambiados.length === 0) return { ok: true as const, cambios: [] };
+    if (cambiados.length === 0) return { ok: true as const, cambios: [], nombre: antes.nombre, precioAntes: antes.precioBs, precioDespues: antes.precioBs };
     await tx.update(schema.productos).set(nuevo).where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, productoId)));
+    const [aud] = await tx
+      .insert(schema.auditoria)
+      .values({
+        tenantId,
+        quien: usuario,
+        accion: "producto_editado",
+        entidad: "producto",
+        entidadId: productoId,
+        detalle: Object.fromEntries(cambiados.map((k) => [k, { antes: ant[k], despues: (nuevo as Record<string, unknown>)[k] }])),
+      })
+      .returning({ id: schema.auditoria.id });
+    return {
+      ok: true as const,
+      cambios: cambiados,
+      auditoriaId: aud?.id,
+      nombre: typeof nuevo.nombre === "string" ? nuevo.nombre : antes.nombre,
+      precioAntes: antes.precioBs,
+      precioDespues: typeof nuevo.precioBs === "number" ? nuevo.precioBs : antes.precioBs,
+    };
+  });
+}
+
+const VENTANA_DESHACER_MS = 10 * 60 * 1000;
+const CAMPOS_EDITABLES_PRODUCTO = new Set(["nombre", "marca", "descripcion", "precioBs", "mayoreoDesdeUnidades", "categoriaId"]);
+
+/** Deshace una edición reciente (< 10 min) del mismo usuario si nadie cambió el producto después. */
+export async function deshacerEdicionProducto(
+  tenantId: string,
+  auditoriaId: number,
+  usuario: string,
+): Promise<{ ok: true; nombre: string } | { ok: false; mensaje: string }> {
+  if (!usuario.trim()) throw new Error("Deshacer requiere una persona identificada");
+  if (!Number.isInteger(auditoriaId) || auditoriaId <= 0) {
+    return { ok: false, mensaje: "No se encontró el cambio a deshacer." };
+  }
+
+  return db.transaction(async (tx) => {
+    const [aud] = await tx
+      .select()
+      .from(schema.auditoria)
+      .where(
+        and(
+          eq(schema.auditoria.tenantId, tenantId),
+          eq(schema.auditoria.id, auditoriaId),
+          eq(schema.auditoria.accion, "producto_editado"),
+        ),
+      );
+    if (!aud || !aud.entidadId) return { ok: false as const, mensaje: "No se encontró el cambio a deshacer." };
+    if (aud.quien !== usuario) return { ok: false as const, mensaje: "Solo quien hizo el cambio puede deshacerlo." };
+    if (Date.now() - aud.creado.getTime() > VENTANA_DESHACER_MS) {
+      return { ok: false as const, mensaje: "Pasó el tiempo para deshacer este cambio. Edítelo manualmente." };
+    }
+
+    const detalle = aud.detalle as Record<string, { antes: unknown; despues: unknown }> | null;
+    if (!detalle || typeof detalle !== "object" || Object.keys(detalle).length === 0) {
+      return { ok: false as const, mensaje: "No hay cambios para revertir." };
+    }
+
+    const [prod] = await tx
+      .select()
+      .from(schema.productos)
+      .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, aud.entidadId)))
+      .for("update");
+    if (!prod) return { ok: false as const, mensaje: "Ese producto ya no existe." };
+
+    const actual = prod as Record<string, unknown>;
+    const restaurar: Record<string, unknown> = {};
+    for (const [campo, cambio] of Object.entries(detalle)) {
+      if (!CAMPOS_EDITABLES_PRODUCTO.has(campo)) continue;
+      if (actual[campo] !== cambio.despues) {
+        return { ok: false as const, mensaje: "Este producto ya cambió de nuevo. Revíselo antes de corregirlo." };
+      }
+      restaurar[campo] = cambio.antes;
+    }
+    if (Object.keys(restaurar).length === 0) {
+      return { ok: false as const, mensaje: "No hay cambios para revertir." };
+    }
+
+    await tx
+      .update(schema.productos)
+      .set(restaurar as Partial<typeof schema.productos.$inferInsert>)
+      .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, aud.entidadId)));
+
     await tx.insert(schema.auditoria).values({
       tenantId,
       quien: usuario,
-      accion: "producto_editado",
+      accion: "producto_edicion_deshecha",
       entidad: "producto",
-      entidadId: productoId,
-      detalle: Object.fromEntries(cambiados.map((k) => [k, { antes: ant[k], despues: (nuevo as Record<string, unknown>)[k] }])),
+      entidadId: aud.entidadId,
+      detalle: { auditoriaId, restaurar },
     });
-    return { ok: true as const, cambios: cambiados };
+
+    const nombreFinal = typeof restaurar.nombre === "string" ? restaurar.nombre : prod.nombre;
+    return { ok: true as const, nombre: nombreFinal };
   });
 }
 

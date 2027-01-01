@@ -16,11 +16,14 @@ export {
   validarPrecioBs,
 } from "./validaciones";
 
-export { asegurarCategoria, limpiarCategoria, listarCategorias, slugCategoria } from "./categorias";
+export { asegurarCategoria, categoriaParecida, limpiarCategoria, listarCategorias, slugCategoria } from "./categorias";
+
+export { normalizarCodigoManual, prefijoDeNombre, siguienteCodigo } from "./codigos";
 
 export {
   definirProducto,
   descontinuarProducto,
+  deshacerEdicionProducto,
   editarProducto,
   fijarActivo,
   fijarVisibleClientes,
@@ -37,6 +40,7 @@ export {
   codigoDesdeNombreArchivo,
   crearVariante,
   eliminarImagenProducto,
+  fijarFotoPrincipal,
   fotosDeProductos,
   listarImagenesProducto,
   listarVariantes,
@@ -46,6 +50,8 @@ export {
   type MotivoErrorFotoLote,
   type ResultadoFotosLote,
 } from "./extra";
+
+export { buscarEnCatalogo } from "./busqueda";
 
 export {
   POR_PAGINA_TIENDA,

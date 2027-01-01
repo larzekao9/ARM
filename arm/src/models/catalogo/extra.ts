@@ -231,3 +231,40 @@ export async function quitarFotoProducto(tenantId: string, imagenId: number, usu
   await db.insert(schema.auditoria).values({ tenantId, quien: usuario, accion: "imagen_producto_eliminada", entidad: "producto", entidadId: img.productoId, detalle: { imagenId } });
   return true;
 }
+
+/** Pone la foto indicada en primer lugar, reordena las del mismo producto y deja auditoría. */
+export async function fijarFotoPrincipal(tenantId: string, imagenId: number, usuario: string): Promise<boolean> {
+  if (!usuario.trim()) throw new Error("Cambiar la foto principal requiere una persona identificada");
+  return db.transaction(async (tx) => {
+    const [objetivo] = await tx
+      .select()
+      .from(schema.imagenesProducto)
+      .where(and(eq(schema.imagenesProducto.tenantId, tenantId), eq(schema.imagenesProducto.id, imagenId)));
+    if (!objetivo) return false;
+
+    const todas = await tx
+      .select({ id: schema.imagenesProducto.id })
+      .from(schema.imagenesProducto)
+      .where(and(eq(schema.imagenesProducto.tenantId, tenantId), eq(schema.imagenesProducto.productoId, objetivo.productoId)))
+      .orderBy(asc(schema.imagenesProducto.orden), asc(schema.imagenesProducto.id));
+
+    const reordenadas = [objetivo.id, ...todas.map((f) => f.id).filter((id) => id !== objetivo.id)];
+    for (let i = 0; i < reordenadas.length; i++) {
+      await tx
+        .update(schema.imagenesProducto)
+        .set({ orden: i })
+        .where(and(eq(schema.imagenesProducto.tenantId, tenantId), eq(schema.imagenesProducto.id, reordenadas[i])));
+    }
+
+    await tx.insert(schema.auditoria).values({
+      tenantId,
+      quien: usuario,
+      accion: "imagen_principal_cambiada",
+      entidad: "producto",
+      entidadId: objetivo.productoId,
+      detalle: { imagenId: objetivo.id },
+    });
+
+    return true;
+  });
+}
