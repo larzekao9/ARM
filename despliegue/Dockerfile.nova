@@ -1,0 +1,20 @@
+FROM python:3.12-slim AS runner
+WORKDIR /app
+
+COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /usr/local/bin/uv
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev
+
+COPY alembic.ini ./
+COPY migrations/ ./migrations/
+COPY src/ ./src/
+
+RUN groupadd -g 10001 nova && useradd -m -u 10001 -g nova nova \
+    && mkdir -p /app/storage/receipts \
+    && chown -R nova:nova /app
+
+USER nova
+ENV PYTHONPATH=/app/src
+EXPOSE 8000
+CMD ["/app/.venv/bin/uvicorn", "nova.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

@@ -69,3 +69,6 @@ tunel-url.txt
 # claude / graphify (locales)
 /.claude/
 /graphify-out/
+
+# Plantilla de despliegue: sin secretos, sí se versiona
+!/despliegue/.env.ejemplo

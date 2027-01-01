@@ -1,0 +1,12 @@
+.env*
+!.env.example
+!.env.ejemplo
+.git
+node_modules
+.next
+.venv
+local
+storage
+plan-final
+plan-produccion
+*.log

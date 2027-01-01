@@ -1,0 +1,40 @@
+FROM node:26-slim AS builder
+WORKDIR /app
+
+# tsconfig.json: sin él, los guiones (`trabajos`, `admin:crear`) no encuentran @/ ni @nova/.
+COPY package.json package-lock.json tsconfig.json ./
+COPY packages/ ./packages/
+COPY arm/ ./arm/
+COPY scripts/ ./scripts/
+
+RUN npm ci
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+FROM node:26-slim AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && . /etc/os-release \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client-16 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Mismo número de usuario que Nova: la copia de seguridad lee los archivos de ambos.
+RUN groupadd -g 10001 arm && useradd -m -u 10001 -g arm arm \
+    && mkdir -p /app/local/storage /app/local/backups /app/nova-storage \
+    && chown -R arm:arm /app/local /app/nova-storage
+
+COPY --from=builder --chown=arm:arm /app/package.json /app/package-lock.json /app/tsconfig.json ./
+COPY --from=builder --chown=arm:arm /app/node_modules ./node_modules
+COPY --from=builder --chown=arm:arm /app/packages ./packages
+COPY --from=builder --chown=arm:arm /app/arm ./arm
+COPY --from=builder --chown=arm:arm /app/scripts ./scripts
+
+USER arm
+EXPOSE 3000
+CMD ["npm", "--prefix", "arm", "run", "start"]

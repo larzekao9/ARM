@@ -1,0 +1,18 @@
+{$ARM_DOMINIO} {
+	encode gzip
+	reverse_proxy arm:3000
+}
+
+{$NOVA_DOMINIO} {
+	encode gzip
+	# Solo webhooks de Kapso y salud son públicos; /arm/*, /ops/* y /sim/* quedan internos.
+	@publico {
+		path /webhooks/kapso /webhooks/kapso/* /health
+	}
+	handle @publico {
+		reverse_proxy nova:8000
+	}
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,208 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB_ARM:-nova}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+  crear_bases:
+    image: pgvector/pgvector:pg16
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGHOST: postgres
+      POSTGRES_DB_NOVA: ${POSTGRES_DB_NOVA:-nova_agente}
+    command:
+      - sh
+      - -ec
+      - |
+        psql -d postgres -tc "SELECT 1 FROM pg_database WHERE datname = '$$POSTGRES_DB_NOVA'" | grep -q 1 \
+          || psql -d postgres -c "CREATE DATABASE \"$$POSTGRES_DB_NOVA\""
+        psql -d "$$POSTGRES_DB_NOVA" -c "CREATE EXTENSION IF NOT EXISTS vector"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+
+  migrar:
+    build:
+      context: ..
+      dockerfile: despliegue/Dockerfile.arm
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_ARM:-nova}
+    command: ["sh", "-c", "cd arm && npx drizzle-kit migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+
+  migrar_nova:
+    build:
+      context: ../../agente-fusion
+      dockerfile: ../Agente + ARM/despliegue/Dockerfile.nova
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_NOVA:-nova_agente}
+    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    depends_on:
+      crear_bases:
+        condition: service_completed_successfully
+    restart: "no"
+    logging: *logging
+
+  arm:
+    build:
+      context: ..
+      dockerfile: despliegue/Dockerfile.arm
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_ARM:-nova}
+      PANEL_SECRET: ${PANEL_SECRET:?Defina PANEL_SECRET}
+      ADMIN_SECRET: ${ADMIN_SECRET:?Defina ADMIN_SECRET}
+      ARM_URL_PUBLICA: https://${ARM_DOMINIO:?Defina ARM_DOMINIO}
+      AGENTE_URL: http://nova:8000
+      AGENTE_SECRETO: ${AGENTE_SECRETO:?Defina AGENTE_SECRETO}
+      SOPORTE_WHATSAPP: ${SOPORTE_WHATSAPP:-}
+      REGISTRO_ABIERTO: ${REGISTRO_ABIERTO:-}
+      RESPALDO_EXTERNO_COMANDO: ${RESPALDO_EXTERNO_COMANDO:-}
+      ALMACEN_DRIVER: local
+    volumes:
+      - arm_storage:/app/local/storage
+      - respaldos:/app/local/backups
+    depends_on:
+      migrar:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'fetch(\"http://127.0.0.1:3000/api/salud\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+  trabajos:
+    build:
+      context: ..
+      dockerfile: despliegue/Dockerfile.arm
+    restart: unless-stopped
+    command: ["npx", "tsx", "scripts/enviar-eventos.ts"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_ARM:-nova}
+      NOVA_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_NOVA:-nova_agente}
+      PANEL_SECRET: ${PANEL_SECRET:?Defina PANEL_SECRET}
+      ARM_URL_PUBLICA: https://${ARM_DOMINIO:?Defina ARM_DOMINIO}
+      AGENTE_URL: http://nova:8000
+      AGENTE_SECRETO: ${AGENTE_SECRETO:?Defina AGENTE_SECRETO}
+      NOVA_STORAGE_DIR: /app/nova-storage
+      RESPALDO_EXTERNO_COMANDO: ${RESPALDO_EXTERNO_COMANDO:-}
+    volumes:
+      - arm_storage:/app/local/storage
+      - nova_storage:/app/nova-storage:ro
+      - respaldos:/app/local/backups
+    depends_on:
+      migrar:
+        condition: service_completed_successfully
+      migrar_nova:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'const fs=require(\"node:fs\");const st=fs.statSync(\"/app/local/backups/.trabajos-ok\");process.exit(Date.now()-st.mtimeMs<120000?0:1)'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+
+  # Solo para restaurar una copia: `docker compose … run --rm restaurar <copia> --confirmar`
+  restaurar:
+    profiles: ["herramientas"]
+    build:
+      context: ..
+      dockerfile: despliegue/Dockerfile.arm
+    user: "0:0"
+    entrypoint: ["bash", "scripts/restaurar.sh"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_ARM:-nova}
+      NOVA_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_NOVA:-nova_agente}
+      NOVA_STORAGE_DIR: /app/nova-storage
+    volumes:
+      - arm_storage:/app/local/storage
+      - nova_storage:/app/nova-storage
+      - respaldos:/app/local/backups:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+
+  nova:
+    build:
+      context: ../../agente-fusion
+      dockerfile: ../Agente + ARM/despliegue/Dockerfile.nova
+    restart: unless-stopped
+    environment:
+      NOVA_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_NOVA:-nova_agente}
+      ARM_API_BASE_URL: http://arm:3000
+      ARM_API_KEY: ${ARM_API_KEY:-}
+      ARM_EVENTS_SECRET: ${AGENTE_SECRETO:?Defina AGENTE_SECRETO}
+      KAPSO_API_KEY: ${KAPSO_API_KEY:?Defina KAPSO_API_KEY}
+      KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:?Defina KAPSO_WEBHOOK_SECRET}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Defina ANTHROPIC_API_KEY}
+      NOVA_URL_PUBLICA: https://${NOVA_DOMINIO:?Defina NOVA_DOMINIO}
+      MEMORIA_VECTORIAL: "false"
+    volumes:
+      - nova_storage:/app/storage
+    depends_on:
+      migrar_nova:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://127.0.0.1:8000/health\", timeout=3).status==200 else 1)'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      ARM_DOMINIO: ${ARM_DOMINIO:?Defina ARM_DOMINIO}
+      NOVA_DOMINIO: ${NOVA_DOMINIO:?Defina NOVA_DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      arm:
+        condition: service_healthy
+      nova:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  pg_data:
+  arm_storage:
+  nova_storage:
+  respaldos:
+  caddy_data:
+  caddy_config:
