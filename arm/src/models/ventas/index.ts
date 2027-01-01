@@ -10,6 +10,7 @@ export {
   registrarVentaMostrador,
   registrarVentaDePedido,
   anularVenta,
+  deshacerVentaReciente,
   listarVentas,
   detalleDeVenta,
   type TxVenta,

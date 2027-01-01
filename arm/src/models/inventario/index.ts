@@ -12,6 +12,7 @@ export {
   reponer,
   ajustar,
   ajustarStock,
+  deshacerMovimientoStock,
   cargarInicial,
   cargarStockInicial,
   fijarMinimo,

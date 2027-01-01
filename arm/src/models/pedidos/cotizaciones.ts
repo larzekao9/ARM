@@ -1,9 +1,10 @@
+import { montosDe } from "../datos";
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { redondear } from "@nova/contrato";
 import { ubicacionDeTexto } from "@nova/comun/ubicacion";
 import { db, schema } from "../db";
 import { emitirEvento } from "../eventos-salida";
-import { extraerDatosDelCliente } from "../clientes";
+import { extraerDatosDelCliente } from "../clientes-texto";
 import { transicionarPedido } from "./estados";
 import { registrarHistorial, type TxPedido } from "./historial";
 
@@ -28,7 +29,7 @@ const limpiar = (t: string, max: number) => t.replace(/[\u0000-\u001f\u007f<>`{}
 
 export type DatosDelivery = { direccion?: string; ubicacion?: string; telefono?: string; nota?: string };
 
-const RE_TELEFONO = /(?:\+?\s?591[\s-]?)?\b([67]\d{3}[\s-]?\d{4})\b|\b(?:tel[eé]fono|celular|cel|whatsapp|contacto)\s*(?:es|:)?\s*(\+?\d[\d\s-]{6,13}\d)/i;
+const RE_TELEFONO = /(?:\+?\s?591[\s-]?)?\b([67]\d{3}[\s-]?\d{4}|[39]\d{2}[\s-]?\d{3}[\s-]?\d{3,4})\b|\b(?:tel[eé]fono|celular|cel|whatsapp|contacto)\s*(?:es|:)?\s*(\+?\d[\d\s-]{6,13}\d)/i;
 const RE_NOTA = /\b(?:nota|referencia|ref|observaci[oó]n)\s*[:\-]\s*(.{3,200})/i;
 
 export function extraerDatosDelivery(texto: string): DatosDelivery {
@@ -145,6 +146,11 @@ export async function registrarDatosDelivery(
   if (recibido.length === 0) return { ok: false, motivo: "sin_datos" };
 
   return db.transaction(async (tx) => {
+    await tx
+      .select({ codigo: schema.pedidos.codigo })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, cot.pedidoCodigo)))
+      .for("update");
     const [vivo] = await tx
       .select()
       .from(schema.cotizacionesEnvio)
@@ -350,7 +356,7 @@ export async function pasarARecojo(
           resourceId: ped.resourceId ?? "sin-cliente",
           motivo: "atencion_cliente",
           pedidoCodigo: ped.codigo,
-          resumen: `El cliente prefiere recoger; ya pagó el envío: devolver Bs ${montoEnvio.toFixed(2)}`,
+          resumen: `El cliente prefiere recoger; ya pagó el envío: devolver ${(await montosDe(tenantId, tx))(montoEnvio)}`,
           detalle: `Pedido ${ped.codigo} (${p.origen}). Cotización #${cot.id} en estado ${cot.estado} (${cot.modalidadPago ?? "tienda"}).`,
         })
         .returning({ id: schema.tareasHumanas.id });
@@ -447,6 +453,11 @@ export async function elegirPagoEnvio(
   if (cot.estado !== "cotizada") return { ok: false, motivo: "no_cotizada" };
   const monto = cot.costoClienteBs ?? 0;
   return db.transaction(async (tx) => {
+    await tx
+      .select({ codigo: schema.pedidos.codigo })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, cot.pedidoCodigo)))
+      .for("update");
     const [vivo] = await tx.select().from(schema.cotizacionesEnvio).where(eq(schema.cotizacionesEnvio.id, cot.id)).for("update");
     if (!vivo || vivo.estado !== "cotizada") return { ok: false as const, motivo: "no_cotizada" as const };
     const estado = p.modalidad === "directo" ? ("aceptada" as const) : ("por_pagar" as const);
@@ -474,6 +485,11 @@ export type ResultadoPedirDelivery = { ok: true } | { ok: false; mensaje: string
 export async function marcarDeliveryPedido(tenantId: string, codigo: string, usuario: string): Promise<ResultadoPedirDelivery> {
   if (!usuario.trim()) throw new Error("Pedir un delivery requiere una persona identificada");
   return db.transaction(async (tx) => {
+    const [ped] = await tx
+      .select({ resourceId: schema.pedidos.resourceId })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, codigo)))
+      .for("update");
     const [cot] = await tx
       .select()
       .from(schema.cotizacionesEnvio)
@@ -488,10 +504,6 @@ export async function marcarDeliveryPedido(tenantId: string, codigo: string, usu
       .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, codigo), eq(schema.tareasHumanas.motivo, "pedir_delivery"), eq(schema.tareasHumanas.estado, "abierto")));
     await tx.insert(schema.auditoria).values({ tenantId, quien: usuario, accion: "delivery_pedido", entidad: "pedido", entidadId: codigo, detalle: { transportista: cot.transportista, modalidad: cot.modalidadPago } });
     // El cliente se entera de que su delivery ya está pedido (y cuánto pagarle al repartidor si paga directo).
-    const [ped] = await tx
-      .select({ resourceId: schema.pedidos.resourceId })
-      .from(schema.pedidos)
-      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, codigo)));
     await emitirEvento(tx, tenantId, {
       tipo: "delivery_pedido",
       pedidoCodigo: codigo,
@@ -520,7 +532,11 @@ export async function deliveryYaPedido(tenantId: string, codigo: string): Promis
 
 async function conItems<T extends { pedidoCodigo: string }>(tenantId: string, filas: T[]) {
   if (filas.length === 0) return [];
-  const items = await db.select().from(schema.pedidoItems).where(eq(schema.pedidoItems.tenantId, tenantId));
+  const codigos = [...new Set(filas.map((f) => f.pedidoCodigo))];
+  const items = await db
+    .select()
+    .from(schema.pedidoItems)
+    .where(and(eq(schema.pedidoItems.tenantId, tenantId), inArray(schema.pedidoItems.pedidoCodigo, codigos)));
   return filas.map((f) => ({ ...f, items: items.filter((i) => i.pedidoCodigo === f.pedidoCodigo).map((i) => `${i.cantidad} × ${i.nombre}`) }));
 }
 
@@ -564,4 +580,15 @@ export async function cotizacionDePedido(tenantId: string, codigo: string) {
     .orderBy(desc(schema.cotizacionesEnvio.id))
     .limit(1);
   return c ?? null;
+}
+
+/** Últimos costos de envío cotizados por este negocio, para detectar errores de dedo al cotizar. */
+export async function ultimosCostosEnvio(tenantId: string, limite = 20): Promise<number[]> {
+  const filas = await db
+    .select({ costo: schema.cotizacionesEnvio.costoClienteBs })
+    .from(schema.cotizacionesEnvio)
+    .where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), ne(schema.cotizacionesEnvio.estado, "cancelada")))
+    .orderBy(desc(schema.cotizacionesEnvio.id))
+    .limit(Math.max(1, Math.min(limite, 100)));
+  return filas.map((f) => f.costo).filter((c): c is number => typeof c === "number" && Number.isFinite(c) && c > 0);
 }

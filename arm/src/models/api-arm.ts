@@ -116,7 +116,12 @@ export async function autenticarCredencialApi(bearerToken: string, tenantIdHeade
   await db
     .update(schema.credencialesApiArm)
     .set({ ultimoUsoEn: new Date() })
-    .where(eq(schema.credencialesApiArm.id, fila.id));
+    .where(
+      and(
+        eq(schema.credencialesApiArm.id, fila.id),
+        sql`(${schema.credencialesApiArm.ultimoUsoEn} is null or ${schema.credencialesApiArm.ultimoUsoEn} < now() - interval '5 minutes')`,
+      ),
+    );
 
   return {
     ok: true,

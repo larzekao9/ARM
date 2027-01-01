@@ -1,3 +1,4 @@
+import { montosDe } from "../datos";
 import { and, desc, eq } from "drizzle-orm";
 import type { EstadoDePedido, PagoEstado, PedidoEstado } from "@nova/contrato";
 import { db, schema } from "../db";
@@ -11,8 +12,8 @@ import { estadoResumenPedido } from "./estados";
 
 type DeliveryInfo = NonNullable<EstadoDePedido["delivery"]>;
 
-function situacionDelivery(d: DeliveryInfo): string {
-  const monto = d.costoEnvioBs != null ? `Bs ${d.costoEnvioBs}` : "";
+function situacionDelivery(d: DeliveryInfo, escribir: (n: number) => string): string {
+  const monto = d.costoEnvioBs != null ? escribir(d.costoEnvioBs) : "";
   switch (d.estado) {
     case "pendiente_datos":
       return `DELIVERY: el pedido ya está pagado y falta coordinar el envío (faltan: ${d.faltan.join(", ")})`;
@@ -55,6 +56,7 @@ export async function estadoDePedidosCliente(
   resourceId: string,
   codigo?: string | null,
 ): Promise<EstadoDePedido[]> {
+  const escribir = await montosDe(tenantId);
   const filtros = [eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.resourceId, resourceId)];
   if (codigo) filtros.push(eq(schema.pedidos.codigo, codigo.trim().toUpperCase()));
 
@@ -101,7 +103,7 @@ export async function estadoDePedidosCliente(
             transportista: c.transportista ?? null,
             modalidadPago: (c.modalidadPago as DeliveryInfo["modalidadPago"]) ?? null,
           };
-          situacion += `. ${situacionDelivery(delivery)}`;
+          situacion += `. ${situacionDelivery(delivery, escribir)}`;
         }
       }
     }

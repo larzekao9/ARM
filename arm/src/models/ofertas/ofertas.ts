@@ -1,3 +1,4 @@
+import { localDelNegocio } from "../datos";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { OfertaEnProducto, OfertaPublica } from "@nova/contrato";
@@ -132,8 +133,10 @@ async function hidratarOfertas(
     catsPorOferta.set(r.ofertaId, arr);
   }
 
+  const { moneda } = await localDelNegocio(tenantId);
   return filas.map((f) => {
     const base: OfertaParaCalculo = {
+      moneda,
       id: f.id,
       nombre: f.nombre,
       tipo: f.tipo as TipoOferta,
@@ -199,8 +202,10 @@ export async function ofertasPorIds(tenantId: string, ids: number[]): Promise<Ma
     .from(schema.ofertas)
     .where(and(eq(schema.ofertas.tenantId, tenantId), inArray(schema.ofertas.id, unicos)));
   const mapa = new Map<number, OfertaParaCalculo>();
+  const { moneda } = await localDelNegocio(tenantId);
   for (const f of filas) {
     mapa.set(f.id, {
+      moneda,
       id: f.id,
       nombre: f.nombre,
       tipo: f.tipo as TipoOferta,

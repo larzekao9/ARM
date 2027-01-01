@@ -32,7 +32,7 @@ export {
   leerPedidos,
   pedidosSinPagarDe,
   liberarReservasVencidas,
-  liberarReservasSiHaceFalta,
+  liberarReservasDeTodos,
   type EntradaPedidoManual,
   type ResultadoPedidoManual,
   type ResultadoCancelacion,
@@ -73,6 +73,7 @@ export {
   cotizacionesPendientes,
   deliveriesPorPedir,
   cotizacionDePedido,
+  ultimosCostosEnvio,
   type DatosDelivery,
   type ResultadoDatosDelivery,
   type ResultadoCotizacionEnvio,
@@ -89,6 +90,7 @@ export {
   rechazarDevolucion,
   recibirDevolucion,
   registrarReembolso,
+  cerrarTareaDevolucion,
   listarDevoluciones,
   type ResultadoSolicitudDevolucion,
   type ResultadoDevolucion,
@@ -98,3 +100,12 @@ export {
 export { estadoDePedidosCliente } from "./estado";
 
 export { modificarPedido, type ResultadoModificacion } from "./modificar";
+
+export {
+  siguientePaso,
+  type Paso,
+  type PasoTienda,
+  type PasoCliente,
+  type PasoNadie,
+  type EntradaSiguientePaso,
+} from "./siguiente-paso";

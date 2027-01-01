@@ -20,7 +20,7 @@ import {
 import { transaccionApi } from "@/models/db";
 import { avisarConversacion, type EntradaAvisoConversacion } from "@/models/atencion";
 import { guardarNombreCliente } from "@/models/clientes";
-import { enlacesPublicosDeProductos } from "@/models/catalogo";
+import { buscarEnCatalogo, enlacesPublicosDeProductos } from "@/models/catalogo";
 import { buscarConocimiento } from "@/models/conocimiento";
 import { leerCatalogo } from "@/models/datos";
 import { cargarInformacionNegocio, leerSlugTiendaActiva } from "@/models/negocio";
@@ -65,22 +65,6 @@ const sinTildes = (s: string) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
-
-function filtrarProductos(catalogo: Producto[], texto?: string): Producto[] {
-  const limpio = texto ? sinTildes(texto).trim() : "";
-  if (!limpio) return catalogo;
-  const tokens = limpio.split(/[^a-z0-9ñ]+/).filter((t) => t.length >= 2);
-  if (tokens.length === 0) return catalogo;
-  return catalogo
-    .map((p) => {
-      const textoProd = sinTildes(`${p.id} ${p.nombre} ${p.categoria} ${p.marca} ${p.descripcion}`);
-      const aciertos = tokens.filter((t) => textoProd.includes(t)).length;
-      return { p, aciertos };
-    })
-    .filter((x) => x.aciertos > 0)
-    .sort((a, b) => b.aciertos - a.aciertos)
-    .map((x) => x.p);
-}
 
 function respuestaError(status: number, codigo: CodigoErrorApiArm, error: string, detalles?: Record<string, unknown>, headers?: Record<string, string>) {
   return Response.json(
@@ -128,11 +112,14 @@ async function ejecutarOperacion(
   switch (operacion) {
     case "buscarProductos": {
       const d = datos as { texto?: string };
-      const [catalogo, slugTienda] = await Promise.all([
-        leerCatalogo(tenantId, { soloVisibles: true }),
+      const limpio = d.texto ? sinTildes(d.texto).trim() : "";
+      const tokens = limpio ? limpio.split(/[^a-z0-9ñ]+/).filter((t) => t.length >= 2) : [];
+      const [filtrados, slugTienda] = await Promise.all([
+        tokens.length > 0
+          ? buscarEnCatalogo(tenantId, tokens, 50)
+          : leerCatalogo(tenantId, { soloVisibles: true }),
         leerSlugTiendaActiva(tenantId),
       ]);
-      const filtrados = filtrarProductos(catalogo, d.texto);
       const enlaces = await enlacesPublicosDeProductos(tenantId, slugTienda, filtrados);
       const ofertasPorProd = await mejorOfertaPorProducto(tenantId, filtrados);
       return {
@@ -518,12 +505,13 @@ export async function manejarOperacionApiV1(req: Request, operacion: string): Pr
       resultado = await ejecutar();
     }
 
-    // Auditoría HTTP después de commit. Si falla, el cliente puede repetir
-    // con la misma clave; jamás borrar el resultado comercial confirmado.
+    // Auditoría HTTP después de commit. No auditar lecturas correctas (escritura=false y status<400).
     const codigoError = resultado.statusHttp >= 400 && resultado.respuesta &&
       typeof resultado.respuesta === "object" && "codigo" in resultado.respuesta
       ? String(resultado.respuesta.codigo) : null;
-    await auditar(resultado.statusHttp, codigoError, replay);
+    if (def.escritura || resultado.statusHttp >= 400) {
+      await auditar(resultado.statusHttp, codigoError, replay);
+    }
     return Response.json(resultado.respuesta, {
       status: resultado.statusHttp,
       headers: { "cache-control": "no-store", ...(replay ? { "x-idempotency-replay": "true" } : {}) },

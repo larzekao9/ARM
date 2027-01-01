@@ -1,3 +1,5 @@
+import { formatearMonto } from "@nova/comun/moneda";
+import { localDelNegocio } from "../datos";
 import { and, eq } from "drizzle-orm";
 import {
   StockInsuficiente,
@@ -299,7 +301,9 @@ export async function modificarPedido(tenantId: string, entrada: EntradaModifica
       const partes = cambios.map((c) => (c.despues === 0 ? `quitó ${c.nombre}` : c.antes === 0 ? `agregó ${c.despues} × ${c.nombre}` : `${c.nombre}: ${c.antes} → ${c.despues}`));
       if (entregaCambia) partes.push(`entrega: ${entregaAntes} → ${entregaNueva}`);
       else if (direccion !== ped.direccion) partes.push("cambió la dirección de delivery");
-      partes.push(`total: Bs ${ped.totalBs} → Bs ${total}`);
+      const { moneda } = await localDelNegocio(tenantId, tx);
+      const escribir = (n: number) => (moneda === "Bs" ? `Bs ${n}` : formatearMonto(n, moneda)); // en bolivianos, el formato de siempre
+      partes.push(`total: ${escribir(ped.totalBs)} → ${escribir(total)}`);
       await registrarHistorial(tx, tenantId, {
         pedidoCodigo: codigo,
         carril: "pedido",

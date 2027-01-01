@@ -126,6 +126,18 @@ export async function marcarEnvioEntregado(
 ): Promise<{ ok: true; pedidoCompletado: boolean } | { ok: false; mensaje: string }> {
   if (!usuario.trim()) throw new Error("Marcar entregado requiere una persona identificada");
   return db.transaction(async (tx) => {
+    const [previo] = await tx
+      .select({ pedidoCodigo: schema.envios.pedidoCodigo })
+      .from(schema.envios)
+      .where(and(eq(schema.envios.tenantId, tenantId), eq(schema.envios.id, envioId)));
+    if (!previo) return { ok: false as const, mensaje: "No existe ese envío." };
+
+    await tx
+      .select({ codigo: schema.pedidos.codigo })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, previo.pedidoCodigo)))
+      .for("update");
+
     const [env] = await tx
       .select()
       .from(schema.envios)
@@ -155,8 +167,9 @@ export async function marcarEnvioEntregado(
     }
 
     const todoEntregado = itemsPed.length > 0 && itemsPed.every((i) => (entregadoPorProd.get(i.productoId) ?? 0) >= i.cantidad);
+    let pedidoCompletado = false;
     if (todoEntregado) {
-      await transicionarPedido(tx, tenantId, env.pedidoCodigo, {
+      const tr = await transicionarPedido(tx, tenantId, env.pedidoCodigo, {
         entregaEstado: "entregado",
         entregadoEn: ahora,
         pedidoEstado: "completado",
@@ -164,6 +177,7 @@ export async function marcarEnvioEntregado(
         notaEnvio: `envío #${envioId}`,
         auditar: false,
       });
+      pedidoCompletado = tr.ok;
     }
 
     await tx.insert(schema.auditoria).values({
@@ -172,9 +186,9 @@ export async function marcarEnvioEntregado(
       accion: "envio_entregado",
       entidad: "envio",
       entidadId: String(envioId),
-      detalle: { pedidoCodigo: env.pedidoCodigo, pedidoCompletado: todoEntregado },
+      detalle: { pedidoCodigo: env.pedidoCodigo, pedidoCompletado },
     });
-    return { ok: true as const, pedidoCompletado: todoEntregado };
+    return { ok: true as const, pedidoCompletado };
   });
 }
 
@@ -188,6 +202,18 @@ export async function registrarIncidenciaEnvio(
   const texto = p.incidencia.trim().slice(0, 400);
   if (!texto) return { ok: false, mensaje: "Describa la incidencia." };
   return db.transaction(async (tx) => {
+    const [previo] = await tx
+      .select({ pedidoCodigo: schema.envios.pedidoCodigo })
+      .from(schema.envios)
+      .where(and(eq(schema.envios.tenantId, tenantId), eq(schema.envios.id, envioId)));
+    if (!previo) return { ok: false as const, mensaje: "No existe ese envío." };
+
+    await tx
+      .select({ codigo: schema.pedidos.codigo })
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, previo.pedidoCodigo)))
+      .for("update");
+
     const [env] = await tx
       .select()
       .from(schema.envios)

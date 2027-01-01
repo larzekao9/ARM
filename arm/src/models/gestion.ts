@@ -33,6 +33,7 @@ export type Resumen = {
   clientes: { total: number; recurrentes: number };
   catalogo: { activos: number; agotados: number; stockBajo: number; valorInventarioBs: number };
   entregasPendientes: number;
+  enviosCobrados: { total: number; cantidad: number };
 };
 
 const num = (v: unknown) => Number(v ?? 0) || 0;
@@ -94,6 +95,7 @@ export async function resumenDeGestion(tenantId: string, dias = 30): Promise<Res
       valorInventarioBs: r2(controlados.reduce((s, p) => s + p.stock * p.precio, 0)),
     },
     entregasPendientes: ent.n,
+    enviosCobrados: rep.enviosCobrados,
   };
 }
 

@@ -1,9 +1,11 @@
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { montosDe } from "../datos";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { redondear, type ResultadoSolicitudDevolucion } from "@nova/contrato";
 import { db, schema } from "../db";
 import { emitirEvento } from "../eventos-salida";
 import { reponer } from "../inventario";
 import { transicionarPedido } from "./estados";
+import { registrarHistorial } from "./historial";
 
 export type { ResultadoSolicitudDevolucion };
 
@@ -43,6 +45,9 @@ export async function solicitarDevolucion(
     }
     if (!ped) {
       return { ok: false as const, motivo: "pedido_no_existe" as const, mensaje: "No se encontró ese pedido." };
+    }
+    if (ped.pedidoEstado === "cancelado") {
+      return { ok: false as const, motivo: "pedido_no_elegible" as const, mensaje: "Ese pedido está cancelado." };
     }
     if (ped.pagoEstado !== "pagado" && ped.pagoEstado !== "reembolsado") {
       return { ok: false as const, motivo: "pedido_no_elegible" as const, mensaje: "Solo se pueden devolver pedidos ya pagados." };
@@ -106,7 +111,7 @@ export async function solicitarDevolucion(
       resourceId: ped.resourceId ?? "sin-cliente",
       motivo: "devolucion",
       pedidoCodigo: codigo,
-      resumen: `Devolución #${dev.id} del pedido ${codigo} (Bs ${montoEstimado}): ${motivo}`,
+      resumen: `Devolución #${dev.id} del pedido ${codigo} (${(await montosDe(tenantId, tx))(montoEstimado)}): ${motivo}`,
     });
     await tx.insert(schema.auditoria).values({
       tenantId,
@@ -129,12 +134,27 @@ export type ResultadoDevolucion =
 export async function aprobarDevolucion(tenantId: string, devolucionId: number, usuario: string): Promise<ResultadoDevolucion> {
   if (!usuario.trim()) throw new Error("Aprobar una devolución requiere una persona identificada");
   return db.transaction(async (tx) => {
+    const [previa] = await tx
+      .select({ pedidoCodigo: schema.devoluciones.pedidoCodigo })
+      .from(schema.devoluciones)
+      .where(and(eq(schema.devoluciones.tenantId, tenantId), eq(schema.devoluciones.id, devolucionId)));
+    if (!previa) return { ok: false as const, motivo: "no_existe" as const, mensaje: "No existe esa devolución." };
+
+    const [ped] = await tx
+      .select()
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, previa.pedidoCodigo)))
+      .for("update");
+
     const [d] = await tx
       .select()
       .from(schema.devoluciones)
       .where(and(eq(schema.devoluciones.tenantId, tenantId), eq(schema.devoluciones.id, devolucionId)))
       .for("update");
     if (!d) return { ok: false as const, motivo: "no_existe" as const, mensaje: "No existe esa devolución." };
+    if (!ped || ped.pedidoEstado === "cancelado") {
+      return { ok: false as const, motivo: "estado_invalido" as const, mensaje: "Ese pedido está cancelado." };
+    }
     if (d.estado !== "solicitada") return { ok: false as const, motivo: "estado_invalido" as const, mensaje: "Esa devolución ya fue revisada." };
 
     const ahora = new Date();
@@ -151,6 +171,7 @@ export async function aprobarDevolucion(tenantId: string, devolucionId: number, 
           eq(schema.tareasHumanas.pedidoCodigo, d.pedidoCodigo),
           eq(schema.tareasHumanas.motivo, "devolucion"),
           eq(schema.tareasHumanas.estado, "abierto"),
+          sql`${schema.tareasHumanas.detalle} is distinct from 'pago_repetido'`,
         ),
       );
     await tx.insert(schema.auditoria).values({
@@ -161,14 +182,10 @@ export async function aprobarDevolucion(tenantId: string, devolucionId: number, 
       entidadId: String(devolucionId),
       detalle: { pedidoCodigo: d.pedidoCodigo },
     });
-    const [ped] = await tx
-      .select({ resourceId: schema.pedidos.resourceId })
-      .from(schema.pedidos)
-      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, d.pedidoCodigo)));
     await emitirEvento(tx, tenantId, {
       tipo: "devolucion_aprobada",
       pedidoCodigo: d.pedidoCodigo,
-      resourceId: ped?.resourceId ?? null,
+      resourceId: ped.resourceId ?? null,
       datos: { devolucionId },
     });
     return { ok: true as const, devolucionId, estado: "aprobada" };
@@ -180,6 +197,18 @@ export async function rechazarDevolucion(tenantId: string, devolucionId: number,
   if (!usuario.trim()) throw new Error("Rechazar una devolución requiere una persona identificada");
   const motivoLimpio = motivo.trim().slice(0, 300) || "Sin motivo";
   return db.transaction(async (tx) => {
+    const [previa] = await tx
+      .select({ pedidoCodigo: schema.devoluciones.pedidoCodigo })
+      .from(schema.devoluciones)
+      .where(and(eq(schema.devoluciones.tenantId, tenantId), eq(schema.devoluciones.id, devolucionId)));
+    if (!previa) return { ok: false as const, motivo: "no_existe" as const, mensaje: "No existe esa devolución." };
+
+    const [ped] = await tx
+      .select()
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, previa.pedidoCodigo)))
+      .for("update");
+
     const [d] = await tx
       .select()
       .from(schema.devoluciones)
@@ -202,6 +231,7 @@ export async function rechazarDevolucion(tenantId: string, devolucionId: number,
           eq(schema.tareasHumanas.pedidoCodigo, d.pedidoCodigo),
           eq(schema.tareasHumanas.motivo, "devolucion"),
           eq(schema.tareasHumanas.estado, "abierto"),
+          sql`${schema.tareasHumanas.detalle} is distinct from 'pago_repetido'`,
         ),
       );
     await tx.insert(schema.auditoria).values({
@@ -212,10 +242,6 @@ export async function rechazarDevolucion(tenantId: string, devolucionId: number,
       entidadId: String(devolucionId),
       detalle: { pedidoCodigo: d.pedidoCodigo, motivo: motivoLimpio },
     });
-    const [ped] = await tx
-      .select({ resourceId: schema.pedidos.resourceId })
-      .from(schema.pedidos)
-      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, d.pedidoCodigo)));
     await emitirEvento(tx, tenantId, {
       tipo: "devolucion_rechazada",
       pedidoCodigo: d.pedidoCodigo,
@@ -230,12 +256,27 @@ export async function rechazarDevolucion(tenantId: string, devolucionId: number,
 export async function recibirDevolucion(tenantId: string, devolucionId: number, usuario: string, reintegrarStock = true): Promise<ResultadoDevolucion> {
   if (!usuario.trim()) throw new Error("Recibir una devolución requiere una persona identificada");
   return db.transaction(async (tx) => {
+    const [previa] = await tx
+      .select({ pedidoCodigo: schema.devoluciones.pedidoCodigo })
+      .from(schema.devoluciones)
+      .where(and(eq(schema.devoluciones.tenantId, tenantId), eq(schema.devoluciones.id, devolucionId)));
+    if (!previa) return { ok: false as const, motivo: "no_existe" as const, mensaje: "No existe esa devolución." };
+
+    const [ped] = await tx
+      .select()
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, previa.pedidoCodigo)))
+      .for("update");
+
     const [d] = await tx
       .select()
       .from(schema.devoluciones)
       .where(and(eq(schema.devoluciones.tenantId, tenantId), eq(schema.devoluciones.id, devolucionId)))
       .for("update");
     if (!d) return { ok: false as const, motivo: "no_existe" as const, mensaje: "No existe esa devolución." };
+    if (!ped || ped.pedidoEstado === "cancelado") {
+      return { ok: false as const, motivo: "estado_invalido" as const, mensaje: "Ese pedido está cancelado." };
+    }
     if (d.estado !== "aprobada") return { ok: false as const, motivo: "estado_invalido" as const, mensaje: "Solo se puede recibir una devolución aprobada." };
 
     await tx
@@ -306,11 +347,12 @@ export async function registrarReembolso(
       .from(schema.reembolsos)
       .where(and(eq(schema.reembolsos.tenantId, tenantId), eq(schema.reembolsos.pedidoCodigo, p.pedidoCodigo), eq(schema.reembolsos.estado, "completado")));
     const yaReembolsado = redondear(previos.reduce((s, r) => s + r.montoBs, 0));
+    const escribir = await montosDe(tenantId, tx);
     if (redondear(yaReembolsado + monto) > ped.totalBs) {
       return {
         ok: false as const,
         motivo: "monto_invalido" as const,
-        mensaje: `El reembolso supera el total del pedido (disponible para reembolsar: Bs ${redondear(ped.totalBs - yaReembolsado)}).`,
+        mensaje: `El reembolso supera el total del pedido (disponible para reembolsar: ${escribir(redondear(ped.totalBs - yaReembolsado))}).`,
       };
     }
 
@@ -328,12 +370,24 @@ export async function registrarReembolso(
       })
       .returning({ id: schema.reembolsos.id });
 
-    if (ped.pagoEstado !== "reembolsado") {
-      await transicionarPedido(tx, tenantId, p.pedidoCodigo, {
-        pagoEstado: "reembolsado",
+    const totalTrasReembolso = redondear(yaReembolsado + monto);
+    if (totalTrasReembolso >= redondear(ped.totalBs) - 0.005) {
+      if (ped.pagoEstado !== "reembolsado") {
+        await transicionarPedido(tx, tenantId, p.pedidoCodigo, {
+          pagoEstado: "reembolsado",
+          usuario: p.usuario,
+          notaPago: `reembolso #${r.id} (${escribir(monto)} por ${metodo})`,
+          auditar: false,
+        });
+      }
+    } else {
+      await registrarHistorial(tx, tenantId, {
+        pedidoCodigo: p.pedidoCodigo,
+        carril: "pago",
+        estadoAnterior: ped.pagoEstado,
+        estadoNuevo: ped.pagoEstado,
         usuario: p.usuario,
-        notaPago: `reembolso #${r.id} (Bs ${monto} por ${metodo})`,
-        auditar: false,
+        nota: `reembolso parcial #${r.id} (${escribir(monto)} por ${metodo})`,
       });
     }
 
@@ -347,6 +401,41 @@ export async function registrarReembolso(
     });
 
     return { ok: true as const, reembolsoId: r.id, montoBs: monto };
+  });
+}
+
+/** SOLO PANEL. Cierra una tarea humana de motivo `devolucion` (ej. pago duplicado ya resuelto). Deja auditoría y no emite avisos. */
+export async function cerrarTareaDevolucion(
+  tenantId: string,
+  tareaId: number,
+  usuario: string,
+): Promise<{ ok: true } | { ok: false; mensaje: string }> {
+  if (!usuario.trim()) throw new Error("Cerrar una tarea requiere una persona identificada");
+  return db.transaction(async (tx) => {
+    const [actualizada] = await tx
+      .update(schema.tareasHumanas)
+      .set({ estado: "atendido", atendidoEn: new Date(), atendidoPor: usuario })
+      .where(
+        and(
+          eq(schema.tareasHumanas.tenantId, tenantId),
+          eq(schema.tareasHumanas.id, tareaId),
+          eq(schema.tareasHumanas.motivo, "devolucion"),
+          eq(schema.tareasHumanas.estado, "abierto"),
+        ),
+      )
+      .returning({ id: schema.tareasHumanas.id, pedidoCodigo: schema.tareasHumanas.pedidoCodigo, detalle: schema.tareasHumanas.detalle });
+    if (!actualizada) {
+      return { ok: false as const, mensaje: "Esa tarea ya estaba cerrada o no existe." };
+    }
+    await tx.insert(schema.auditoria).values({
+      tenantId,
+      quien: usuario,
+      accion: "tarea_devolucion_cerrada",
+      entidad: "tarea_humana",
+      entidadId: String(tareaId),
+      detalle: { pedidoCodigo: actualizada.pedidoCodigo, detalle: actualizada.detalle },
+    });
+    return { ok: true as const };
   });
 }
 

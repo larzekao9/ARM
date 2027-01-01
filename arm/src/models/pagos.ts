@@ -1,3 +1,4 @@
+import { montosDe } from "./datos";
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import type { CandidatoComprobante, ConceptoComprobante } from "@nova/contrato";
 import { db, schema } from "./db";
@@ -301,6 +302,7 @@ export async function registrarComprobante(
     } else {
       await marcarCotizacionPorValidar(tx, destino.cotizacionId);
     }
+    const monto = await montosDe(tenantId, tx);
     await tx.insert(schema.tareasHumanas).values({
       tenantId,
       resourceId: p.resourceId,
@@ -308,8 +310,8 @@ export async function registrarComprobante(
       pedidoCodigo: pedido.codigo,
       resumen:
         concepto === "envio"
-          ? `Validar comprobante #${c.id} del ENVÍO del pedido ${pedido.codigo} (Bs ${totalEsperado})`
-          : `Validar comprobante #${c.id} del pedido ${pedido.codigo} (total Bs ${pedido.totalBs})`,
+          ? `Validar comprobante #${c.id} del ENVÍO del pedido ${pedido.codigo} (${monto(totalEsperado)})`
+          : `Validar comprobante #${c.id} del pedido ${pedido.codigo} (total ${monto(pedido.totalBs)})`,
     });
     await auditar(tx, tenantId, "sistema", "comprobante_registrado", c.id, { pedido: pedido.codigo, concepto, validaciones });
     return {
@@ -326,13 +328,32 @@ export async function registrarComprobante(
 
 export type ResultadoRevision =
   | { ok: true; pedidoCodigo: string }
-  | { ok: false; motivo: "no_existe" | "ya_revisado" | "operacion_duplicada" };
+  | { ok: false; motivo: "no_existe" | "ya_revisado" | "operacion_duplicada" | "pedido_ya_pagado" };
+
+export type ResultadoRechazo =
+  | { ok: true; pedidoCodigo: string; avisado: boolean }
+  | { ok: false; motivo: "no_existe" | "ya_revisado" };
 
 /** SOLO PANEL. Una persona aprueba: el pedido pasa a `pagado` y `confirmado`. Queda auditado quién lo hizo. */
 export async function aprobarComprobante(tenantId: string, id: number, usuario: string): Promise<ResultadoRevision> {
   if (!usuario.trim()) throw new Error("Aprobar requiere una persona identificada");
   try {
     return await db.transaction(async (tx) => {
+      // 1. Leer SIN bloquear, solo para saber de qué pedido es.
+      const [previo] = await tx
+        .select({ codigo: schema.comprobantes.pedidoCodigo })
+        .from(schema.comprobantes)
+        .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.id, id)));
+      if (!previo) return { ok: false as const, motivo: "no_existe" as const };
+
+      // 2. Bloquear el pedido primero (orden único: pedidos -> comprobantes).
+      const [ped] = await tx
+        .select()
+        .from(schema.pedidos)
+        .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, previo.codigo)))
+        .for("update");
+
+      // 3. Bloquear y volver a leer el comprobante: su estado pudo cambiar mientras se esperaba.
       const [c] = await tx
         .select()
         .from(schema.comprobantes)
@@ -341,11 +362,9 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
       if (!c) return { ok: false as const, motivo: "no_existe" as const };
       if (c.estado !== "por_validar") return { ok: false as const, motivo: "ya_revisado" as const };
 
-      const [ped] = await tx
-        .select()
-        .from(schema.pedidos)
-        .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, c.pedidoCodigo)))
-        .for("update");
+      if (c.concepto === "pedido" && (ped?.pagoEstado === "pagado" || ped?.pagoEstado === "reembolsado")) {
+        return { ok: false as const, motivo: "pedido_ya_pagado" as const };
+      }
 
       // Si la operación ya fue aprobada en otro comprobante, el índice único de la base lo impide (se captura abajo).
       const ahora = new Date();
@@ -367,7 +386,7 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
         return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
       }
       const nuevaEntrega = ped?.entregaEstado === "cotizado" ? ("por_preparar" as const) : undefined;
-      await transicionarPedido(tx, tenantId, c.pedidoCodigo, {
+      const tr = await transicionarPedido(tx, tenantId, c.pedidoCodigo, {
         pagoEstado: "pagado",
         pedidoEstado: "confirmado",
         ...(nuevaEntrega ? { entregaEstado: nuevaEntrega } : {}),
@@ -376,6 +395,7 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
         notaPago: `comprobante #${id} aprobado`,
         auditar: false,
       });
+      if (!tr.ok) throw new Error(tr.mensaje);
       await tx
         .update(schema.tareasHumanas)
         .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
@@ -398,9 +418,10 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
       await auditar(tx, tenantId, usuario, "comprobante_aprobado", id, { pedido: c.pedidoCodigo, validaciones: c.validaciones });
       return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
     });
-  } catch (e: any) {
+  } catch (e: unknown) {
     // Drizzle envuelve el error de Postgres: el código real está en e.cause.
-    const pg = e?.cause ?? e;
+    const err = e as { cause?: { code?: string; constraint?: string; message?: string }; code?: string; constraint?: string; message?: string };
+    const pg = err?.cause ?? err;
     if (pg?.code === "23505" && /comprobantes_operacion_aprobada_unica/.test(String(pg?.constraint ?? pg?.message))) {
       return { ok: false, motivo: "operacion_duplicada" };
     }
@@ -409,10 +430,31 @@ export async function aprobarComprobante(tenantId: string, id: number, usuario: 
 }
 
 /** SOLO PANEL. El pedido vuelve a `pendiente_pago` para que el cliente pueda reenviar el comprobante. */
-export async function rechazarComprobante(tenantId: string, id: number, usuario: string, motivo: string): Promise<ResultadoRevision> {
+export async function rechazarComprobante(
+  tenantId: string,
+  id: number,
+  usuario: string,
+  motivo: string,
+  opciones?: { pagoRepetido?: boolean },
+): Promise<ResultadoRechazo> {
   if (!usuario.trim()) throw new Error("Rechazar requiere una persona identificada");
   const motivoLimpio = limpiar(motivo, 300) ?? "Sin motivo";
   return db.transaction(async (tx) => {
+    // 1. Leer sin bloquear para saber el pedido.
+    const [previo] = await tx
+      .select({ codigo: schema.comprobantes.pedidoCodigo })
+      .from(schema.comprobantes)
+      .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.id, id)));
+    if (!previo) return { ok: false as const, motivo: "no_existe" as const };
+
+    // 2. Bloquear el pedido primero.
+    const [ped] = await tx
+      .select()
+      .from(schema.pedidos)
+      .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, previo.codigo)))
+      .for("update");
+
+    // 3. Bloquear y volver a leer el comprobante.
     const [c] = await tx
       .select()
       .from(schema.comprobantes)
@@ -440,20 +482,38 @@ export async function rechazarComprobante(tenantId: string, id: number, usuario:
         resourceId: c.resourceId,
         datos: { motivo: motivoLimpio.slice(0, 200) },
       });
-      return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
+      return { ok: true as const, pedidoCodigo: c.pedidoCodigo, avisado: true };
     }
+
+    if (opciones?.pagoRepetido) {
+      const monto = c.montoBs ?? ped?.totalBs ?? 0;
+      const montoFmt = (await montosDe(tenantId, tx))(monto);
+      await tx.insert(schema.tareasHumanas).values({
+        tenantId,
+        resourceId: c.resourceId,
+        motivo: "devolucion",
+        pedidoCodigo: c.pedidoCodigo,
+        detalle: "pago_repetido",
+        resumen: `El cliente pagó dos veces el pedido ${c.pedidoCodigo}: devolver ${montoFmt}.`,
+      });
+    }
+
     // Si no queda otro comprobante por validar de ese pedido, pagoEstado pasa a rechazado (puede reenviar comprobante).
+    let avisado = false;
     const quedan = await tx
       .select({ id: schema.comprobantes.id })
       .from(schema.comprobantes)
       .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.pedidoCodigo, c.pedidoCodigo), eq(schema.comprobantes.estado, "por_validar")));
     if (quedan.length === 0) {
-      await transicionarPedido(tx, tenantId, c.pedidoCodigo, {
+      const tr = await transicionarPedido(tx, tenantId, c.pedidoCodigo, {
         pagoEstado: "rechazado",
         usuario,
         notaPago: motivoLimpio,
         auditar: false,
       });
+      if (tr.ok && tr.cambiado && tr.despues.pagoEstado === "rechazado") {
+        avisado = true;
+      }
       await tx
         .update(schema.tareasHumanas)
         .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: usuario })
@@ -466,8 +526,12 @@ export async function rechazarComprobante(tenantId: string, id: number, usuario:
           ),
         );
     }
-    await auditar(tx, tenantId, usuario, "comprobante_rechazado", id, { pedido: c.pedidoCodigo, motivo: motivoLimpio });
-    return { ok: true as const, pedidoCodigo: c.pedidoCodigo };
+    await auditar(tx, tenantId, usuario, "comprobante_rechazado", id, {
+      pedido: c.pedidoCodigo,
+      motivo: motivoLimpio,
+      ...(opciones?.pagoRepetido ? { pagoRepetido: true } : {}),
+    });
+    return { ok: true as const, pedidoCodigo: c.pedidoCodigo, avisado };
   });
 }
 

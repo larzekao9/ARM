@@ -1,3 +1,4 @@
+import { MONEDA_DEFECTO, formatearMonto } from "@nova/comun/moneda";
 import { redondear } from "@nova/contrato";
 
 /**
@@ -25,6 +26,8 @@ export type OfertaParaCalculo = {
   activa: boolean;
   productoIds?: string[];
   categoriaIds?: number[];
+  /** Moneda del negocio, para escribir la etiqueta. */
+  moneda?: string;
 };
 
 export type LineaParaOferta = {
@@ -73,9 +76,13 @@ export function formatearBs(n: number, sinDecimalesEntero = false): string {
   return r.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** En bolivianos conserva el «Bs 50» corto de siempre; las demás monedas usan su formato. */
+const etiquetaMonto = (n: number, moneda?: string, corto = false) =>
+  moneda && moneda !== MONEDA_DEFECTO ? formatearMonto(redondear(n), moneda) : `Bs ${formatearBs(n, corto)}`;
+
 /** Texto corto para mostrar una oferta al cliente o en el panel. */
 export function etiquetaDeOferta(
-  oferta: Pick<OfertaParaCalculo, "tipo" | "valor" | "lleva" | "paga">,
+  oferta: Pick<OfertaParaCalculo, "tipo" | "valor" | "lleva" | "paga" | "moneda">,
 ): string {
   switch (oferta.tipo) {
     case "porcentaje": {
@@ -84,9 +91,9 @@ export function etiquetaDeOferta(
       return `${txt}% menos`;
     }
     case "monto":
-      return `Bs ${formatearBs(Number(oferta.valor ?? 0), true)} menos`;
+      return `${etiquetaMonto(Number(oferta.valor ?? 0), oferta.moneda, true)} menos`;
     case "precio_especial":
-      return `a Bs ${formatearBs(Number(oferta.valor ?? 0))}`;
+      return `a ${etiquetaMonto(Number(oferta.valor ?? 0), oferta.moneda)}`;
     case "lleva_paga":
       return `lleva ${oferta.lleva ?? 0}, paga ${oferta.paga ?? 0}`;
   }

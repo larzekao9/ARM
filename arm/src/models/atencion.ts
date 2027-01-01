@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db, schema } from "./db";
+import { secretoDe } from "./eventos-salida";
 
 /**
  * Escritor único y lecturas de `conversaciones_canal` (bandeja de atención humana, D5/D9).
@@ -184,5 +185,5 @@ export async function leerDestinoAgente(
       return null;
     }
   }
-  return { urlApi: base.replace(/\/+$/, ""), secreto: dest.secreto };
+  return { urlApi: base.replace(/\/+$/, ""), secreto: secretoDe(dest) };
 }

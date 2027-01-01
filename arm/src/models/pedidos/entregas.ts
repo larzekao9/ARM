@@ -1,4 +1,4 @@
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { db, schema } from "../db";
 import { deliveryYaPedido } from "./cotizaciones";
 import { transicionarPedido } from "./estados";
@@ -108,11 +108,21 @@ export async function entregasPendientes(tenantId: string) {
     )
     .orderBy(asc(schema.pedidos.numero));
   if (filas.length === 0) return [];
-  const items = await db.select().from(schema.pedidoItems).where(eq(schema.pedidoItems.tenantId, tenantId));
+  const codigos = filas.map((f) => f.codigo);
+  const items = await db
+    .select()
+    .from(schema.pedidoItems)
+    .where(and(eq(schema.pedidoItems.tenantId, tenantId), inArray(schema.pedidoItems.pedidoCodigo, codigos)));
   const cots = await db
     .select({ pedidoCodigo: schema.cotizacionesEnvio.pedidoCodigo, estado: schema.cotizacionesEnvio.estado })
     .from(schema.cotizacionesEnvio)
-    .where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), ne(schema.cotizacionesEnvio.estado, "cancelada")))
+    .where(
+      and(
+        eq(schema.cotizacionesEnvio.tenantId, tenantId),
+        inArray(schema.cotizacionesEnvio.pedidoCodigo, codigos),
+        ne(schema.cotizacionesEnvio.estado, "cancelada"),
+      ),
+    )
     .orderBy(asc(schema.cotizacionesEnvio.id));
   const etapa = new Map(cots.map((c) => [c.pedidoCodigo, c.estado]));
   return filas.map((f) => ({

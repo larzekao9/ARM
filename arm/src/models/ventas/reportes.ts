@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { redondear } from "@nova/contrato";
 import { db, schema } from "../db";
 import { RESOURCE_MOSTRADOR } from "../pedidos";
@@ -53,26 +53,28 @@ export type ReporteVentas = {
   porDia: Array<{ dia: string; total: number; pedidos: number }>;
   topProductos: Array<{ productoId: string; nombre: string; unidades: number; total: number }>;
   clientes: { total: number; recurrentes: number };
+  enviosCobrados: { total: number; cantidad: number };
 };
 
 /** Reporte completo de ventas de los últimos `dias` días sobre el libro `ventas` (restando reembolsos completados). */
 export async function reporteVentas(tenantId: string, dias = 30): Promise<ReporteVentas> {
   dias = Math.min(Math.max(Math.floor(dias) || 30, 1), 365);
   const zona = await zonaHorariaDeNegocio(tenantId);
-  const desde = new Date(Date.now() - dias * 86_400_000);
+  const ahora = new Date();
+  const fechaInicioLocal = fechaLocalEnZona(-(dias - 1), zona, ahora);
 
   const completadaEnPeriodo = and(
     eq(schema.ventas.tenantId, tenantId),
     eq(schema.ventas.estado, "completada"),
-    gte(schema.ventas.fecha, desde),
+    sql`(${schema.ventas.fecha} at time zone ${zona})::date >= ${fechaInicioLocal}::date`,
   );
   const reembolsoEnPeriodo = and(
     eq(schema.reembolsos.tenantId, tenantId),
     eq(schema.reembolsos.estado, "completado"),
-    gte(schema.reembolsos.creado, desde),
+    sql`(${schema.reembolsos.creado} at time zone ${zona})::date >= ${fechaInicioLocal}::date`,
   );
 
-  const [[v], [rPer], [h], [rHoy], porOrigenFilas, porMetodoFilas, porDiaFilas, top, compras] = await Promise.all([
+  const [[v], [rPer], [h], [rHoy], porOrigenFilas, porMetodoFilas, porDiaFilas, top, compras, enviosRes] = await Promise.all([
     db.select({ total: sql<string>`coalesce(sum(${schema.ventas.totalBs}),0)`, n: sql<number>`count(*)::int` }).from(schema.ventas).where(completadaEnPeriodo),
     db.select({ total: sql<string>`coalesce(sum(${schema.reembolsos.montoBs}),0)` }).from(schema.reembolsos).where(reembolsoEnPeriodo),
     db
@@ -132,14 +134,41 @@ export async function reporteVentas(tenantId: string, dias = 30): Promise<Report
       .from(schema.ventas)
       .where(and(eq(schema.ventas.tenantId, tenantId), eq(schema.ventas.estado, "completada")))
       .groupBy(schema.ventas.resourceId),
+    db.execute(sql`
+      select
+        coalesce(sum(cots.costo_cliente_bs), 0) as total,
+        count(*)::int as cantidad
+      from (
+        select distinct comp.pedido_codigo
+        from comprobantes comp
+        where comp.tenant_id = ${tenantId}
+          and comp.estado = 'aprobado'
+          and comp.concepto = 'envio'
+          and comp.revisado_en is not null
+          and (comp.revisado_en at time zone ${zona})::date >= ${fechaInicioLocal}::date
+      ) aprob
+      join lateral (
+        select ce.costo_cliente_bs
+        from cotizaciones_envio ce
+        where ce.tenant_id = ${tenantId}
+          and ce.pedido_codigo = aprob.pedido_codigo
+          and ce.costo_cliente_bs is not null
+        order by ce.id desc
+        limit 1
+      ) cots on true
+    `),
   ]);
+
+  const filaEnvios = (enviosRes.rows[0] ?? {}) as { total?: string | number; cantidad?: number };
+  const enviosCobrados = {
+    total: redondear(num(filaEnvios.total)),
+    cantidad: Number(filaEnvios.cantidad ?? 0) || 0,
+  };
 
   const porDiaMapa = new Map(porDiaFilas.map((f) => [f.dia, f]));
   const porDia: ReporteVentas["porDia"] = [];
-  const hoyLocal = new Date(new Date().toLocaleString("en-US", { timeZone: zona }));
-  for (let i = Math.min(dias, 14) - 1; i >= 0; i--) {
-    const d = new Date(hoyLocal.getTime() - i * 86_400_000);
-    const clave = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  for (let i = dias - 1; i >= 0; i--) {
+    const clave = fechaLocalEnZona(-i, zona, ahora);
     const f = porDiaMapa.get(clave);
     porDia.push({ dia: clave, total: redondear(num(f?.total)), pedidos: f?.n ?? 0 });
   }
@@ -155,7 +184,7 @@ export async function reporteVentas(tenantId: string, dias = 30): Promise<Report
   const clientesReales = compras.filter((x) => x.r && x.r !== RESOURCE_MOSTRADOR);
 
   return {
-    desde: desde.toISOString(),
+    desde: fechaInicioLocal,
     dias,
     zonaHoraria: zona,
     vendido,
@@ -169,6 +198,7 @@ export async function reporteVentas(tenantId: string, dias = 30): Promise<Report
     porDia,
     topProductos: top.map((t) => ({ productoId: t.productoId, nombre: t.nombre, unidades: t.unidades, total: redondear(num(t.total)) })),
     clientes: { total: clientesReales.length, recurrentes: clientesReales.filter((x) => x.n > 1).length },
+    enviosCobrados,
   };
 }
 

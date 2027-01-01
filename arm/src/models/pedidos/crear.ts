@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 import { emitirEvento } from "../eventos-salida";
 import {
   PedidoInvalido,
@@ -190,11 +190,24 @@ export async function anularPedidoPendiente(tx: TxPedido, tenantId: string, codi
   await tx
     .update(schema.cotizacionesEnvio)
     .set({ estado: "cancelada" })
-    .where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.pedidoCodigo, codigo), eq(schema.cotizacionesEnvio.estado, "pendiente")));
+    .where(
+      and(
+        eq(schema.cotizacionesEnvio.tenantId, tenantId),
+        eq(schema.cotizacionesEnvio.pedidoCodigo, codigo),
+        notInArray(schema.cotizacionesEnvio.estado, ["pedida", "rechazada", "cancelada"]),
+      ),
+    );
   await tx
     .update(schema.tareasHumanas)
     .set({ estado: "atendido", atendidoEn: new Date(), atendidoPor: "sistema" })
-    .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, codigo), eq(schema.tareasHumanas.estado, "abierto")));
+    .where(
+      and(
+        eq(schema.tareasHumanas.tenantId, tenantId),
+        eq(schema.tareasHumanas.pedidoCodigo, codigo),
+        eq(schema.tareasHumanas.estado, "abierto"),
+        sql`${schema.tareasHumanas.detalle} is distinct from 'pago_repetido'`,
+      ),
+    );
 
   const items = await tx
     .select()
@@ -412,6 +425,8 @@ export type EntradaPedidoManual = {
   items: Array<{ productoId: string; cantidad: number }>;
   tipoEntrega: "recojo" | "delivery";
   direccion?: string | null;
+  /** Solo válido si el cliente es de WhatsApp (`wa:`): permite crear el delivery sin dirección para pedírsela luego. */
+  direccionPendiente?: boolean;
   usuario: string;
 };
 
@@ -425,6 +440,22 @@ export type ResultadoPedidoManual =
  */
 export async function crearPedidoManual(tenantId: string, entrada: EntradaPedidoManual): Promise<ResultadoPedidoManual> {
   if (!entrada.usuario.trim()) throw new Error("Crear un pedido manual requiere una persona identificada");
+
+  if (entrada.tipoEntrega === "delivery") {
+    let tieneDireccion = Boolean(entrada.direccion?.trim());
+    if (!tieneDireccion && entrada.resourceId?.trim()) {
+      const [cli] = await db
+        .select({ direccion: schema.clientes.direccion })
+        .from(schema.clientes)
+        .where(and(eq(schema.clientes.tenantId, tenantId), eq(schema.clientes.resourceId, entrada.resourceId.trim())));
+      tieneDireccion = Boolean(cli?.direccion?.trim());
+    }
+    const puedePendiente = Boolean(entrada.direccionPendiente && entrada.resourceId?.trim().startsWith("wa:"));
+    if (!tieneDireccion && !puedePendiente) {
+      return { ok: false, motivo: "datos_invalidos", mensaje: "Escriba la dirección de entrega." };
+    }
+  }
+
   const r = await calcular(tenantId, {
     items: entrada.items,
     entrega: entrada.tipoEntrega,
@@ -456,6 +487,10 @@ export async function crearPedidoManual(tenantId: string, entrada: EntradaPedido
 
 const ENTREGAS_CANCELABLES = new Set(["por_cotizar", "cotizado", "por_preparar", "preparando"]);
 
+export type ResultadoCancelacionExtendido =
+  | (Extract<ResultadoCancelacion, { ok: true }> & { deliveryYaPedido?: boolean })
+  | Extract<ResultadoCancelacion, { ok: false }>;
+
 /**
  * Cancela un pedido ANTES de ser despachado/entregado (F3 §8).
  * Usa `transicionarPedido` y libera el stock mediante `models/inventario`.
@@ -463,7 +498,7 @@ const ENTREGAS_CANCELABLES = new Set(["por_cotizar", "cotizado", "por_preparar",
 export async function cancelarPedido(
   tenantId: string,
   p: { codigo: string; resourceId?: string | null; motivo: string; usuario: string },
-): Promise<ResultadoCancelacion> {
+): Promise<ResultadoCancelacionExtendido> {
   const motivo = p.motivo.trim().slice(0, 300) || "Cancelado";
   const codigo = p.codigo.trim().toUpperCase();
   return db.transaction(async (tx) => {
@@ -496,30 +531,99 @@ export async function cancelarPedido(
       return { ok: false as const, motivo: "ya_cancelado" as const, mensaje: tr.mensaje, requierePersona: false };
     }
 
+    const ahora = new Date();
     const compsPendientes = await tx
       .update(schema.comprobantes)
       .set({ estado: "rechazado", motivoRechazo: "Pedido cancelado" })
       .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.pedidoCodigo, codigo), eq(schema.comprobantes.estado, "por_validar")))
       .returning({ id: schema.comprobantes.id });
 
+    // Pasar a rechazada las devoluciones solicitadas o aprobadas (sin emitir devolucion_rechazada).
+    await tx
+      .update(schema.devoluciones)
+      .set({ estado: "rechazada", motivoRechazo: "Pedido cancelado", revisadoPor: p.usuario, revisadoEn: ahora })
+      .where(
+        and(
+          eq(schema.devoluciones.tenantId, tenantId),
+          eq(schema.devoluciones.pedidoCodigo, codigo),
+          inArray(schema.devoluciones.estado, ["solicitada", "aprobada"]),
+        ),
+      );
+
+    const cotsPedidas = await tx
+      .select({ id: schema.cotizacionesEnvio.id })
+      .from(schema.cotizacionesEnvio)
+      .where(
+        and(
+          eq(schema.cotizacionesEnvio.tenantId, tenantId),
+          eq(schema.cotizacionesEnvio.pedidoCodigo, codigo),
+          eq(schema.cotizacionesEnvio.estado, "pedida"),
+        ),
+      );
+    const deliveryYaPedido = cotsPedidas.length > 0;
+
     await tx
       .update(schema.cotizacionesEnvio)
       .set({ estado: "cancelada" })
-      .where(and(eq(schema.cotizacionesEnvio.tenantId, tenantId), eq(schema.cotizacionesEnvio.pedidoCodigo, codigo), eq(schema.cotizacionesEnvio.estado, "pendiente")));
+      .where(
+        and(
+          eq(schema.cotizacionesEnvio.tenantId, tenantId),
+          eq(schema.cotizacionesEnvio.pedidoCodigo, codigo),
+          notInArray(schema.cotizacionesEnvio.estado, ["pedida", "rechazada", "cancelada"]),
+        ),
+      );
     await tx
       .update(schema.tareasHumanas)
-      .set({ estado: "atendido", atendidoEn: new Date(), atendidoPor: p.usuario })
-      .where(and(eq(schema.tareasHumanas.tenantId, tenantId), eq(schema.tareasHumanas.pedidoCodigo, codigo), eq(schema.tareasHumanas.estado, "abierto")));
+      .set({ estado: "atendido", atendidoEn: ahora, atendidoPor: p.usuario })
+      .where(
+        and(
+          eq(schema.tareasHumanas.tenantId, tenantId),
+          eq(schema.tareasHumanas.pedidoCodigo, codigo),
+          eq(schema.tareasHumanas.estado, "abierto"),
+          sql`${schema.tareasHumanas.detalle} is distinct from 'pago_repetido'`,
+        ),
+      );
+
+    // Restar las unidades ya recibidas en devoluciones (con o sin reintegro de stock).
+    const devsRecibidas = await tx
+      .select({ id: schema.devoluciones.id })
+      .from(schema.devoluciones)
+      .where(
+        and(
+          eq(schema.devoluciones.tenantId, tenantId),
+          eq(schema.devoluciones.pedidoCodigo, codigo),
+          eq(schema.devoluciones.estado, "recibida"),
+        ),
+      );
+    const recibidoPorProd = new Map<string, number>();
+    if (devsRecibidas.length > 0) {
+      const lineasRec = await tx
+        .select({ productoId: schema.devolucionLineas.productoId, cantidad: schema.devolucionLineas.cantidad })
+        .from(schema.devolucionLineas)
+        .where(inArray(schema.devolucionLineas.devolucionId, devsRecibidas.map((d) => d.id)));
+      for (const l of lineasRec) {
+        recibidoPorProd.set(l.productoId, (recibidoPorProd.get(l.productoId) ?? 0) + l.cantidad);
+      }
+    }
 
     const items = await tx
       .select()
       .from(schema.pedidoItems)
       .where(and(eq(schema.pedidoItems.tenantId, tenantId), eq(schema.pedidoItems.pedidoCodigo, codigo)));
-    const { stockRestaurado } = await liberar(tx, tenantId, items, {
-      referencia: codigo,
-      motivo: `cancelado: ${motivo}`,
-      usuario: p.usuario,
-    });
+    const aLiberar = items
+      .map((i) => ({
+        productoId: i.productoId,
+        cantidad: Math.max(0, i.cantidad - (recibidoPorProd.get(i.productoId) ?? 0)),
+      }))
+      .filter((i) => i.cantidad > 0);
+    const { stockRestaurado } =
+      aLiberar.length > 0
+        ? await liberar(tx, tenantId, aLiberar, {
+            referencia: codigo,
+            motivo: `cancelado: ${motivo}`,
+            usuario: p.usuario,
+          })
+        : { stockRestaurado: false };
 
     const pagoPendienteDeRevision = compsPendientes.length > 0;
     if (pagoPendienteDeRevision) {
@@ -542,7 +646,13 @@ export async function cancelarPedido(
       });
     }
 
-    return { ok: true as const, codigo, stockRestaurado, ...(pagoPendienteDeRevision ? { pagoPendienteDeRevision: true } : {}) };
+    return {
+      ok: true as const,
+      codigo,
+      stockRestaurado,
+      ...(pagoPendienteDeRevision ? { pagoPendienteDeRevision: true } : {}),
+      ...(deliveryYaPedido ? { deliveryYaPedido: true } : {}),
+    };
   });
 }
 
@@ -649,7 +759,9 @@ export async function pedidosSinPagarDe(tenantId: string, resourceId: string): P
 
 /**
  * Cancela los pedidos pendientes de pago que llevan más de `horas` sin pagarse y devuelve su stock.
- * Un pedido con comprobante `por_validar` NUNCA se vence mientras una persona lo revisa.
+ * - Para `pendiente`: cuenta desde `pedidos.creado`.
+ * - Para `rechazado`: cuenta desde el último rechazo (`max(comprobantes.revisado_en)`, o `pedidos.creado` si falta).
+ * - Un pedido con comprobante `por_validar` NUNCA se vence mientras una persona lo revisa.
  */
 export async function liberarReservasVencidas(tenantId: string, horas = horasDeReserva()): Promise<string[]> {
   const limite = new Date(Date.now() - horas * 3600_000);
@@ -661,14 +773,49 @@ export async function liberarReservasVencidas(tenantId: string, horas = horasDeR
         eq(schema.pedidos.tenantId, tenantId),
         ne(schema.pedidos.pedidoEstado, "cancelado"),
         inArray(schema.pedidos.pagoEstado, ["pendiente", "rechazado"]),
-        lt(schema.pedidos.creado, limite),
+        sql`(
+          (${schema.pedidos.pagoEstado} = 'pendiente' and ${schema.pedidos.creado} < ${limite})
+          or (
+            ${schema.pedidos.pagoEstado} = 'rechazado'
+            and coalesce(
+              (select max(c.revisado_en) from comprobantes c where c.tenant_id = ${schema.pedidos.tenantId} and c.pedido_codigo = ${schema.pedidos.codigo}),
+              ${schema.pedidos.creado}
+            ) < ${limite}
+          )
+        )`,
       ),
     )
     .orderBy(asc(schema.pedidos.numero));
   if (vencidos.length === 0) return [];
   const liberados: string[] = [];
   for (const v of vencidos) {
-    const ok = await db.transaction((tx) => anularPedidoPendiente(tx, tenantId, v.codigo, `reserva vencida (${horas} h sin pagar)`));
+    const ok = await db.transaction(async (tx) => {
+      // Volver a comprobar el plazo dentro de la transacción, con el pedido bloqueado.
+      const [ped] = await tx
+        .select({
+          codigo: schema.pedidos.codigo,
+          pedidoEstado: schema.pedidos.pedidoEstado,
+          pagoEstado: schema.pedidos.pagoEstado,
+          creado: schema.pedidos.creado,
+        })
+        .from(schema.pedidos)
+        .where(and(eq(schema.pedidos.tenantId, tenantId), eq(schema.pedidos.codigo, v.codigo)))
+        .for("update");
+      if (!ped || ped.pedidoEstado === "cancelado") return false;
+      if (ped.pagoEstado !== "pendiente" && ped.pagoEstado !== "rechazado") return false;
+
+      let referencia = ped.creado;
+      if (ped.pagoEstado === "rechazado") {
+        const [ult] = await tx
+          .select({ maxRev: sql<Date | null>`max(${schema.comprobantes.revisadoEn})` })
+          .from(schema.comprobantes)
+          .where(and(eq(schema.comprobantes.tenantId, tenantId), eq(schema.comprobantes.pedidoCodigo, v.codigo)));
+        if (ult?.maxRev) referencia = new Date(ult.maxRev);
+      }
+      if (referencia.getTime() >= Date.now() - horas * 3600_000) return false;
+
+      return anularPedidoPendiente(tx, tenantId, v.codigo, `reserva vencida (${horas} h sin pagar)`);
+    });
     if (ok) liberados.push(v.codigo);
   }
   if (liberados.length) {
@@ -684,16 +831,27 @@ export async function liberarReservasVencidas(tenantId: string, horas = horasDeR
   return liberados;
 }
 
-const ultimaLimpieza = new Map<string, number>();
-
-/** Versión barata para llamar en cada turno: como mucho una vez por minuto por negocio. */
-export async function liberarReservasSiHaceFalta(tenantId: string): Promise<void> {
-  const ahora = Date.now();
-  if (ahora - (ultimaLimpieza.get(tenantId) ?? 0) < 60_000) return;
-  ultimaLimpieza.set(tenantId, ahora);
-  try {
-    await liberarReservasVencidas(tenantId);
-  } catch (e) {
-    console.error("[pedidos] no se pudieron liberar reservas vencidas:", (e as Error).message);
+/** Recorre todos los negocios con pedidos vencidos y libera sus reservas. Un error en uno no detiene a los demás. */
+export async function liberarReservasDeTodos(horas = horasDeReserva()): Promise<number> {
+  const limite = new Date(Date.now() - horas * 3600_000);
+  const filas = await db
+    .selectDistinct({ tenantId: schema.pedidos.tenantId })
+    .from(schema.pedidos)
+    .where(
+      and(
+        ne(schema.pedidos.pedidoEstado, "cancelado"),
+        inArray(schema.pedidos.pagoEstado, ["pendiente", "rechazado"]),
+        lt(schema.pedidos.creado, limite),
+      ),
+    );
+  let total = 0;
+  for (const { tenantId } of filas) {
+    try {
+      const liberados = await liberarReservasVencidas(tenantId, horas);
+      total += liberados.length;
+    } catch (e) {
+      console.error(`[pedidos] error al liberar reservas de ${tenantId}:`, e instanceof Error ? e.message : e);
+    }
   }
+  return total;
 }

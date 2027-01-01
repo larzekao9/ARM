@@ -26,7 +26,7 @@ export type OpcionesMovimiento = {
 
 export type TipoAjuste = "entrada" | "salida" | "ajuste";
 export type ResultadoAjuste =
-  | { ok: true; stockAntes: number; stockDespues: number }
+  | { ok: true; stockAntes: number; stockDespues: number; auditoriaId: number; nombre: string }
   | { ok: false; motivo: "no_existe" | "sin_control" | "cantidad_invalida" | "stock_insuficiente" | "falta_motivo"; mensaje: string };
 
 const limpiarMotivo = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -215,7 +215,7 @@ export async function ajustarStock(
 
   return db.transaction(async (tx) => {
     const [p] = await tx
-      .select({ stock: schema.productos.stock })
+      .select({ stock: schema.productos.stock, nombre: schema.productos.nombre })
       .from(schema.productos)
       .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, productoId)))
       .for("update");
@@ -239,15 +239,120 @@ export async function ajustarStock(
       motivo: razon || null,
       usuario,
     });
+    const [aud] = await tx
+      .insert(schema.auditoria)
+      .values({
+        tenantId,
+        quien: usuario,
+        accion: `stock_${tipo}`,
+        entidad: "producto",
+        entidadId: productoId,
+        detalle: { antes: p.stock, despues: nuevo, motivo: razon },
+      })
+      .returning({ id: schema.auditoria.id });
+    return { ok: true as const, stockAntes: p.stock, stockDespues: nuevo, auditoriaId: aud.id, nombre: p.nombre };
+  });
+}
+
+const VENTANA_DESHACER_STOCK_MS = 10 * 60 * 1000;
+const ACCIONES_STOCK_DESHACER = new Set(["stock_entrada", "stock_salida", "stock_ajuste"]);
+
+/**
+ * Deshace un movimiento de stock reciente (< 10 min) del mismo usuario aplicando la diferencia inversa
+ * sobre el stock actual (para no pisar ventas intermedias). Idempotente bajo bloqueo por producto.
+ */
+export async function deshacerMovimientoStock(
+  tenantId: string,
+  auditoriaId: number,
+  usuario: string,
+): Promise<{ ok: true; nombre: string; stockAntes: number; stockDespues: number } | { ok: false; mensaje: string }> {
+  if (!usuario.trim()) throw new Error("Deshacer requiere una persona identificada");
+  if (!Number.isInteger(auditoriaId) || auditoriaId <= 0) {
+    return { ok: false, mensaje: "No se encontró el movimiento a deshacer." };
+  }
+
+  return db.transaction(async (tx) => {
+    const [aud] = await tx
+      .select()
+      .from(schema.auditoria)
+      .where(and(eq(schema.auditoria.tenantId, tenantId), eq(schema.auditoria.id, auditoriaId)));
+    if (!aud || !aud.entidadId || !ACCIONES_STOCK_DESHACER.has(aud.accion)) {
+      return { ok: false as const, mensaje: "No se encontró el movimiento a deshacer." };
+    }
+    if (aud.quien !== usuario) {
+      return { ok: false as const, mensaje: "Solo quien registró el movimiento puede deshacerlo." };
+    }
+    if (Date.now() - aud.creado.getTime() > VENTANA_DESHACER_STOCK_MS) {
+      return { ok: false as const, mensaje: "Pasó el tiempo para deshacer este movimiento." };
+    }
+
+    const det = aud.detalle as { antes?: unknown; despues?: unknown } | null;
+    const antesOrig = typeof det?.antes === "number" ? det.antes : null;
+    const despuesOrig = typeof det?.despues === "number" ? det.despues : null;
+    if (antesOrig === null || despuesOrig === null) {
+      return { ok: false as const, mensaje: "No se pudo calcular el cambio anterior." };
+    }
+
+    const productoId = aud.entidadId;
+    const [p] = await tx
+      .select({ stock: schema.productos.stock, nombre: schema.productos.nombre })
+      .from(schema.productos)
+      .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, productoId)))
+      .for("update");
+    if (!p) return { ok: false as const, mensaje: "Ese producto ya no existe." };
+    if (!hayControlDeStock(p.stock)) return { ok: false as const, mensaje: "Este producto no controla stock." };
+
+    const referencia = `deshacer:${auditoriaId}`;
+    const [yaDeshecho] = await tx
+      .select({ id: schema.movimientosStock.id })
+      .from(schema.movimientosStock)
+      .where(
+        and(
+          eq(schema.movimientosStock.tenantId, tenantId),
+          eq(schema.movimientosStock.productoId, productoId),
+          eq(schema.movimientosStock.referencia, referencia),
+        ),
+      );
+    if (yaDeshecho) {
+      return { ok: false as const, mensaje: "Este movimiento ya fue deshecho." };
+    }
+
+    const deltaInverso = -(despuesOrig - antesOrig);
+    const nuevo = p.stock + deltaInverso;
+    if (nuevo < 0) {
+      return {
+        ok: false as const,
+        mensaje: `No se puede deshacer: el stock actual (${p.stock}) quedaría en negativo.`,
+      };
+    }
+    if (nuevo >= SIN_CONTROL_STOCK) {
+      return { ok: false as const, mensaje: "Esa cantidad es demasiado grande." };
+    }
+
+    await tx
+      .update(schema.productos)
+      .set({ stock: nuevo })
+      .where(and(eq(schema.productos.tenantId, tenantId), eq(schema.productos.id, productoId)));
+    await tx.insert(schema.movimientosStock).values({
+      tenantId,
+      productoId,
+      tipo: "ajuste",
+      cantidad: deltaInverso,
+      stockDespues: nuevo,
+      referencia,
+      motivo: "Deshecho al momento",
+      usuario,
+    });
     await tx.insert(schema.auditoria).values({
       tenantId,
       quien: usuario,
-      accion: `stock_${tipo}`,
+      accion: "stock_deshecho",
       entidad: "producto",
       entidadId: productoId,
-      detalle: { antes: p.stock, despues: nuevo, motivo: razon },
+      detalle: { auditoriaId, antes: p.stock, despues: nuevo, deltaInverso },
     });
-    return { ok: true as const, stockAntes: p.stock, stockDespues: nuevo };
+
+    return { ok: true as const, nombre: p.nombre, stockAntes: p.stock, stockDespues: nuevo };
   });
 }
 

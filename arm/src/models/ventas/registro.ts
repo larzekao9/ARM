@@ -263,7 +263,7 @@ export async function registrarVentaDePedido(
 
 export type ResultadoAnulacionVenta =
   | { ok: true; codigo: string; stockRepuesto: boolean }
-  | { ok: false; motivo: "no_existe" | "ya_anulada" | "falta_motivo"; mensaje: string };
+  | { ok: false; motivo: "no_existe" | "ya_anulada" | "falta_motivo" | "venta_de_pedido"; mensaje: string };
 
 /**
  * SOLO PANEL. Anula una venta sin borrarla: la marca `estado = 'anulada'`, restituye el stock
@@ -287,6 +287,13 @@ export async function anularVenta(
       .where(and(eq(schema.ventas.tenantId, tenantId), eq(schema.ventas.codigo, codigo)))
       .for("update");
     if (!v) return { ok: false as const, motivo: "no_existe" as const, mensaje: "No existe esa venta." };
+    if (v.origen === "pedido") {
+      return {
+        ok: false as const,
+        motivo: "venta_de_pedido" as const,
+        mensaje: `Esta venta viene del pedido ${v.pedidoCodigo ?? ""}. Cancélelo o registre una devolución desde el pedido.`,
+      };
+    }
     if (v.estado === "anulada") return { ok: false as const, motivo: "ya_anulada" as const, mensaje: "Esa venta ya estaba anulada." };
 
     const ahora = new Date();
@@ -317,6 +324,42 @@ export async function anularVenta(
 
     return { ok: true as const, codigo, stockRepuesto };
   });
+}
+
+const VENTANA_DESHACER_VENTA_MS = 10 * 60 * 1000;
+
+/**
+ * Deshace una venta de mostrador recién registrada (< 10 min) por la misma persona.
+ * Reutiliza `anularVenta` con el motivo «Deshecha al momento» (la venta queda anulada, no borrada).
+ */
+export async function deshacerVentaReciente(
+  tenantId: string,
+  codigoCrudo: string,
+  usuario: string,
+): Promise<ResultadoAnulacionVenta | { ok: false; motivo: "no_permitido"; mensaje: string }> {
+  const persona = usuario.trim();
+  if (!persona) throw new Error("Deshacer una venta requiere una persona identificada");
+  const codigo = codigoCrudo.trim().toUpperCase();
+
+  const [v] = await db
+    .select({
+      origen: schema.ventas.origen,
+      registradoPor: schema.ventas.registradoPor,
+      estado: schema.ventas.estado,
+      fecha: schema.ventas.fecha,
+    })
+    .from(schema.ventas)
+    .where(and(eq(schema.ventas.tenantId, tenantId), eq(schema.ventas.codigo, codigo)));
+
+  if (!v) return { ok: false, motivo: "no_existe", mensaje: "No existe esa venta." };
+  if (v.estado !== "completada") return { ok: false, motivo: "ya_anulada", mensaje: "Esa venta ya fue anulada." };
+  if (v.origen !== "mostrador") return { ok: false, motivo: "no_permitido", mensaje: "Solo se pueden deshacer ventas de mostrador." };
+  if (v.registradoPor !== persona) return { ok: false, motivo: "no_permitido", mensaje: "Solo quien registró la venta puede deshacerla." };
+  if (Date.now() - v.fecha.getTime() > VENTANA_DESHACER_VENTA_MS) {
+    return { ok: false, motivo: "no_permitido", mensaje: "Pasó el tiempo para deshacer esta venta. Use Anular venta." };
+  }
+
+  return anularVenta(tenantId, codigo, { motivo: "Deshecha al momento", usuario: persona });
 }
 
 export type FilaVenta = {
