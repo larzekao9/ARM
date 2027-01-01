@@ -2,10 +2,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { cargarDetalleConversacion } from "@/controllers/conversaciones";
-import { ConversacionChat } from "../../../../views/panel/conversacion-chat";
-import { AvisoBanner, MarcoPanel, bs, sesionConPermiso } from "../../../../views/panel/ui";
+import { ConversacionChat } from "@/views/panel/conversacion-chat";
+import {
+  ETIQUETA_ENTREGA_PANEL,
+  ETIQUETA_MOTIVO_TAREA,
+  ETIQUETA_PAGO,
+  contacto,
+  etiqueta,
+} from "@/views/panel/textos";
+import { AvisoBanner, MarcoPanel, bs, sesionConPermiso } from "@/views/panel/ui";
 
-export const metadata = { title: "Conversación · ARM" };
+export const metadata = { title: "Chat · ARM" };
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -30,21 +37,22 @@ async function Contenido({ params }: Props) {
     <MarcoPanel
       activa="conversaciones"
       sesion={s}
-      titulo={conversacion?.nombre || conversacion?.resourceId || `Conversación #${id}`}
-      subtitulo={conversacion?.resourceId}
+      modo="chat"
+      titulo={conversacion?.nombre || contacto(conversacion?.resourceId) || `Chat #${id}`}
+      subtitulo={conversacion ? contacto(conversacion.resourceId) : undefined}
       acciones={
         <Link
           href="/panel/conversaciones"
-          className="rounded-lg border border-[var(--arm-border)] bg-white px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f3]"
+          className="inline-flex min-h-11 lg:min-h-9 items-center rounded-lg border border-[var(--arm-control)] bg-white px-3 text-sm lg:text-xs font-medium text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
         >
-          ← Volver a la bandeja
+          ← Chats
         </Link>
       }
     >
       {errorAgente && <AvisoBanner tipo="aviso" texto={errorAgente} />}
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 lg:grid grid-cols-1 lg:grid-cols-3">
+        <div className="flex min-h-0 flex-1 flex-col lg:col-span-2">
           {conversacion && (
             <ConversacionChat
               conversacionId={conversacion.id}
@@ -57,25 +65,25 @@ async function Contenido({ params }: Props) {
           )}
         </div>
 
-        <aside className="space-y-4">
+        <aside className="hidden space-y-4 lg:block">
           <section className="space-y-2 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm">
-            <h2 className="font-semibold">Pedidos del cliente ({pedidos.length})</h2>
+            <h2 className="font-semibold text-[var(--arm-ink)]">Pedidos del cliente ({pedidos.length})</h2>
             {pedidos.length === 0 ? (
-              <p className="text-xs text-[var(--arm-muted)]">Sin pedidos registrados.</p>
+              <p className="text-sm text-[var(--arm-muted)]">Sin pedidos registrados.</p>
             ) : (
-              <ul className="space-y-2 text-xs">
+              <ul className="space-y-2 text-sm">
                 {pedidos.map((p) => (
                   <li key={p.codigo} className="flex items-center justify-between gap-2">
                     <Link
                       href={`/panel/pedidos/${p.codigo}`}
-                      className="font-mono font-semibold text-[#0b5d4b] hover:underline"
+                      className="font-mono font-semibold text-[var(--arm-brand)] hover:underline"
                     >
                       {p.codigo}
                     </Link>
-                    <span>
-                      {p.pagoEstado} · {p.entregaEstado}
+                    <span className="text-xs text-[var(--arm-muted)]">
+                      {etiqueta(ETIQUETA_PAGO, p.pagoEstado)} · {etiqueta(ETIQUETA_ENTREGA_PANEL, p.entregaEstado)}
                     </span>
-                    <span className="tabular-nums font-medium">{bs(p.totalBs)}</span>
+                    <span className="tabular-nums font-semibold text-[var(--arm-ink)]">{bs(p.totalBs)}</span>
                   </li>
                 ))}
               </ul>
@@ -83,15 +91,15 @@ async function Contenido({ params }: Props) {
           </section>
 
           <section className="space-y-2 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm">
-            <h2 className="font-semibold">Tareas abiertas ({tareas.length})</h2>
+            <h2 className="font-semibold text-[var(--arm-ink)]">Pendientes ({tareas.length})</h2>
             {tareas.length === 0 ? (
-              <p className="text-xs text-[var(--arm-muted)]">Sin tareas abiertas.</p>
+              <p className="text-sm text-[var(--arm-muted)]">Sin pendientes abiertos.</p>
             ) : (
-              <ul className="space-y-2 text-xs">
+              <ul className="space-y-2 text-sm">
                 {tareas.map((t) => (
-                  <li key={t.id} className="rounded-lg bg-[#f7f9f8] p-2">
-                    <p className="font-medium">{t.motivo}</p>
-                    <p className="text-[var(--arm-muted)]">{t.resumen}</p>
+                  <li key={t.id} className="rounded-lg bg-[var(--arm-bg)] p-2.5">
+                    <p className="font-semibold text-[var(--arm-ink)]">{etiqueta(ETIQUETA_MOTIVO_TAREA, t.motivo)}</p>
+                    <p className="text-xs text-[var(--arm-muted)]">{t.resumen}</p>
                   </li>
                 ))}
               </ul>

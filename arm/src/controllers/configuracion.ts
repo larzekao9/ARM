@@ -3,12 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
-  guardarDatosNegocio, guardarEntregaNegocio, guardarHorarioNegocio, guardarPagosNegocio, guardarTiendaNegocio, guardarUbicacionNegocio, type ResultadoGuardado,
+  guardarDatosNegocio, guardarEntregaNegocio, guardarHorarioNegocio, guardarPagosNegocio, guardarPaisNegocio, guardarTiendaNegocio, guardarUbicacionNegocio, type ResultadoGuardado,
 } from "@/models/negocio";
 import { actualizarFuente, crearFuente, eliminarFuente, publicarFuente } from "@/models/conocimiento";
 import { DIAS, horarioVacio } from "@/models/configuracion";
-import { puede } from "@/controllers/permisos";
+import { puede, puedeEscribir } from "@/controllers/permisos";
 import { sesionActual } from "@/controllers/sesion";
+import { intentarSincronizarAhora } from "@/casos-de-uso/sincronizar-agente";
 
 /**
  * Acciones de «Configuración». TODAS toman el negocio de la SESIÓN (cookie firmada), nunca de un campo del formulario.
@@ -19,6 +20,9 @@ async function sesionConfig() {
   const s = await sesionActual();
   if (!s) redirect("/panel/login");
   if (!puede(s.rol, "config")) redirect("/panel");
+  if (!puedeEscribir(s.rol)) {
+    redirect(`/panel/configuracion?aviso=${encodeURIComponent("Está en modo de solo lectura.")}`);
+  }
   return s;
 }
 
@@ -30,7 +34,16 @@ function responder(r: ResultadoGuardado): Resultado {
 
 export async function guardarNegocio(_: unknown, f: FormData): Promise<Resultado> {
   const s = await sesionConfig();
-  return responder(await guardarDatosNegocio(s.tenantId, { nombre: f.get("nombre"), rubro: f.get("rubro") }, s.usuario));
+  const r = await guardarDatosNegocio(s.tenantId, { nombre: f.get("nombre"), rubro: f.get("rubro") }, s.usuario);
+  if (r.ok) await intentarSincronizarAhora(s.tenantId);
+  return responder(r);
+}
+
+export async function guardarPais(_: unknown, f: FormData): Promise<Resultado> {
+  const s = await sesionConfig();
+  const r = await guardarPaisNegocio(s.tenantId, { pais: f.get("pais"), moneda: f.get("moneda") }, s.usuario);
+  if (r.ok) await intentarSincronizarAhora(s.tenantId);
+  return responder(r);
 }
 
 export async function guardarHorario(_: unknown, f: FormData): Promise<Resultado> {
@@ -44,7 +57,9 @@ export async function guardarHorario(_: unknown, f: FormData): Promise<Resultado
       if (desde || hasta) horario[d].push({ desde, hasta });
     }
   }
-  return responder(await guardarHorarioNegocio(s.tenantId, horario, s.usuario));
+  const r = await guardarHorarioNegocio(s.tenantId, horario, s.usuario);
+  if (r.ok) await intentarSincronizarAhora(s.tenantId);
+  return responder(r);
 }
 
 export async function guardarUbicacion(_: unknown, f: FormData): Promise<Resultado> {

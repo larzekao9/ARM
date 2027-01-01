@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { leerNumero, tieneMasDeDosDecimales } from "@nova/comun/numeros";
 import { listarCategorias } from "@/models/catalogo";
 import { leerCatalogo } from "@/models/datos";
 import {
@@ -14,8 +15,9 @@ import {
   type EntradaOferta,
   type ResultadoEscrituraOferta,
 } from "@/models/ofertas";
-import { puede } from "@/controllers/permisos";
+import { puede, puedeEscribir } from "@/controllers/permisos";
 import { sesionActual } from "@/controllers/sesion";
+import { exigirServicioActivo } from "@/models/plataforma";
 
 /**
  * Acciones y lecturas del panel de «Ofertas».
@@ -28,6 +30,9 @@ async function sesionOfertas() {
   const s = await sesionActual();
   if (!s) redirect("/panel/login");
   if (!puede(s.rol, "ofertas")) redirect("/panel");
+  if (!puedeEscribir(s.rol)) {
+    redirect(`/panel/ofertas?aviso=${encodeURIComponent("Está en modo de solo lectura.")}`);
+  }
   return s;
 }
 
@@ -40,6 +45,11 @@ export async function crearOfertaConPermiso(
   if (!puede(rol, "ofertas")) {
     return { ok: false, error: "No tiene permiso para gestionar ofertas." };
   }
+  if (!puedeEscribir(rol)) {
+    return { ok: false, error: "Está en modo de solo lectura." };
+  }
+  const act = await exigirServicioActivo(tenantId);
+  if (!act.ok) return { ok: false, error: act.error };
   return crearOferta(tenantId, entrada, usuario);
 }
 
@@ -78,7 +88,7 @@ export async function cargarPanelOfertas(tenantId: string) {
   };
 }
 
-function parsearFormularioOferta(f: FormData): EntradaOferta {
+function parsearFormularioOferta(f: FormData): { ok: true; entrada: EntradaOferta } | { ok: false; error: string } {
   const tipo = String(f.get("tipo") ?? "porcentaje") as EntradaOferta["tipo"];
   const alcance = String(f.get("alcance") ?? "producto") as EntradaOferta["alcance"];
   const valorRaw = String(f.get("valor") ?? "").trim();
@@ -97,29 +107,49 @@ function parsearFormularioOferta(f: FormData): EntradaOferta {
     .map((v) => Number(v))
     .filter((n) => Number.isInteger(n) && n > 0);
 
+  let valor: number | null = null;
+  if (tipo !== "lleva_paga") {
+    if (!valorRaw) {
+      return { ok: false, error: tipo === "porcentaje" ? "Escriba el porcentaje." : "Escriba el monto en bolivianos." };
+    }
+    if (tipo === "monto" || tipo === "precio_especial") {
+      const leido = leerNumero(valorRaw);
+      if (!leido) return { ok: false, error: "Escriba un monto válido (ejemplo: 25 o 1.250,50)." };
+      if (tieneMasDeDosDecimales(leido.valor)) return { ok: false, error: "El monto admite como máximo 2 decimales." };
+      if (leido.valor <= 0) return { ok: false, error: "Escriba un monto mayor que 0." };
+      valor = Math.round(leido.valor * 100) / 100;
+    } else {
+      valor = Number(valorRaw);
+    }
+  }
+
   return {
-    nombre: String(f.get("nombre") ?? ""),
-    descripcion: String(f.get("descripcion") ?? "").trim() || null,
-    tipo,
-    valor: tipo === "lleva_paga" ? null : valorRaw ? Number(valorRaw) : null,
-    lleva: tipo === "lleva_paga" && llevaRaw ? Number(llevaRaw) : null,
-    paga: tipo === "lleva_paga" && pagaRaw ? Number(pagaRaw) : null,
-    alcance,
-    productoIds,
-    categoriaIds,
-    desdeUnidades: desdeRaw ? Number(desdeRaw) : 1,
-    inicia: iniciaRaw ? new Date(`${iniciaRaw}T00:00:00-04:00`) : new Date(),
-    termina: terminaRaw ? new Date(`${terminaRaw}T23:59:59-04:00`) : null,
+    ok: true,
+    entrada: {
+      nombre: String(f.get("nombre") ?? ""),
+      descripcion: String(f.get("descripcion") ?? "").trim() || null,
+      tipo,
+      valor,
+      lleva: tipo === "lleva_paga" && llevaRaw ? Number(llevaRaw) : null,
+      paga: tipo === "lleva_paga" && pagaRaw ? Number(pagaRaw) : null,
+      alcance,
+      productoIds,
+      categoriaIds,
+      desdeUnidades: desdeRaw ? Number(desdeRaw) : 1,
+      inicia: iniciaRaw ? new Date(`${iniciaRaw}T00:00:00-04:00`) : new Date(),
+      termina: terminaRaw ? new Date(`${terminaRaw}T23:59:59-04:00`) : null,
+    },
   };
 }
 
 export async function guardarOfertaPanel(_: unknown, f: FormData): Promise<ResultadoAccionOferta> {
   const s = await sesionOfertas();
   const idRaw = String(f.get("id") ?? "").trim();
-  const entrada = parsearFormularioOferta(f);
+  const parsed = parsearFormularioOferta(f);
+  if (!parsed.ok) return { error: parsed.error };
   const res = idRaw
-    ? await actualizarOferta(s.tenantId, Number(idRaw), entrada, s.usuario)
-    : await crearOferta(s.tenantId, entrada, s.usuario);
+    ? await actualizarOferta(s.tenantId, Number(idRaw), parsed.entrada, s.usuario)
+    : await crearOferta(s.tenantId, parsed.entrada, s.usuario);
   if (!res.ok) return { error: res.error };
   revalidatePath("/panel/ofertas");
   return { ok: idRaw ? "Oferta actualizada." : "Oferta creada." };

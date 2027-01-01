@@ -1,3 +1,5 @@
+import { formatearMonto } from "@nova/comun/moneda";
+import { montosDe } from "@/models/datos";
 import { and, desc, eq, getTableColumns, inArray, ne } from "drizzle-orm";
 import { db, schema } from "../../models/db";
 import { fechaLocal, listarClientes, resumenDeGestion, ventasEntre, detalleDePedido } from "../../models/gestion";
@@ -112,7 +114,8 @@ export function detectarConsulta(texto: string, ahora = new Date()): Consulta {
 
 // ---------- redacción (plantillas: los números vienen de la base) ----------
 
-export const bs = (n: number) => `Bs ${n.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** En bolivianos; `responderConsulta` usa la moneda del negocio. */
+export const bs = (n: number) => formatearMonto(n);
 /** «Hoy vendió…» / «En este mes vendió…» */
 const enPeriodo = (nombre: string) => (/^(hoy|ayer|antes de ayer)$/.test(nombre) ? nombre[0].toUpperCase() + nombre.slice(1) : `En ${nombre}`);
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
@@ -139,6 +142,7 @@ export type Respuesta = { texto: string; origen: "codigo" | "modelo" | "ayuda" }
 
 /** Ejecuta la consulta contra los datos del negocio y redacta la respuesta. Solo lee. */
 export async function responderConsulta(tenantId: string, c: Consulta): Promise<string> {
+  const bs = await montosDe(tenantId);
   switch (c.tipo) {
     case "ventas": {
       const v = await ventasEntre(tenantId, c.periodo.desde, c.periodo.hasta);

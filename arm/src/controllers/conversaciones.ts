@@ -24,7 +24,7 @@ import {
   type DestinoAgente,
   type MensajeAgente,
 } from "@/services/canal-bandeja";
-import { puede } from "@/controllers/permisos";
+import { puede, puedeEscribir } from "@/controllers/permisos";
 import { sesionActual } from "@/controllers/sesion";
 
 /**
@@ -39,6 +39,9 @@ async function sesionBandeja() {
   const s = await sesionActual();
   if (!s) redirect("/panel/login");
   if (!puede(s.rol, "conversaciones")) redirect("/panel");
+  if (!puedeEscribir(s.rol)) {
+    redirect(`/panel/conversaciones?aviso=${encodeURIComponent("Está en modo de solo lectura.")}`);
+  }
   return s;
 }
 
@@ -165,6 +168,7 @@ export async function tomarConversacionConPermiso(
   opciones?: { destino?: DestinoAgente; fetchFn?: typeof fetch },
 ): Promise<ResultadoAccionBandeja> {
   if (!puede(rol, "conversaciones")) return { error: "Sin permiso para atender conversaciones." };
+  if (!puedeEscribir(rol)) return { error: "Está en modo de solo lectura." };
   const res = await tomarConversacionAgente(tenantId, conversacionId, usuario, opciones);
   if (!res.ok) return { error: res.mensaje };
   const local = await obtenerConversacion(tenantId, conversacionId);
@@ -187,6 +191,7 @@ export async function devolverConversacionConPermiso(
   opciones?: { destino?: DestinoAgente; fetchFn?: typeof fetch },
 ): Promise<ResultadoAccionBandeja> {
   if (!puede(rol, "conversaciones")) return { error: "Sin permiso para atender conversaciones." };
+  if (!puedeEscribir(rol)) return { error: "Está en modo de solo lectura." };
   const res = await devolverConversacionAgente(tenantId, conversacionId, usuario, opciones);
   if (!res.ok) return { error: res.mensaje };
   const local = await obtenerConversacion(tenantId, conversacionId);
@@ -210,6 +215,7 @@ export async function olvidarConversacionConPermiso(
   opciones?: { destino?: DestinoAgente; fetchFn?: typeof fetch },
 ): Promise<ResultadoAccionBandeja> {
   if (!puede(rol, "conversaciones")) return { error: "Sin permiso para atender conversaciones." };
+  if (!puedeEscribir(rol)) return { error: "Está en modo de solo lectura." };
   const res = await olvidarConversacionAgente(tenantId, conversacionId, usuario, opciones);
   if (!res.ok) return { error: res.mensaje };
   return { ok: "Memoria del cliente borrada: el agente lo atiende de cero. Los mensajes siguen aquí." };
@@ -224,6 +230,7 @@ export async function responderConversacionConPermiso(
   opciones?: { destino?: DestinoAgente; fetchFn?: typeof fetch; idempotencia?: string },
 ): Promise<ResultadoAccionBandeja> {
   if (!puede(rol, "conversaciones")) return { error: "Sin permiso para responder conversaciones." };
+  if (!puedeEscribir(rol)) return { error: "Está en modo de solo lectura." };
   const limpio = texto.trim();
   if (!limpio) return { error: "Escriba un mensaje antes de enviar." };
   const res = await responderConversacionAgente(

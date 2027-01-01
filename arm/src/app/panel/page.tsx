@@ -1,189 +1,214 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { atencionesAbiertasPanel, devolucionesAbiertasPanel, resumenValidacionComprobante } from "@/controllers/consultas";
-import { cotizacionesPendientes, deliveriesPorPedir, ETIQUETA_ENTREGA, entregasPendientes, leerPedidos, siguienteEntrega, type EntregaEstado } from "@/models/pedidos";
-import { comprobantesPorValidar } from "@/models/pagos";
+import { cargarHoy, type TarjetaHoy } from "@/controllers/hoy";
+import { cargarInicio } from "@/controllers/inicio";
 import { puede } from "@/controllers/permisos";
-import {
-  aprobar,
-  aprobarDevolucionPanel,
-  atenderClientePanel,
-  avanzarEntregaPanel,
-  tomarClientePanel,
-  cotizarDeliveryPanel,
-  pedirDeliveryPanel,
-  rechazar,
-  rechazarDevolucionPanel,
-  recibirDevolucionPanel,
-} from "../../controllers/panel";
-import { BotonSubmit } from "../../views/panel/controles";
-import { AvisoBanner, MarcoPanel, bs, fechaCorta, sesionConPermiso } from "../../views/panel/ui";
+import { listarPedidos } from "@/models/gestion";
+import { FormAtencionCliente, FormResolverTareaDevolucion } from "@/views/panel/formularios/acciones-pedido";
+import { BloqueSiguientePaso } from "@/views/panel/pedido/bloque-siguiente-paso";
+import { ETIQUETA_ENTREGA_PANEL, ETIQUETA_PAGO, contacto, etiqueta } from "@/views/panel/textos";
+import { MarcoPanel, bs, fechaCorta, sesionConPermiso } from "@/views/panel/ui";
 
-export const metadata = { title: "Atención hoy · ARM" };
+export const metadata = { title: "Hoy · ARM" };
 
-const ETAPA_DELIVERY_CORTA: Record<string, string> = {
-  pendiente_datos: "esperando ubicación y teléfono del cliente",
-  pendiente: "por cotizar con la empresa",
-  cotizada: "cotizado, el cliente elige quién paga el envío",
-  por_pagar: "esperando el pago del envío",
-  por_validar: "pago del envío por validar",
-  aceptada: "listo: falta pedir el delivery",
-  pedida: "delivery pedido a la empresa",
-};
-
-export default function Panel(props: { searchParams: Promise<{ aviso?: string; ok?: string }> }) {
+export default function Panel() {
   return (
-    <Suspense fallback={<p className="p-6 text-sm text-[var(--arm-muted)]">Cargando mostrador…</p>}>
-      <Contenido {...props} />
+    <Suspense fallback={<p className="p-6 text-sm text-[var(--arm-muted)]">Cargando…</p>}>
+      <Contenido />
     </Suspense>
   );
 }
 
-function Chequeo({ ok, texto }: { ok: boolean; texto: string }) {
+const ESTILO_ESTADO: Record<string, string> = {
+  pendiente: "bg-[var(--arm-pend-soft)] text-[var(--arm-pend-soft-ink)]",
+  por_validar: "bg-[var(--arm-pend-soft)] text-[var(--arm-pend-soft-ink)]",
+  pagado: "bg-[var(--arm-brand-soft)] text-[var(--arm-brand-soft-ink)]",
+  rechazado: "bg-[var(--arm-danger-soft)] text-[var(--arm-danger-ink)]",
+  reembolsado: "bg-[var(--arm-surface-muted)] text-[var(--arm-muted)]",
+  cancelado: "bg-[var(--arm-surface-muted)] text-[var(--arm-muted)]",
+};
+
+function TarjetaPedidoHoy({
+  t,
+  costosRecientes,
+  puedePagos,
+}: {
+  t: TarjetaHoy;
+  costosRecientes: number[];
+  puedePagos: boolean;
+}) {
+  const montoPrincipal = t.comprobante?.concepto === "envio" ? t.comprobante.esperadoBs : t.totalBs;
+  const primeraFoto = t.items.find((i) => i.fotoUrl)?.fotoUrl ?? null;
+
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
-        ok ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" : "bg-amber-50 text-amber-900 ring-1 ring-amber-200"
-      }`}
-    >
-      <span aria-hidden="true">{ok ? "✓" : "!"}</span>
-      <span>{texto}</span>
-    </span>
+    <article className="space-y-3 rounded-2xl border border-[var(--arm-border)] bg-white p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-3">
+          {primeraFoto ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={primeraFoto}
+              alt={t.items[0]?.nombre ?? t.codigo}
+              className="size-12 shrink-0 rounded-xl border border-[var(--arm-border)] object-cover"
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[var(--arm-bg)] font-mono text-xs font-semibold text-[var(--arm-muted)]"
+            >
+              {t.codigo.slice(-4)}
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-[var(--arm-pend-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--arm-pend-soft-ink)]">
+                {t.paso.titulo}
+              </span>
+              <Link
+                href={`/panel/pedidos/${t.codigo}`}
+                className="inline-flex min-h-11 items-center font-mono text-xs font-semibold text-[var(--arm-brand)] hover:underline"
+              >
+                {t.codigo}
+              </Link>
+            </div>
+            <h3 className="mt-1 text-base font-semibold text-[var(--arm-ink)]">{t.cliente}</h3>
+            <p className="text-sm text-[var(--arm-muted)]">
+              {t.items.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--arm-muted)]">
+              {t.tipoEntrega === "delivery" ? "Delivery" : "Recojo en tienda"} · {contacto(t.resourceId)} ·{" "}
+              {fechaCorta(t.creado)}
+            </p>
+          </div>
+        </div>
+        <p className="shrink-0 text-right text-2xl font-bold tabular-nums text-[var(--arm-ink)]">
+          {bs(montoPrincipal)}
+        </p>
+      </div>
+
+      <div className="border-t border-[var(--arm-border)] pt-3">
+        <BloqueSiguientePaso
+          codigo={t.codigo}
+          paso={t.paso}
+          pagoEstado={t.pagoEstado}
+          entregaEstado={t.entregaEstado}
+          subtotalBs={t.subtotalBs}
+          pendienteDevolverBs={t.pendienteDevolverBs}
+          costosRecientes={costosRecientes}
+          comprobante={t.comprobante}
+          cotizacion={t.cotizacion}
+          devolucion={t.devolucion}
+          envioAbierto={t.envioAbierto}
+          puedePagos={puedePagos}
+          volver="/panel"
+          mostrarEnlaceDetalle
+        />
+      </div>
+
+      <div className="flex justify-end">
+        <Link
+          href={`/panel/pedidos/${t.codigo}`}
+          className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--arm-brand)] hover:underline"
+        >
+          Ver ficha completa →
+        </Link>
+      </div>
+    </article>
   );
 }
 
-const ETIQUETA_PEDIDO: Record<string, { texto: string; clase: string }> = {
-  pendiente: { texto: "Sin pagar", clase: "bg-amber-50 text-amber-900 ring-1 ring-amber-200" },
-  por_validar: { texto: "Pago por validar", clase: "bg-sky-50 text-sky-900 ring-1 ring-sky-200" },
-  pagado: { texto: "Pagado", clase: "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" },
-  rechazado: { texto: "Pago rechazado", clase: "bg-red-50 text-red-800 ring-1 ring-red-200" },
-  reembolsado: { texto: "Reembolsado", clase: "bg-purple-50 text-purple-800 ring-1 ring-purple-200" },
-  cancelado: { texto: "Cancelado", clase: "bg-neutral-100 text-neutral-600 ring-1 ring-neutral-200" },
-};
-
-async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: string; ok?: string }> }) {
-  const { aviso, ok } = await searchParams;
+async function Contenido() {
   const sesion = await sesionConPermiso("ver_panel");
   const TENANT = sesion.tenantId;
-  const veePagos = puede(sesion.rol, "pagos");
+  const puedePagos = puede(sesion.rol, "pagos");
 
-  const [porValidar, pedidos, entregas, porCotizar, porPedir, devoluciones, atenciones] = await Promise.all([
-    veePagos ? comprobantesPorValidar(TENANT) : Promise.resolve([]),
-    leerPedidos(TENANT),
-    entregasPendientes(TENANT),
-    cotizacionesPendientes(TENANT),
-    deliveriesPorPedir(TENANT),
-    devolucionesAbiertasPanel(TENANT),
-    atencionesAbiertasPanel(TENANT),
+  const [hoy, recientes, inicio] = await Promise.all([
+    cargarHoy(TENANT),
+    listarPedidos(TENANT, { limite: 8 }),
+    cargarInicio(TENANT),
   ]);
-  const recientes = [...pedidos].reverse().slice(0, 8);
-  const totalPendientes =
-    porValidar.length +
-    porCotizar.length +
-    porPedir.length +
-    devoluciones.length +
-    entregas.length +
-    atenciones.length;
 
-  const colas = [
-    { id: "atencion-cliente", etiqueta: "Clientes por atender", n: atenciones.length, urgente: atenciones.length > 0 },
-    { id: "pagos", etiqueta: "Pagos por validar", n: porValidar.length, urgente: porValidar.length > 0 },
-    { id: "cotizaciones", etiqueta: "Envíos por cotizar", n: porCotizar.length, urgente: porCotizar.length > 0 },
-    { id: "pedir-delivery", etiqueta: "Deliveries por pedir", n: porPedir.length, urgente: porPedir.length > 0 },
-    { id: "devoluciones", etiqueta: "Devoluciones", n: devoluciones.length, urgente: devoluciones.length > 0 },
-    { id: "entregas", etiqueta: "Entregas en curso", n: entregas.length, urgente: false },
-  ];
-
-  const campo = "rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] placeholder:text-neutral-400 focus:border-[#0b5d4b] focus:outline-none";
+  const { atenciones, tareasDevolucion, leToca, esperaCliente, totalLeToca, costosRecientes, avisosFallidos } = hoy;
+  const faltanNecesarios = inicio.pasos.filter((p) => p.necesario && !p.hecho).length;
+  const tieneProductos = inicio.pasos.find((p) => p.clave === "productos")?.hecho ?? false;
 
   return (
     <MarcoPanel
       activa="pendientes"
       sesion={sesion}
-      titulo="Mostrador de atención"
-      subtitulo="Todo lo que espera validación o despacho de una persona."
+      titulo="Hoy"
+      subtitulo={
+        totalLeToca > 0
+          ? `${totalLeToca} ${totalLeToca === 1 ? "tarea le espera" : "tareas le esperan"}. Empiece por la primera.`
+          : !inicio.listo
+            ? "Complete estos pasos para empezar a vender."
+            : "Todo está al día."
+      }
       acciones={
-        <Link
-          href="/panel/pedidos"
-          className="rounded-lg border border-[var(--arm-border)] bg-white px-3.5 py-2 text-sm font-medium text-[#111917] hover:bg-[#eef1ef]"
-        >
-          Ver todos los pedidos
-        </Link>
+        tieneProductos ? (
+          <Link
+            href="/panel/ventas?nueva=1"
+            className="inline-flex min-h-11 items-center rounded-lg bg-[var(--arm-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--arm-brand-hover)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
+          >
+            + Vender en mostrador
+          </Link>
+        ) : (
+          <Link
+            href="/panel/catalogo?nuevo=1"
+            className="inline-flex min-h-11 items-center rounded-lg bg-[var(--arm-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--arm-brand-hover)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
+          >
+            Agregar su primer producto
+          </Link>
+        )
       }
     >
-      {ok && <AvisoBanner tipo="ok" texto={ok} />}
-      {aviso && <AvisoBanner tipo="aviso" texto={aviso} />}
-
-      {/* Barra rápida de colas operativas */}
-      <section aria-label="Resumen de colas pendientes" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-        {colas.map((c) => (
-          <a
-            key={c.id}
-            href={`#${c.id}`}
-            className={`rounded-xl border p-3.5 transition-colors ${
-              c.n > 0
-                ? c.urgente
-                  ? "border-amber-300 bg-amber-50/70 hover:border-amber-500"
-                  : "border-sky-200 bg-sky-50/60 hover:border-sky-400"
-                : "border-[var(--arm-border)] bg-white opacity-75 hover:opacity-100"
-            }`}
-          >
-            <p className="text-xs font-medium text-[var(--arm-muted)]">{c.etiqueta}</p>
-            <p className={`tabular-nums mt-1 text-2xl font-semibold ${c.n > 0 ? (c.urgente ? "text-amber-900" : "text-sky-900") : "text-neutral-400"}`}>
-              {c.n}
-            </p>
-          </a>
-        ))}
-      </section>
-
-      {totalPendientes === 0 && (
-        <section className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-6">
-          <h2 className="text-base font-semibold text-emerald-950">Todo está al día</h2>
-          <p className="mt-1 text-sm text-emerald-900/80">
-            No hay comprobantes, cotizaciones de envío, devoluciones, entregas ni clientes esperando respuesta humana en este momento.
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Link href="/panel/resumen" className="rounded-lg bg-[#0b5d4b] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#084739]">
-              Ver resumen de ventas
-            </Link>
-            <Link href="/panel/inventario" className="rounded-lg border border-emerald-300 bg-white px-3.5 py-2 text-xs font-medium text-emerald-950 hover:bg-emerald-50">
-              Revisar stock
-            </Link>
-          </div>
-        </section>
+      {/* 0. Alarma de avisos a clientes (no suma al contador de tareas) */}
+      {avisosFallidos > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--arm-pend)] bg-[var(--arm-pend-soft)] px-4 py-3 text-sm font-medium text-[var(--arm-pend-soft-ink)]"
+        >
+          <span>
+            {avisosFallidos === 1
+              ? "1 aviso no llegó a su cliente"
+              : `${avisosFallidos} avisos no llegaron a sus clientes`}
+          </span>
+          <Link href="/panel/eventos" className="font-semibold text-[var(--arm-brand)] underline">
+            Avisos a clientes →
+          </Link>
+        </div>
       )}
 
-      {/* 0. Clientes esperando respuesta humana */}
+      {/* 1. Clientes que piden hablar con una persona (tarea aparte de los pedidos; siempre antes de la guía) */}
       {atenciones.length > 0 && (
-        <section id="atencion-cliente" className="scroll-mt-6 space-y-3">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">Clientes esperando atención humana ({atenciones.length})</h2>
-            <span className="text-xs text-[var(--arm-muted)]">Al marcar &ldquo;Atendido&rdquo;, el asistente volverá a responder al cliente.</span>
-          </div>
+        <section aria-label="Clientes esperando atención" className="space-y-3">
+          <h2 className="text-base font-semibold text-[var(--arm-ink)]">
+            Clientes esperando atención ({atenciones.length})
+          </h2>
           <div className="space-y-2.5">
             {atenciones.map((a) => (
               <article
                 key={a.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-4 text-sm"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--arm-pend)] bg-white p-4"
               >
-                <div className="space-y-1">
-                  <p className="font-medium text-[#111917]">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-base font-semibold text-[var(--arm-ink)]">
                     {a.resumen}
                     {a.pedidoCodigo && (
                       <>
                         {" · "}
-                        <Link href={`/panel/pedidos/${a.pedidoCodigo}`} className="font-mono text-[#0b5d4b] hover:underline">
+                        <Link href={`/panel/pedidos/${a.pedidoCodigo}`} className="font-mono text-[var(--arm-brand)] hover:underline">
                           {a.pedidoCodigo}
                         </Link>
                       </>
                     )}
                   </p>
-                  {a.detalle && <p className="text-xs text-[var(--arm-muted)]">{a.detalle}</p>}
+                  {a.detalle && <p className="text-sm text-[var(--arm-muted)]">{a.detalle}</p>}
                   <p className="text-xs text-[var(--arm-muted)]">
-                    Cliente: <span className="font-mono">{a.resourceId}</span> · {fechaCorta(a.creado.toISOString())}
+                    {contacto(a.resourceId)} · {fechaCorta(a.creado)}
                     {a.atendidoPor && (
-                      <span className="ml-2 rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-900 ring-1 ring-sky-200">
-                        En atención: {a.atendidoPor}
+                      <span className="ml-2 rounded-full bg-[var(--arm-brand-soft)] px-2 py-0.5 font-semibold text-[var(--arm-brand-soft-ink)]">
+                        Atendiendo: {a.atendidoPor}
                       </span>
                     )}
                   </p>
@@ -191,22 +216,12 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
                 <div className="flex flex-wrap gap-2">
                   <Link
                     href={`/panel/conversaciones?q=${encodeURIComponent(a.resourceId)}`}
-                    className="rounded-lg border border-[var(--arm-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0b5d4b] hover:bg-[#f2f5f3]"
+                    className="inline-flex min-h-11 items-center rounded-lg border border-[var(--arm-control)] bg-white px-3.5 text-sm font-medium text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
                   >
-                    Abrir conversación
+                    Abrir chat
                   </Link>
-                  {!a.atendidoPor && (
-                    <form action={tomarClientePanel.bind(null, a.id)}>
-                      <BotonSubmit variante="secundario" chico cargandoTexto="Tomando…">
-                        Tomar
-                      </BotonSubmit>
-                    </form>
-                  )}
-                  <form action={atenderClientePanel.bind(null, a.id)}>
-                    <BotonSubmit variante="exito" chico cargandoTexto="Marcando…">
-                      Atendido
-                    </BotonSubmit>
-                  </form>
+                  {!a.atendidoPor && <FormAtencionCliente tareaId={a.id} modo="tomar" />}
+                  <FormAtencionCliente tareaId={a.id} modo="atender" />
                 </div>
               </article>
             ))}
@@ -214,378 +229,224 @@ async function Contenido({ searchParams }: { searchParams: Promise<{ aviso?: str
         </section>
       )}
 
-      {/* 1. Pagos por validar */}
-      {veePagos && porValidar.length > 0 && (
-        <section id="pagos" className="scroll-mt-6 space-y-3">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">Pagos por validar ({porValidar.length})</h2>
-            <span className="text-xs text-[var(--arm-muted)]">Confirme siempre en su banco antes de aprobar</span>
-          </div>
-          <div className="space-y-3">
-            {porValidar.map(({ c, total: totalPedido, costoEnvio }) => {
-              const esDelEnvio = c.concepto === "envio";
-              const total = esDelEnvio ? (costoEnvio ?? 0) : totalPedido;
-              const v = c.validaciones as { legible: boolean; monto_ok: boolean; destinatario_ok: boolean; operacion_nueva: boolean; fecha_ok: boolean };
-              const { todoOk, confirmarAprobacion } = resumenValidacionComprobante(c);
-              return (
-                <article key={c.id} className="flex flex-col gap-4 rounded-xl border border-[var(--arm-border)] bg-white p-4 sm:flex-row">
-                  <a
-                    href={`/api/panel/comprobantes/${c.id}/imagen`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="group relative shrink-0 overflow-hidden rounded-lg border border-[var(--arm-border)] bg-neutral-50"
-                    title="Abrir captura completa en nueva pestaña"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`/api/panel/comprobantes/${c.id}/imagen`} alt={`Comprobante ${c.id}`} className="h-44 w-full object-cover sm:w-36" />
-                    <span className="block bg-neutral-900/75 py-1 text-center text-[11px] font-medium text-white group-hover:bg-neutral-900">
-                      Ampliar imagen
-                    </span>
-                  </a>
-                  <div className="flex-1 space-y-2.5 text-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-semibold text-[#111917]">
-                        <Link href={`/panel/pedidos/${c.pedidoCodigo}`} className="font-mono text-[#0b5d4b] underline-offset-2 hover:underline">
-                          {c.pedidoCodigo}
-                        </Link>{" "}
-                        · {esDelEnvio ? "Pago del ENVÍO" : "Total esperado"}: <span className="tabular-nums">{bs(total)}</span>
-                      </p>
-                      <span className="text-xs text-[var(--arm-muted)]">Comprobante #{c.id}</span>
-                    </div>
-                    <p className="text-xs text-[var(--arm-muted)]">
-                      Datos leídos: monto <strong className="tabular-nums text-[#111917]">{bs(c.montoBs)}</strong> · fecha{" "}
-                      <strong className="text-[#111917]">{c.fechaOperacion ?? "—"}</strong> · operación{" "}
-                      <strong className="font-mono text-[#111917]">{c.nroOperacion ?? "—"}</strong> · destinatario «{c.destinatario ?? "—"}»
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Chequeo ok={v.legible} texto={v.legible ? "Lectura completa" : "Lectura incompleta"} />
-                      <Chequeo
-                        ok={v.monto_ok}
-                        texto={v.monto_ok ? "Monto coincide" : c.montoBs != null ? `Monto distinto (${bs(c.montoBs)})` : "Verificar monto"}
-                      />
-                      <Chequeo ok={v.destinatario_ok} texto={v.destinatario_ok ? "Destinatario válido" : "Revisar destinatario"} />
-                      <Chequeo ok={v.operacion_nueva} texto={v.operacion_nueva ? "Operación única" : "Operación repetida"} />
-                      <Chequeo ok={v.fecha_ok} texto={v.fecha_ok ? "Fecha reciente" : "Revisar fecha"} />
-                    </div>
-                    <p className="text-xs text-[var(--arm-muted)]">
-                      {todoOk
-                        ? "Los chequeos automáticos coinciden; verifique en su extracto bancario antes de aprobar."
-                        : "Hay alertas en la lectura automática: revise la captura con cuidado."}
-                    </p>
-                    {!v.operacion_nueva && (
-                      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                        Ese número de operación ya se usó en otro comprobante. Si ya está en un pago aprobado, el sistema no deja
-                        aprobar este: recháselo (motivo «operación repetida») y pida al cliente un comprobante nuevo.
-                      </p>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                      <form action={aprobar.bind(null, c.id)}>
-                        <BotonSubmit variante="exito" cargandoTexto="Aprobando…" confirmar={confirmarAprobacion}>
-                          Aprobar pago
-                        </BotonSubmit>
-                      </form>
-                      <form action={rechazar.bind(null, c.id)} className="flex flex-1 flex-wrap items-center gap-2">
-                        <input
-                          name="motivo"
-                          required
-                          aria-label="Motivo del rechazo"
-                          placeholder="Motivo si rechaza (ej. monto incompleto)"
-                          className={`${campo} min-w-56 flex-1`}
-                        />
-                        <BotonSubmit variante="peligro" cargandoTexto="Rechazando…">
-                          Rechazar
-                        </BotonSubmit>
-                      </form>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* 2. Deliveries externos por cotizar */}
-      {porCotizar.length > 0 && (
-        <section id="cotizaciones" className="scroll-mt-6 space-y-3">
-          <h2 className="text-base font-semibold">Envíos externos por cotizar ({porCotizar.length})</h2>
-          <div className="space-y-3">
-            {porCotizar.map((c) => (
-              <article key={c.id} className="space-y-3 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-semibold">
-                    <Link href={`/panel/pedidos/${c.pedidoCodigo}`} className="font-mono text-[#0b5d4b] hover:underline">
-                      {c.pedidoCodigo}
-                    </Link>{" "}
-                    · {c.nombre ?? "Cliente sin nombre"} · Subtotal productos: <span className="tabular-nums">{bs(c.subtotalBs)}</span>
-                  </p>
-                  <span className="text-xs text-[var(--arm-muted)]">{c.resourceId}</span>
-                </div>
-                <p className="text-xs text-[var(--arm-muted)]">Productos: {c.items.join(", ")}</p>
-                <div className="space-y-1 text-xs">
-                  <p>
-                    <strong>Dirección:</strong> {c.direccion ?? <span className="text-[var(--arm-muted)]">no escribió dirección (usar el mapa)</span>}
-                  </p>
-                  {c.ubicacion && (
-                    <p>
-                      <strong>Ubicación:</strong>{" "}
-                      {/^https?:\/\//.test(c.ubicacion) ? (
-                        <a href={c.ubicacion} target="_blank" rel="noreferrer" className="text-[#0b5d4b] underline">
-                          Abrir en el mapa
-                        </a>
-                      ) : (
-                        c.ubicacion
-                      )}
-                    </p>
-                  )}
-                  <p>
-                    <strong>Teléfono:</strong> <span className="tabular-nums">{c.telefono ?? "—"}</span>
-                  </p>
-                  {c.nota && (
-                    <p>
-                      <strong>Nota:</strong> {c.nota}
-                    </p>
-                  )}
-                </div>
-                <form action={cotizarDeliveryPanel.bind(null, c.pedidoCodigo)} className="flex flex-wrap items-end gap-2.5 pt-1">
-                  <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
-                    Transportista
-                    <input name="transportista" required placeholder="Ej. Moto Express" className={`${campo} w-48`} />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
-                    Cobrar al cliente (Bs)
-                    <input name="costo_cliente" required type="number" step="0.01" min="0" placeholder="35" className={`${campo} tabular-nums w-40`} />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
-                    Costo real (opcional)
-                    <input name="costo_real" type="number" step="0.01" min="0" placeholder="28" className={`${campo} tabular-nums w-36`} />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
-                    Tiempo estimado (opcional)
-                    <input name="tiempo_estimado" maxLength={60} placeholder="Sale en unos 15 minutos" className={`${campo} w-52`} />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--arm-muted)]">
-                    Nota para el cliente (opcional)
-                    <input name="nota_tienda" maxLength={300} placeholder="Ej. Se coordina en puerta" className={`${campo} w-60`} />
-                  </label>
-                  <BotonSubmit variante="aviso" cargandoTexto="Guardando…">
-                    Confirmar cotización
-                  </BotonSubmit>
-                </form>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 2b. Deliveries aceptados: pedirlos a la empresa */}
-      {porPedir.length > 0 && (
-        <section id="pedir-delivery" className="scroll-mt-6 space-y-3">
-          <h2 className="text-base font-semibold">Deliveries por pedir a la empresa ({porPedir.length})</h2>
-          <div className="space-y-3">
-            {porPedir.map((c) => (
-              <article key={c.id} className="space-y-2 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm">
-                <p className="font-semibold">
-                  <Link href={`/panel/pedidos/${c.pedidoCodigo}`} className="font-mono text-[#0b5d4b] hover:underline">
-                    {c.pedidoCodigo}
-                  </Link>{" "}
-                  · {c.nombre ?? "Cliente sin nombre"} · {c.transportista ?? "Empresa"} · <span className="tabular-nums">{bs(c.costoClienteBs)}</span>
-                </p>
-                <p className="text-xs text-[var(--arm-muted)]">
-                  {c.modalidadPago === "directo" ? "El cliente le paga el envío directo a la empresa." : "El cliente ya pagó el envío a la tienda: la tienda paga a la empresa."}
-                </p>
-                <p className="text-xs">
-                  {c.direccion ?? c.ubicacion ?? "—"} · tel. <span className="tabular-nums">{c.telefono ?? "—"}</span>
-                  {c.nota ? ` · ${c.nota}` : ""}
-                </p>
-                <form action={pedirDeliveryPanel.bind(null, c.pedidoCodigo)} className="pt-1">
-                  <BotonSubmit variante="aviso" cargandoTexto="Guardando…">
-                    Ya pedí el delivery
-                  </BotonSubmit>
-                </form>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 3. Devoluciones solicitadas / aprobadas por recibir */}
-      {devoluciones.length > 0 && (
-        <section id="devoluciones" className="scroll-mt-6 space-y-3">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">Solicitudes de devolución ({devoluciones.length})</h2>
-            <span className="text-xs text-[var(--arm-muted)]">El cliente solo solicita; usted aprueba, recibe y reembolsa</span>
-          </div>
-          <div className="space-y-3">
-            {devoluciones.map((d) => (
-              <article key={d.id} className="space-y-3 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-semibold">
-                    Devolución #{d.id} · Pedido{" "}
-                    <Link href={`/panel/pedidos/${d.pedidoCodigo}`} className="font-mono text-[#0b5d4b] hover:underline">
-                      {d.pedidoCodigo}
-                    </Link>{" "}
-                    · Monto ítems: <span className="tabular-nums">{bs(d.montoTotalBs)}</span>
-                  </p>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                      d.estado === "solicitada" ? "bg-amber-100 text-amber-900" : "bg-sky-100 text-sky-900"
-                    }`}
-                  >
-                    {d.estado === "solicitada" ? "Por revisar" : "Aprobada · esperando recepción"}
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--arm-muted)]">
-                  Ítems: <strong className="text-[#111917]">{d.detalleItems.join(", ")}</strong> · Cliente: {d.resourceId ?? "—"} ·{" "}
-                  {fechaCorta(d.creado)}
-                </p>
-                <p className="rounded-lg bg-[var(--arm-surface-muted)] px-3 py-2 text-xs text-[#111917]">
-                  <strong>Motivo declarado:</strong> «{d.motivo}»
-                </p>
-
-                {d.estado === "solicitada" ? (
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <form action={aprobarDevolucionPanel.bind(null, d.id)}>
-                      <BotonSubmit variante="exito" cargandoTexto="Aprobando…">
-                        Aprobar devolución
-                      </BotonSubmit>
-                    </form>
-                    <form action={rechazarDevolucionPanel.bind(null, d.id)} className="flex flex-1 flex-wrap items-center gap-2">
-                      <input
-                        name="motivo"
-                        required
-                        aria-label="Motivo de rechazo de la devolución"
-                        placeholder="Motivo si rechaza (ej. fuera de plazo o usado)"
-                        className={`${campo} min-w-56 flex-1`}
-                      />
-                      <BotonSubmit variante="peligro" cargandoTexto="Rechazando…">
-                        Rechazar
-                      </BotonSubmit>
-                    </form>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <form action={recibirDevolucionPanel.bind(null, d.id)} className="flex flex-wrap items-center gap-3">
-                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#111917]">
-                        <input type="checkbox" name="reintegrar_stock" value="si" defaultChecked className="h-4 w-4 accent-[#0b5d4b]" />
-                        Sumar unidades devueltas nuevamente al stock
-                      </label>
-                      <BotonSubmit variante="primario" cargandoTexto="Registrando…">
-                        Confirmar producto recibido
-                      </BotonSubmit>
-                    </form>
-                    <Link href={`/panel/pedidos/${d.pedidoCodigo}#postventa`} className="text-xs font-medium text-[#0b5d4b] hover:underline">
-                      Ir al pedido para registrar reembolso →
-                    </Link>
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 4. Entregas por atender */}
-      {entregas.length > 0 && (
-        <section id="entregas" className="scroll-mt-6 space-y-3">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">Entregas en curso ({entregas.length})</h2>
-            <span className="text-xs text-[var(--arm-muted)]">Solo pedidos con pago ya confirmado</span>
-          </div>
+      {/* 1b. Devoluciones de dinero pendientes (ej. pago duplicado o cancelado con comprobante por validar) */}
+      {tareasDevolucion.length > 0 && (
+        <section aria-label="Devoluciones por resolver" className="space-y-3">
+          <h2 className="text-base font-semibold text-[var(--arm-ink)]">
+            Devoluciones por resolver ({tareasDevolucion.length})
+          </h2>
           <div className="space-y-2.5">
-            {entregas.map((e) => {
-              const sig = siguienteEntrega(e.tipoEntrega, e.entregaEstado);
-              return (
-                <article
-                  key={e.codigo}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--arm-border)] bg-white p-4 text-sm"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link href={`/panel/pedidos/${e.codigo}`} className="font-mono font-semibold text-[#0b5d4b] hover:underline">
-                        {e.codigo}
-                      </Link>
-                      <span className="font-medium">{e.nombre ?? "Cliente sin nombre"}</span>
-                      <span className="tabular-nums text-[var(--arm-muted)]">· {bs(e.totalBs)}</span>
-                      <span className="rounded-md bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-900 ring-1 ring-sky-200">
-                        {ETIQUETA_ENTREGA[e.entregaEstado as EntregaEstado] ?? e.entregaEstado}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--arm-muted)]">{e.items.join(", ")}</p>
-                    <p className="text-xs text-[var(--arm-muted)]">
-                      {e.tipoEntrega === "delivery"
-                        ? `Delivery · ${(e.deliveryEtapa && ETAPA_DELIVERY_CORTA[e.deliveryEtapa]) || "esperando datos del cliente"}${e.direccion ? ` · ${e.direccion}` : ""}`
-                        : "Recojo en tienda"}{" "}
-                      · {e.resourceId}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
+            {tareasDevolucion.map((t) => (
+              <article
+                key={t.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--arm-pend)] bg-white p-4"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-base font-semibold text-[var(--arm-ink)]">{t.resumen}</p>
+                  <p className="text-xs text-[var(--arm-muted)]">
+                    {contacto(t.resourceId)} · {fechaCorta(t.creado)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {t.pedidoCodigo && (
                     <Link
-                      href={`/panel/pedidos/${e.codigo}`}
-                      className="rounded-lg border border-[var(--arm-border)] px-3 py-2 text-xs font-medium text-[#111917] hover:bg-[#eef1ef]"
+                      href={`/panel/pedidos/${encodeURIComponent(t.pedidoCodigo)}`}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-[var(--arm-control)] bg-white px-3.5 text-sm font-medium text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
                     >
-                      Guía / detalle
+                      Ver pedido
                     </Link>
-                    {sig && (
-                      <form action={avanzarEntregaPanel.bind(null, e.codigo, e.entregaEstado)}>
-                        <BotonSubmit variante="info" cargandoTexto="Actualizando…">
-                          Pasar a «{ETIQUETA_ENTREGA[sig]}»
-                        </BotonSubmit>
-                      </form>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
+                  )}
+                  <FormResolverTareaDevolucion tareaId={t.id} />
+                </div>
+              </article>
+            ))}
           </div>
         </section>
       )}
 
-      {/* 6. Actividad reciente */}
+      {/* 2. Le toca a usted (una tarjeta por pedido) */}
+      {leToca.length > 0 && (
+        <section aria-label="Le toca a usted" className="space-y-3">
+          <h2 className="text-base font-semibold text-[var(--arm-ink)]">
+            Le toca a usted ({leToca.length})
+          </h2>
+          <div className="space-y-3">
+            {leToca.map((t) => (
+              <TarjetaPedidoHoy key={t.codigo} t={t} costosRecientes={costosRecientes} puedePagos={puedePagos} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Guía de inicio (después de las tareas reales de clientes; visible mientras falte algún paso necesario) */}
+      {!inicio.listo && (
+        <section aria-label="Primeros pasos" className="space-y-3 rounded-2xl border border-[var(--arm-brand)] bg-white p-5">
+          <div>
+            <h2 className="text-base font-semibold text-[var(--arm-ink)]">
+              {faltanNecesarios === 1
+                ? "Le falta 1 paso para empezar a vender"
+                : `Le faltan ${faltanNecesarios} pasos para empezar a vender`}
+            </h2>
+            <p className="mt-0.5 text-sm text-[var(--arm-muted)]">
+              Complete lo necesario para recibir pedidos. Lo opcional puede hacerlo después.
+            </p>
+          </div>
+          <ul className="divide-y divide-[var(--arm-border)] rounded-xl border border-[var(--arm-border)]">
+            {inicio.pasos.map((paso) => (
+              <li key={paso.clave}>
+                <Link
+                  href={paso.href}
+                  className="flex min-h-12 items-center justify-between gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-[var(--arm-bg)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold ${
+                        paso.hecho
+                          ? "bg-[var(--arm-brand-soft)] text-[var(--arm-brand-soft-ink)]"
+                          : paso.necesario
+                            ? "bg-[var(--arm-pend-soft)] text-[var(--arm-pend-soft-ink)]"
+                            : "bg-[var(--arm-bg)] text-[var(--arm-muted)]"
+                      }`}
+                    >
+                      {paso.hecho ? "✓" : "•"}
+                    </span>
+                    <span className={paso.hecho ? "text-[var(--arm-muted)] line-through" : "font-medium text-[var(--arm-ink)]"}>
+                      {paso.titulo}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-xs font-semibold text-[var(--arm-brand)]">
+                    {paso.hecho ? "Listo" : "Completar →"}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {totalLeToca === 0 && inicio.listo && tieneProductos && (
+        <section className="rounded-2xl bg-[var(--arm-brand-soft)] p-5 text-[var(--arm-brand-soft-ink)]">
+          <h2 className="text-base font-semibold">Todo está al día</h2>
+          <p className="mt-1 text-sm">
+            No hay clientes esperando respuesta, pagos por revisar, envíos por cotizar ni entregas pendientes.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link
+              href="/panel/resumen"
+              className="inline-flex min-h-11 items-center rounded-lg bg-[var(--arm-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--arm-brand-hover)]"
+            >
+              Ver resumen de ventas
+            </Link>
+            <Link
+              href="/panel/inventario"
+              className="inline-flex min-h-11 items-center rounded-lg border border-[var(--arm-control)] bg-white px-4 text-sm font-medium text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
+            >
+              Revisar inventario
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {/* 3. Esperando al cliente (plegado) */}
+      {esperaCliente.length > 0 && (
+        <details className="rounded-2xl border border-[var(--arm-border)] bg-white">
+          <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-2 px-4 py-3 text-base font-semibold text-[var(--arm-ink)] select-none">
+            <span>Esperando al cliente ({esperaCliente.length})</span>
+            <span className="text-sm font-normal text-[var(--arm-muted)]">No requieren acción ahora</span>
+          </summary>
+          <div className="space-y-3 border-t border-[var(--arm-border)] bg-[var(--arm-bg)]/50 p-4">
+            {esperaCliente.map((t) => (
+              <TarjetaPedidoHoy key={t.codigo} t={t} costosRecientes={costosRecientes} puedePagos={puedePagos} />
+            ))}
+          </div>
+        </details>
+      )}
+
+      {/* 4. Últimos pedidos (tarjetas en celular, tabla en escritorio) */}
       <section className="space-y-3 pt-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">Últimos pedidos</h2>
-          <Link href="/panel/pedidos" className="text-xs font-medium text-[#0b5d4b] hover:underline">
-            Buscar y filtrar todos →
+          <h2 className="text-base font-semibold text-[var(--arm-ink)]">Últimos pedidos</h2>
+          <Link href="/panel/pedidos" className="text-sm font-medium text-[var(--arm-brand)] hover:underline">
+            Ver todos →
           </Link>
         </div>
-        <div className="overflow-x-auto rounded-xl border border-[var(--arm-border)] bg-white">
+
+        {/* Tarjetas celular */}
+        <div className="space-y-2 lg:hidden">
+          {recientes.length === 0 ? (
+            <p className="rounded-xl border border-[var(--arm-border)] bg-white p-6 text-center text-sm text-[var(--arm-muted)]">
+              Aún no se registraron pedidos.
+            </p>
+          ) : (
+            recientes.map((p) => (
+              <Link
+                key={p.codigo}
+                href={`/panel/pedidos/${p.codigo}`}
+                className="block rounded-xl border border-[var(--arm-border)] bg-white p-3.5 transition-colors hover:border-[var(--arm-brand)]"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-semibold text-[var(--arm-brand)]">{p.codigo}</span>
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${ESTILO_ESTADO[p.estado] ?? "bg-[var(--arm-surface-muted)]"}`}>
+                        {etiqueta(ETIQUETA_PAGO, p.estado)}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-base font-medium text-[var(--arm-ink)]">{p.cliente}</p>
+                    <p className="text-sm text-[var(--arm-muted)]">
+                      {p.tipoEntrega === "delivery" ? "Delivery" : "Recojo"} · {etiqueta(ETIQUETA_ENTREGA_PANEL, p.entregaEstado)}
+                    </p>
+                    <p className="text-xs text-[var(--arm-muted)]">{fechaCorta(p.creado)}</p>
+                  </div>
+                  <p className="shrink-0 text-right text-lg font-bold tabular-nums text-[var(--arm-ink)]">
+                    {p.entregaEstado === "por_cotizar" ? `${bs(p.totalBs)} + envío` : bs(p.totalBs)}
+                  </p>
+                </div>
+              </Link>
+            ))
+          )}
+        </div>
+
+        {/* Tabla escritorio */}
+        <div className="hidden overflow-x-auto rounded-xl border border-[var(--arm-border)] bg-white lg:block">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[var(--arm-border)] bg-[var(--arm-surface-muted)] text-xs font-medium text-[var(--arm-muted)]">
+            <thead className="border-b border-[var(--arm-border)] bg-[var(--arm-bg)] text-xs font-semibold text-[var(--arm-muted)]">
               <tr>
                 <th className="px-4 py-2.5">Pedido</th>
-                <th className="px-4 py-2.5">Estado</th>
+                <th className="px-4 py-2.5">Cliente</th>
+                <th className="px-4 py-2.5">Pago</th>
                 <th className="px-4 py-2.5">Entrega</th>
                 <th className="px-4 py-2.5 text-right">Total</th>
-                <th className="px-4 py-2.5">Creado</th>
+                <th className="px-4 py-2.5">Fecha</th>
               </tr>
             </thead>
-            <tbody>
-              {recientes.map((p) => {
-                const badge = ETIQUETA_PEDIDO[p.estado] ?? { texto: p.estado, clase: "bg-neutral-100 text-neutral-700" };
-                return (
-                  <tr key={p.codigo} className="border-b border-[var(--arm-border)] last:border-0 hover:bg-neutral-50/80">
-                    <td className="px-4 py-3 font-mono font-medium">
-                      <Link href={`/panel/pedidos/${p.codigo}`} className="text-[#0b5d4b] hover:underline">
-                        {p.codigo}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${badge.clase}`}>{badge.texto}</span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-[var(--arm-muted)]">
-                      {p.tipoEntrega === "delivery" ? `Delivery${p.zona ? ` · ${p.zona}` : " · por cotizar"}` : "Recojo en tienda"}
-                    </td>
-                    <td className="tabular-nums px-4 py-3 text-right font-medium">
-                      {p.envioPorCotizar ? `${bs(p.subtotal_bs)} + envío` : bs(p.total_bs)}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-[var(--arm-muted)]">{fechaCorta(p.creado)}</td>
-                  </tr>
-                );
-              })}
+            <tbody className="divide-y divide-[var(--arm-border)]">
+              {recientes.map((p) => (
+                <tr key={p.codigo} className="hover:bg-[var(--arm-bg)]/50">
+                  <td className="px-4 py-3 font-mono font-semibold">
+                    <Link href={`/panel/pedidos/${p.codigo}`} className="text-[var(--arm-brand)] hover:underline">
+                      {p.codigo}
+                    </Link>
+                  </td>
+                  <td className="px-4 py-3 font-medium text-[var(--arm-ink)]">{p.cliente}</td>
+                  <td className="px-4 py-3">
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${ESTILO_ESTADO[p.estado] ?? "bg-[var(--arm-surface-muted)]"}`}>
+                      {etiqueta(ETIQUETA_PAGO, p.estado)}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-sm text-[var(--arm-muted)]">
+                    {p.tipoEntrega === "delivery" ? "Delivery" : "Recojo en tienda"} · {etiqueta(ETIQUETA_ENTREGA_PANEL, p.entregaEstado)}
+                  </td>
+                  <td className="tabular-nums px-4 py-3 text-right font-semibold text-[var(--arm-ink)]">
+                    {p.entregaEstado === "por_cotizar" ? `${bs(p.totalBs)} + envío` : bs(p.totalBs)}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-[var(--arm-muted)]">{fechaCorta(p.creado)}</td>
+                </tr>
+              ))}
               {recientes.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-[var(--arm-muted)]">
+                  <td colSpan={6} className="px-4 py-8 text-center text-sm text-[var(--arm-muted)]">
                     Aún no se registraron pedidos.
                   </td>
                 </tr>

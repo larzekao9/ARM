@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { PLANES } from "@/models/cuentas";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { listarPlanes } from "@/models/plataforma";
 
 export const metadata = { title: "ARM · Gestión comercial para su negocio" };
 
@@ -25,6 +27,39 @@ const PILARES = [
     "Tres carriles claros por pedido (Pedido, Pago y Envío), guías de transportista, alertas de reposición y métricas al día.",
   ],
 ];
+
+async function PlanesSeccion() {
+  await connection(); // precios vigentes, no los de la compilación
+  const planes = await listarPlanes(true);
+  return (
+    <div className="grid gap-4 sm:grid-cols-3">
+      {planes.map((p) => (
+        <div key={p.id} className="flex flex-col rounded-2xl border border-[var(--arm-border)] bg-white p-6">
+          <h3 className="text-base font-semibold text-[#111917]">{p.nombre}</h3>
+          <p className="mt-1 text-sm font-semibold text-[#0b5d4b]">
+            {p.precioBs === 0 ? "Gratis (14 días)" : `Bs ${p.precioBs} / mes`}
+          </p>
+          <ul className="mt-4 flex-1 space-y-2 text-xs text-[#2c3834]">
+            <li className="flex items-start gap-2">
+              <span className="mt-0.5 text-[#0b5d4b]">•</span>
+              <span>Hasta {p.maxProductos.toLocaleString("es-BO")} productos</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-0.5 text-[#0b5d4b]">•</span>
+              <span>Hasta {p.maxConversaciones.toLocaleString("es-BO")} conversaciones al mes</span>
+            </li>
+          </ul>
+          <Link
+            href="/registro"
+            className="mt-6 rounded-xl border border-[#0b5d4b] px-4 py-2.5 text-center text-xs font-semibold text-[#0b5d4b] transition-colors hover:bg-[#e6f3ef]"
+          >
+            Empezar prueba gratis
+          </Link>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function Inicio() {
   return (
@@ -103,31 +138,12 @@ export default function Inicio() {
           <div className="mb-6 text-center">
             <h2 className="text-xl font-semibold tracking-tight text-[#111917]">Planes disponibles</h2>
             <p className="mt-1 text-xs text-[var(--arm-muted)]">
-              Entorno demostrativo: la suscripción es simulada y no requiere tarjeta.
+              Empiece gratis por 14 días y elija su plan cuando esté listo.
             </p>
           </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {(Object.entries(PLANES) as [keyof typeof PLANES, (typeof PLANES)[keyof typeof PLANES]][]).map(([id, p]) => (
-              <div key={id} className="flex flex-col rounded-2xl border border-[var(--arm-border)] bg-white p-6">
-                <h3 className="text-base font-semibold text-[#111917]">{p.nombre}</h3>
-                <p className="mt-1 text-sm font-semibold text-[#0b5d4b]">{p.precio}</p>
-                <ul className="mt-4 flex-1 space-y-2 text-xs text-[#2c3834]">
-                  {p.incluye.map((i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="mt-0.5 text-[#0b5d4b]">•</span>
-                      <span>{i}</span>
-                    </li>
-                  ))}
-                </ul>
-                <Link
-                  href={`/registro?plan=${id}`}
-                  className="mt-6 rounded-xl border border-[#0b5d4b] px-4 py-2.5 text-center text-xs font-semibold text-[#0b5d4b] transition-colors hover:bg-[#e6f3ef]"
-                >
-                  Empezar con {p.nombre}
-                </Link>
-              </div>
-            ))}
-          </div>
+          <Suspense fallback={<p className="text-center text-sm text-[var(--arm-muted)]">Cargando planes…</p>}>
+            <PlanesSeccion />
+          </Suspense>
         </section>
       </main>
 

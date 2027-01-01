@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useBs } from "@/views/panel/moneda";
+import { useMemo, useState, type RefObject } from "react";
+import { coincideBusqueda } from "@/views/panel/buscar";
 
 export type ProductoOpcion = {
   id: string;
@@ -8,100 +10,261 @@ export type ProductoOpcion = {
   precioBs: number;
   stock: number;
   controlado: boolean;
+  fotoUrl?: string | null;
 };
 
-type Linea = { key: number; productoId: string; cantidad: number };
+export type LineaProducto = {
+  productoId: string;
+  cantidad: number;
+  cantidadTexto: string;
+};
 
 /**
- * Selector dinámico de productos y cantidades para formularios de venta de mostrador y pedido manual.
- * El subtotal mostrado es solo orientativo: el servidor siempre recalcula los montos desde el catálogo.
+ * Selector controlado de productos para venta de mostrador y pedido manual.
+ * Empieza vacío; el buscador muestra hasta 8 productos como botones con foto, precio y stock.
  */
-export function SelectorProductos({ productos }: { productos: ProductoOpcion[] }) {
-  const disponibles = productos.filter((p) => !p.controlado || p.stock > 0);
-  const [lineas, setLineas] = useState<Linea[]>([{ key: 1, productoId: disponibles[0]?.id ?? "", cantidad: 1 }]);
-  const [sigKey, setSigKey] = useState(2);
+export function SelectorProductos({
+  productos,
+  lineas,
+  alCambiar,
+  buscadorRef,
+}: {
+  productos: ProductoOpcion[];
+  lineas: LineaProducto[];
+  alCambiar: (nuevas: LineaProducto[]) => void;
+  buscadorRef?: RefObject<HTMLInputElement | null>;
+}) {
+  const bs = useBs();
+  const [busqueda, setBusqueda] = useState("");
+  const disponibles = useMemo(() => productos.filter((p) => !p.controlado || p.stock > 0), [productos]);
+  const porId = useMemo(() => new Map(productos.map((p) => [p.id, p])), [productos]);
 
-  const porId = new Map(productos.map((p) => [p.id, p]));
-  const subtotal = lineas.reduce((acc, l) => {
-    const p = porId.get(l.productoId);
-    return acc + (p ? p.precioBs * (Number.isFinite(l.cantidad) && l.cantidad > 0 ? l.cantidad : 0) : 0);
-  }, 0);
+  const resultados = useMemo(() => {
+    const lista = busqueda.trim()
+      ? disponibles.filter((p) => coincideBusqueda(busqueda, `${p.id} ${p.nombre}`))
+      : disponibles;
+    return lista.slice(0, 8);
+  }, [disponibles, busqueda]);
 
-  const agregar = () => {
-    setLineas((prev) => [...prev, { key: sigKey, productoId: disponibles[0]?.id ?? "", cantidad: 1 }]);
-    setSigKey((k) => k + 1);
+  const subtotal = useMemo(
+    () =>
+      lineas.reduce((acc, l) => {
+        const p = porId.get(l.productoId);
+        return acc + (p ? p.precioBs * l.cantidad : 0);
+      }, 0),
+    [lineas, porId],
+  );
+
+  const agregarProducto = (p: ProductoOpcion) => {
+    const existente = lineas.find((l) => l.productoId === p.id);
+    const max = p.controlado ? p.stock : 9999;
+    if (existente) {
+      const nuevaCant = Math.min(max, existente.cantidad + 1);
+      alCambiar(
+        lineas.map((l) =>
+          l.productoId === p.id ? { ...l, cantidad: nuevaCant, cantidadTexto: String(nuevaCant) } : l,
+        ),
+      );
+      return;
+    }
+    alCambiar([...lineas, { productoId: p.id, cantidad: 1, cantidadTexto: "1" }]);
   };
 
-  const quitar = (key: number) => {
-    setLineas((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
+  const cambiarCantidad = (productoId: string, delta: number) => {
+    const prod = porId.get(productoId);
+    const max = prod?.controlado ? Math.max(1, prod.stock) : 9999;
+    alCambiar(
+      lineas.map((l) => {
+        if (l.productoId !== productoId) return l;
+        const n = Math.max(1, Math.min(max, l.cantidad + delta));
+        return { ...l, cantidad: n, cantidadTexto: String(n) };
+      }),
+    );
   };
 
-  const actualizar = (key: number, patch: Partial<Linea>) => {
-    setLineas((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const escribirCantidad = (productoId: string, texto: string) => {
+    const soloDigitos = texto.replace(/[^\d]/g, "");
+    const prod = porId.get(productoId);
+    const max = prod?.controlado ? Math.max(1, prod.stock) : 9999;
+    alCambiar(
+      lineas.map((l) => {
+        if (l.productoId !== productoId) return l;
+        if (soloDigitos === "") {
+          return { ...l, cantidadTexto: "" };
+        }
+        const n = Math.max(1, Math.min(max, Math.floor(Number(soloDigitos))));
+        return { ...l, cantidad: n, cantidadTexto: soloDigitos };
+      }),
+    );
+  };
+
+  const normalizarCantidad = (productoId: string) => {
+    const prod = porId.get(productoId);
+    const max = prod?.controlado ? Math.max(1, prod.stock) : 9999;
+    alCambiar(
+      lineas.map((l) => {
+        if (l.productoId !== productoId) return l;
+        const parsed = Math.floor(Number(l.cantidadTexto));
+        const n = Number.isFinite(parsed) && parsed >= 1 ? Math.min(max, parsed) : l.cantidad;
+        return { ...l, cantidad: n, cantidadTexto: String(n) };
+      }),
+    );
+  };
+
+  const quitar = (productoId: string) => {
+    alCambiar(lineas.filter((l) => l.productoId !== productoId));
   };
 
   if (disponibles.length === 0) {
-    return <p className="text-xs text-amber-800">No hay productos activos con stock disponible.</p>;
+    return (
+      <p className="rounded-xl bg-[var(--arm-pend-soft)] px-3.5 py-2.5 text-sm font-medium text-[var(--arm-pend-soft-ink)]">
+        No hay productos activos con stock disponible.
+      </p>
+    );
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-4">
       <div className="space-y-2">
-        {lineas.map((l) => {
-          const prod = porId.get(l.productoId);
-          return (
-            <div key={l.key} className="flex flex-wrap items-center gap-2">
-              <select
-                name="productoId"
-                value={l.productoId}
-                onChange={(e) => actualizar(l.key, { productoId: e.target.value })}
-                required
-                className="min-w-56 flex-1 rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] focus:border-[#0b5d4b] focus:outline-none"
-              >
-                {disponibles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre} ({p.id}) · Bs {p.precioBs.toFixed(2)}
-                    {p.controlado ? ` · stock ${p.stock}` : ""}
-                  </option>
-                ))}
-              </select>
-              <input
-                name="cantidad"
-                type="number"
-                min={1}
-                max={prod?.controlado ? Math.max(1, prod.stock) : 9999}
-                value={l.cantidad}
-                onChange={(e) => actualizar(l.key, { cantidad: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
-                required
-                aria-label="Cantidad"
-                className="w-24 rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm tabular-nums text-[#111917] focus:border-[#0b5d4b] focus:outline-none"
-              />
-              {lineas.length > 1 && (
+        <label className="block space-y-1">
+          <span className="text-sm font-medium text-[var(--arm-ink)]">Buscar producto para agregar</span>
+          <input
+            ref={buscadorRef}
+            type="search"
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault(); // está dentro del formulario de cobro: sin esto, Enter registra la venta
+              if (busqueda.trim() && resultados.length === 1) agregarProducto(resultados[0]);
+            }}
+            placeholder="Escriba nombre o código…"
+            className="min-h-11 w-full rounded-lg border border-[var(--arm-control)] bg-white px-3.5 py-2 text-base text-[var(--arm-ink)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
+          />
+        </label>
+
+        {resultados.length === 0 ? (
+          <p className="text-sm text-[var(--arm-muted)]">No hay productos que coincidan con «{busqueda}».</p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {resultados.map((p) => {
+              const enLista = lineas.find((l) => l.productoId === p.id);
+              const alLimite = Boolean(p.controlado && enLista && enLista.cantidad >= p.stock);
+              return (
                 <button
+                  key={p.id}
                   type="button"
-                  onClick={() => quitar(l.key)}
-                  className="rounded-lg border border-[var(--arm-border)] bg-white px-2.5 py-2 text-xs text-neutral-600 hover:bg-red-50 hover:text-red-700"
+                  disabled={alLimite}
+                  onClick={() => agregarProducto(p)}
+                  className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border border-[var(--arm-border)] bg-white p-2.5 text-left transition-colors hover:border-[var(--arm-brand)] hover:bg-[var(--arm-brand-soft)]/40 focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Quitar
+                  {p.fotoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={p.fotoUrl}
+                      alt={p.nombre}
+                      className="h-11 w-11 shrink-0 rounded-lg border border-[var(--arm-border)] object-cover"
+                    />
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[var(--arm-bg)] text-xs font-semibold text-[var(--arm-muted)]"
+                    >
+                      {p.nombre.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[var(--arm-ink)]">{p.nombre}</p>
+                    <p className="text-xs text-[var(--arm-muted)]">
+                      <span className="tabular-nums font-semibold text-[var(--arm-ink)]">{bs(p.precioBs)}</span>
+                      {p.controlado ? ` · Stock ${p.stock}` : ""}
+                      {enLista ? ` · Elegido: ${enLista.cantidad}` : ""}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-lg bg-[var(--arm-brand-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--arm-brand-soft-ink)]">
+                    +1
+                  </span>
                 </button>
-              )}
-            </div>
-          );
-        })}
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <button
-          type="button"
-          onClick={agregar}
-          className="rounded-lg border border-[var(--arm-border)] bg-white px-3 py-1.5 text-xs font-medium text-[#0b5d4b] hover:bg-[#eef1ef]"
-        >
-          + Agregar otro producto
-        </button>
-        <p className="text-xs text-[var(--arm-muted)]">
-          Subtotal estimado: <strong className="text-sm tabular-nums text-[#111917]">Bs {subtotal.toFixed(2)}</strong>
-        </p>
-      </div>
+      {/* Productos seleccionados */}
+      {lineas.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-[var(--arm-border)] bg-[var(--arm-bg)] p-3">
+          <p className="text-sm font-semibold text-[var(--arm-ink)]">
+            Productos elegidos ({lineas.reduce((s, l) => s + l.cantidad, 0)})
+          </p>
+          <ul className="space-y-2">
+            {lineas.map((l) => {
+              const prod = porId.get(l.productoId);
+              if (!prod) return null;
+              const max = prod.controlado ? Math.max(1, prod.stock) : 9999;
+              return (
+                <li
+                  key={l.productoId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--arm-border)] bg-white p-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[var(--arm-ink)]">{prod.nombre}</p>
+                    <p className="text-xs text-[var(--arm-muted)] tabular-nums">
+                      {bs(prod.precioBs)} c/u · Subtotal {bs(prod.precioBs * l.cantidad)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={`Restar uno de ${prod.nombre}`}
+                      disabled={l.cantidad <= 1}
+                      onClick={() => cambiarCantidad(l.productoId, -1)}
+                      className="min-h-11 min-w-11 cursor-pointer rounded-lg border border-[var(--arm-control)] bg-white text-lg font-semibold text-[var(--arm-ink)] hover:bg-[var(--arm-bg)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)] disabled:opacity-40"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label={`Cantidad de ${prod.nombre}`}
+                      value={l.cantidadTexto}
+                      onChange={(e) => escribirCantidad(l.productoId, e.target.value)}
+                      onBlur={() => normalizarCantidad(l.productoId)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter") return;
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      }}
+                      className="min-h-11 w-16 rounded-lg border border-[var(--arm-control)] bg-white px-2 text-center text-base font-semibold tabular-nums text-[var(--arm-ink)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Sumar uno de ${prod.nombre}`}
+                      disabled={l.cantidad >= max}
+                      onClick={() => cambiarCantidad(l.productoId, 1)}
+                      className="min-h-11 min-w-11 cursor-pointer rounded-lg border border-[var(--arm-control)] bg-white text-lg font-semibold text-[var(--arm-ink)] hover:bg-[var(--arm-bg)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)] disabled:opacity-40"
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => quitar(l.productoId)}
+                      aria-label={`Quitar ${prod.nombre}`}
+                      className="min-h-11 cursor-pointer rounded-lg border border-[var(--arm-danger)] bg-white px-3 text-sm font-medium text-[var(--arm-danger)] hover:bg-[var(--arm-danger-soft)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex items-center justify-between border-t border-[var(--arm-border)] pt-2">
+            <span className="text-sm text-[var(--arm-muted)]">Subtotal estimado</span>
+            <strong className="text-lg font-bold tabular-nums text-[var(--arm-ink)]">{bs(subtotal)}</strong>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,9 +1,8 @@
+import { formatearMonto } from "@nova/comun/moneda";
 import Link from "next/link";
 import type { ProductoPublicoResumenConOferta } from "@/controllers/tienda";
 
-function formatearPrecio(moneda: string, monto: number): string {
-  return `${moneda} ${monto.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+const formatearPrecio = (moneda: string, monto: number) => formatearMonto(monto, moneda);
 
 export function TarjetaProducto({
   slug,

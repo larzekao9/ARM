@@ -1,15 +1,16 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { cargarBandeja } from "@/controllers/conversaciones";
-import { MarcoPanel, fechaCorta, sesionConPermiso } from "../../../views/panel/ui";
+import { contacto } from "@/views/panel/textos";
+import { MarcoPanel, fechaCorta, sesionConPermiso } from "@/views/panel/ui";
 
-export const metadata = { title: "Conversaciones · ARM" };
+export const metadata = { title: "Chats · ARM" };
 
 type Props = { searchParams: Promise<{ filtro?: string; q?: string }> };
 
 export default function ConversacionesPage(props: Props) {
   return (
-    <Suspense fallback={<p className="p-6 text-sm text-[var(--arm-muted)]">Cargando conversaciones…</p>}>
+    <Suspense fallback={<p className="p-6 text-sm text-[var(--arm-muted)]">Cargando chats…</p>}>
       <Contenido {...props} />
     </Suspense>
   );
@@ -30,19 +31,19 @@ async function Contenido({ searchParams }: Props) {
     <MarcoPanel
       activa="conversaciones"
       sesion={s}
-      titulo="Bandeja de conversaciones"
-      subtitulo="Vea los chats en vivo, tome una conversación, responda al cliente y devuélvala al agente."
+      titulo="Chats"
+      subtitulo="Vea las conversaciones con clientes, tome un chat para responder y devuélvalo al agente."
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5 text-xs">
+        <div className="flex flex-wrap gap-1.5">
           {pestanas.map((p) => (
             <Link
               key={p.clave}
               href={`/panel/conversaciones?filtro=${p.clave}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
-              className={`rounded-lg px-3 py-1.5 font-medium ${
+              className={`inline-flex min-h-11 lg:min-h-9 items-center rounded-lg px-3.5 text-sm lg:text-xs font-medium transition-colors ${
                 filtro === p.clave
-                  ? "bg-[#0b5d4b] text-white"
-                  : "border border-[var(--arm-border)] bg-white text-[#111917] hover:bg-[#f2f5f3]"
+                  ? "bg-[var(--arm-brand)] text-white"
+                  : "border border-[var(--arm-border)] bg-white text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
               }`}
             >
               {p.texto}
@@ -53,13 +54,15 @@ async function Contenido({ searchParams }: Props) {
           <input type="hidden" name="filtro" value={filtro} />
           <input
             name="q"
+            type="search"
             defaultValue={q}
+            aria-label="Buscar chats"
             placeholder="Buscar cliente o mensaje…"
-            className="rounded-lg border border-[var(--arm-border)] bg-white px-3 py-1.5 text-xs"
+            className="min-h-11 lg:min-h-9 rounded-lg border border-[var(--arm-control)] bg-white px-3 py-1.5 text-base lg:text-sm text-[var(--arm-ink)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
           />
           <button
             type="submit"
-            className="rounded-lg border border-[var(--arm-border)] bg-white px-3 py-1.5 text-xs font-medium hover:bg-[#f2f5f3]"
+            className="min-h-11 lg:min-h-9 cursor-pointer rounded-lg border border-[var(--arm-control)] bg-white px-3.5 text-sm font-medium text-[var(--arm-ink)] hover:bg-[var(--arm-bg)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
           >
             Buscar
           </button>
@@ -68,47 +71,47 @@ async function Contenido({ searchParams }: Props) {
 
       <div className="divide-y divide-[var(--arm-border)] rounded-2xl border border-[var(--arm-border)] bg-white">
         {lista.length === 0 ? (
-          <p className="p-6 text-center text-sm text-[var(--arm-muted)]">
-            No hay conversaciones en esta vista.
-          </p>
+          <p className="p-6 text-center text-sm text-[var(--arm-muted)]">No hay chats en esta vista.</p>
         ) : (
           lista.map((c) => (
             <Link
               key={c.id}
               href={`/panel/conversaciones/${encodeURIComponent(c.id)}`}
-              className={`flex flex-wrap items-center justify-between gap-3 p-4 transition-colors hover:bg-[#f7f9f8] ${
-                c.pidePersona ? "bg-amber-50/60" : ""
+              className={`flex flex-wrap items-center justify-between gap-3 p-4 transition-colors hover:bg-[var(--arm-bg)]/60 ${
+                c.pidePersona ? "bg-[var(--arm-pend-soft)]/50" : ""
               }`}
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-[#111917]">{c.nombre || c.resourceId}</span>
+                  <span className="text-base font-semibold text-[var(--arm-ink)]">
+                    {c.nombre || contacto(c.resourceId)}
+                  </span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                       c.motivo?.startsWith("molestia")
-                        ? "bg-rose-100 text-rose-900"
+                        ? "bg-[var(--arm-danger-soft)] text-[var(--arm-danger-ink)]"
                         : c.estado === "pide_persona"
-                        ? "bg-amber-100 text-amber-900"
-                        : c.estado === "tomada"
-                          ? "bg-sky-100 text-sky-900"
-                          : "bg-neutral-100 text-neutral-700"
+                          ? "bg-[var(--arm-pend-soft)] text-[var(--arm-pend-soft-ink)]"
+                          : c.estado === "tomada"
+                            ? "bg-[var(--arm-brand-soft)] text-[var(--arm-brand-soft-ink)]"
+                            : "bg-[var(--arm-surface-muted)] text-[var(--arm-muted)]"
                     }`}
                   >
                     {c.motivo?.startsWith("molestia")
-                      ? "Cortada por molestar"
+                      ? "Pausada 24 h"
                       : c.estado === "pide_persona"
-                      ? "Pide persona"
-                      : c.estado === "tomada"
-                        ? `Tomada${c.tomadaPor ? ` · ${c.tomadaPor}` : ""}`
-                        : "Agente"}
+                        ? "Pide persona"
+                        : c.estado === "tomada"
+                          ? `Tomada${c.tomadaPor ? ` · ${c.tomadaPor}` : ""}`
+                          : "Agente"}
                   </span>
                   {c.noLeidos > 0 && (
-                    <span className="rounded-full bg-[#0b5d4b] px-2 py-0.5 text-[11px] font-semibold text-white">
+                    <span className="tabular-nums rounded-full bg-[var(--arm-pend)] px-2 py-0.5 text-xs font-bold text-[var(--arm-pend-ink)]">
                       {c.noLeidos}
                     </span>
                   )}
                 </div>
-                <p className="truncate text-xs text-[var(--arm-muted)]">{c.vistaPrevia || "Sin texto"}</p>
+                <p className="truncate text-sm text-[var(--arm-muted)]">{c.vistaPrevia || "Sin texto"}</p>
               </div>
               <span className="shrink-0 text-xs text-[var(--arm-muted)]">{fechaCorta(c.ultimoEn)}</span>
             </Link>

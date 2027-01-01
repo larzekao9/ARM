@@ -52,7 +52,10 @@ export function EnVivo() {
 
   if (conectado) return null;
   return (
-    <div className="fixed bottom-3 right-3 z-50 rounded-lg bg-amber-100 px-3 py-2 text-xs text-amber-900 shadow" role="status">
+    <div
+      className="fixed right-3 bottom-20 z-50 rounded-xl border border-[var(--arm-pend)] bg-[var(--arm-pend-soft)] px-3.5 py-2 text-sm font-medium text-[var(--arm-pend-soft-ink)] shadow lg:bottom-4"
+      role="status"
+    >
       Sin conexión en vivo: reconectando…
     </div>
   );

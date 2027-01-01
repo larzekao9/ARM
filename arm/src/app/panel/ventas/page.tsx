@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { productosActivosCatalogo } from "@/controllers/consultas";
-import { anularVentaPanel, registrarVentaMostradorPanel } from "@/controllers/panel";
+import { fotosDeProductos } from "@/models/catalogo";
 import { hayControlDeStock } from "@/models/datos";
 import { listarClientes } from "@/models/gestion";
 import { listarVentas, reporteVentas, type MetodoPagoVenta, type OrigenVenta } from "@/models/ventas";
-import { BotonSubmit } from "../../../views/panel/controles";
-import { SelectorProductos } from "../../../views/panel/selector-productos";
-import { AvisoBanner, MarcoPanel, Tarjeta, bs, fechaCorta, sesionConPermiso } from "../../../views/panel/ui";
+import { FormAnularVenta } from "@/views/panel/formularios/acciones-pedido";
+import { FormVentaMostrador } from "@/views/panel/formularios/venta-mostrador";
+import { ETIQUETA_METODO_PAGO, ETIQUETA_ORIGEN_VENTA, ETIQUETA_VENTA_ESTADO, contacto, etiqueta } from "@/views/panel/textos";
+import { MarcoPanel, Tarjeta, bs, fechaCorta, sesionConPermiso } from "@/views/panel/ui";
 
 export const metadata = { title: "Ventas · ARM" };
 
@@ -17,8 +18,7 @@ type Props = {
     origen?: string;
     metodo?: string;
     estado?: string;
-    ok?: string;
-    aviso?: string;
+    nueva?: string;
   }>;
 };
 
@@ -30,23 +30,11 @@ export default function Ventas(props: Props) {
   );
 }
 
-const METODOS: Record<MetodoPagoVenta, string> = {
-  efectivo: "Efectivo",
-  qr: "QR",
-  transferencia: "Transferencia",
-};
-
-const ORIGENES: Record<OrigenVenta, string> = {
-  mostrador: "Mostrador",
-  pedido: "Pedido",
-};
-
-const campo =
-  "mt-1 w-full rounded-lg border border-[var(--arm-border)] bg-white px-3 py-2 text-sm text-[#111917] focus:border-[#0b5d4b] focus:outline-none";
+const ROLES_DESCUENTO = new Set(["dueno", "admin", "administrador"]);
 
 async function Contenido({ searchParams }: Props) {
   const s = await sesionConPermiso("ventas");
-  const { q = "", origen = "", metodo = "", estado = "", ok, aviso } = await searchParams;
+  const { q = "", origen = "", metodo = "", estado = "", nueva } = await searchParams;
 
   const origenValido: OrigenVenta | undefined = origen === "mostrador" || origen === "pedido" ? origen : undefined;
   const metodoValido: MetodoPagoVenta | undefined =
@@ -61,13 +49,30 @@ async function Contenido({ searchParams }: Props) {
     listarClientes(s.tenantId, { limite: 100 }),
   ]);
 
-  const opcionesProd = productos.map((p) => ({
-    id: p.id,
-    nombre: p.nombre,
-    precioBs: p.precioBs,
-    stock: p.stock,
-    controlado: hayControlDeStock(p.stock),
-  }));
+  const fotos = await fotosDeProductos(
+    s.tenantId,
+    productos.map((p) => p.id),
+  );
+  const urlFoto = (ref: string) => `/api/publico/fotos/${s.tenantId}/${ref.split("/").pop()}`;
+
+  const opcionesProd = productos.map((p) => {
+    const primera = fotos.get(p.id)?.[0];
+    return {
+      id: p.id,
+      nombre: p.nombre,
+      precioBs: p.precioBs,
+      stock: p.stock,
+      controlado: hayControlDeStock(p.stock),
+      fotoUrl: primera ? urlFoto(primera.imagenRef) : null,
+    };
+  });
+
+  const opcionesClientes = clientes
+    .filter((c) => c.resourceId !== "mostrador")
+    .map((c) => ({
+      resourceId: c.resourceId,
+      etiqueta: c.nombre ? `${c.nombre} (${contacto(c.resourceId)})` : contacto(c.resourceId),
+    }));
 
   const urlFiltro = (patch: Partial<{ origen: string; metodo: string; estado: string }>) => {
     const params = new URLSearchParams();
@@ -82,20 +87,13 @@ async function Contenido({ searchParams }: Props) {
     return `/panel/ventas${qs ? `?${qs}` : ""}`;
   };
 
-  return (
-    <MarcoPanel
-      activa="ventas"
-      sesion={s}
-      titulo="Ventas"
-      subtitulo="Libro único de ventas (mostrador y pedidos cobrados). Toda venta baja stock al instante y toda anulación lo restituye sin borrar el registro."
-    >
-      {aviso && <AvisoBanner tipo="error" texto={aviso} />}
-      {ok && <AvisoBanner tipo="ok" texto={ok} />}
+  const esVender = nueva === "1";
 
-      {/* KPIs de los últimos 30 días */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+  const bloqueKpis = (
+    <div className="space-y-2.5">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tarjeta titulo="Vendido neto (30 d)" valor={bs(rep.neto)} nota={`${rep.ventas} ${rep.ventas === 1 ? "venta" : "ventas"}`} />
-        <Tarjeta titulo="Vendido bruto (30 d)" valor={bs(rep.vendido)} nota={`Ticket promedio ${bs(rep.ticketPromedio)}`} />
+        <Tarjeta titulo="Vendido bruto (30 d)" valor={bs(rep.vendido)} nota={`Promedio ${bs(rep.ticketPromedio)}`} />
         <Tarjeta
           titulo="Reembolsado (30 d)"
           valor={bs(rep.reembolsado)}
@@ -104,91 +102,83 @@ async function Contenido({ searchParams }: Props) {
         />
         <Tarjeta titulo="Hoy (neto)" valor={bs(rep.hoy.neto)} nota={`${rep.hoy.ventas} ${rep.hoy.ventas === 1 ? "venta hoy" : "ventas hoy"}`} />
       </section>
+      {rep.enviosCobrados.cantidad > 0 && (
+        <p className="rounded-xl border border-[var(--arm-border)] bg-white px-4 py-2.5 text-sm text-[var(--arm-muted)] tabular-nums">
+          Envíos cobrados: <strong className="font-semibold text-[var(--arm-ink)]">{bs(rep.enviosCobrados.total)}</strong> · no incluidos en las ventas
+        </p>
+      )}
+    </div>
+  );
 
-      {/* Formulario de nueva venta de mostrador */}
-      <details open={Boolean(aviso)} className="rounded-xl border border-[var(--arm-border)] bg-white">
-        <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-[#111917] select-none">
-          <span>+ Registrar venta de mostrador</span>
-          <span className="text-xs font-normal text-[var(--arm-muted)]">Cobra al instante · descuenta stock automáticamente</span>
-        </summary>
-        <form action={registrarVentaMostradorPanel} className="space-y-4 border-t border-[var(--arm-border)] bg-[#f8faf9] p-4">
-          <input type="hidden" name="volver" value="/panel/ventas" />
-          <div>
-            <p className="mb-2 text-xs font-medium text-[#2c3834]">Productos</p>
-            <SelectorProductos productos={opcionesProd} />
-          </div>
+  const bloqueFormulario = (
+    <details open={esVender} className="rounded-xl border border-[var(--arm-border)] bg-white">
+      <summary className="flex min-h-12 cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 text-base font-semibold text-[var(--arm-ink)] select-none">
+        <span>+ Registrar venta de mostrador</span>
+        <span className="text-sm font-normal text-[var(--arm-muted)]">Descuenta stock al instante</span>
+      </summary>
+      <div className="border-t border-[var(--arm-border)] bg-[var(--arm-bg)]/50 p-4">
+        <FormVentaMostrador
+          productos={opcionesProd}
+          clientes={opcionesClientes}
+          puedeDescuento={ROLES_DESCUENTO.has(s.rol)}
+        />
+      </div>
+    </details>
+  );
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="text-xs font-medium text-[#2c3834]">
-              Método de pago
-              <select name="metodoPago" defaultValue="efectivo" className={campo}>
-                <option value="efectivo">Efectivo</option>
-                <option value="qr">QR</option>
-                <option value="transferencia">Transferencia</option>
-              </select>
-            </label>
-
-            <label className="text-xs font-medium text-[#2c3834]">
-              Cliente (opcional)
-              <select name="resourceId" defaultValue="" className={campo}>
-                <option value="">Mostrador (genérico)</option>
-                {clientes
-                  .filter((c) => c.resourceId !== "mostrador")
-                  .map((c) => (
-                    <option key={c.resourceId} value={c.resourceId}>
-                      {c.nombre ? `${c.nombre} (${c.resourceId})` : c.resourceId}
-                    </option>
-                  ))}
-              </select>
-            </label>
-
-            <label className="text-xs font-medium text-[#2c3834]">
-              Descuento en Bs (opcional)
-              <input name="descuentoBs" type="number" min={0} step="0.01" placeholder="0.00" className={campo} />
-            </label>
-
-            <label className="text-xs font-medium text-[#2c3834]">
-              Motivo del descuento
-              <input name="motivoDescuento" type="text" maxLength={200} placeholder="Obligatorio si aplica descuento" className={campo} />
-            </label>
-          </div>
-
-          <div className="flex justify-end">
-            <BotonSubmit cargandoTexto="Registrando venta…">Registrar venta</BotonSubmit>
-          </div>
-        </form>
-      </details>
+  return (
+    <MarcoPanel
+      activa="ventas"
+      sesion={s}
+      titulo={esVender ? "Vender" : "Ventas"}
+      subtitulo="Ventas de mostrador y pedidos cobrados. Al cobrar se descuenta el stock y puede deshacerlo al instante."
+    >
+      {esVender ? (
+        <>
+          {bloqueFormulario}
+          {bloqueKpis}
+        </>
+      ) : (
+        <>
+          {bloqueKpis}
+          {bloqueFormulario}
+        </>
+      )}
 
       {/* Filtros y búsqueda */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">
           <Link
             href={urlFiltro({ origen: "", metodo: "", estado: "" })}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-11 lg:min-h-9 items-center rounded-lg px-3 text-sm lg:text-xs font-medium transition-colors ${
               !origenValido && !metodoValido && !estadoValido
-                ? "bg-[#0b5d4b] text-white"
-                : "border border-[var(--arm-border)] bg-white text-[#2c3834] hover:bg-[#eef1ef]"
+                ? "bg-[var(--arm-brand)] text-white"
+                : "border border-[var(--arm-border)] bg-white text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
             }`}
           >
             Todas
           </Link>
-          {(Object.entries(ORIGENES) as Array<[OrigenVenta, string]>).map(([k, v]) => (
+          {(Object.entries(ETIQUETA_ORIGEN_VENTA) as Array<[OrigenVenta, string]>).map(([k, v]) => (
             <Link
               key={k}
               href={urlFiltro({ origen: origenValido === k ? "" : k })}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                origenValido === k ? "bg-[#0b5d4b] text-white" : "border border-[var(--arm-border)] bg-white text-[#2c3834] hover:bg-[#eef1ef]"
+              className={`inline-flex min-h-11 lg:min-h-9 items-center rounded-lg px-3 text-sm lg:text-xs font-medium transition-colors ${
+                origenValido === k
+                  ? "bg-[var(--arm-brand)] text-white"
+                  : "border border-[var(--arm-border)] bg-white text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
               }`}
             >
               {v}
             </Link>
           ))}
-          {(Object.entries(METODOS) as Array<[MetodoPagoVenta, string]>).map(([k, v]) => (
+          {(Object.entries(ETIQUETA_METODO_PAGO) as Array<[MetodoPagoVenta, string]>).map(([k, v]) => (
             <Link
               key={k}
               href={urlFiltro({ metodo: metodoValido === k ? "" : k })}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                metodoValido === k ? "bg-[#0b5d4b] text-white" : "border border-[var(--arm-border)] bg-white text-[#2c3834] hover:bg-[#eef1ef]"
+              className={`inline-flex min-h-11 lg:min-h-9 items-center rounded-lg px-3 text-sm lg:text-xs font-medium transition-colors ${
+                metodoValido === k
+                  ? "bg-[var(--arm-brand)] text-white"
+                  : "border border-[var(--arm-border)] bg-white text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
               }`}
             >
               {v}
@@ -196,10 +186,10 @@ async function Contenido({ searchParams }: Props) {
           ))}
           <Link
             href={urlFiltro({ estado: estadoValido === "anulada" ? "" : "anulada" })}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-11 lg:min-h-9 items-center rounded-lg px-3 text-sm lg:text-xs font-medium transition-colors ${
               estadoValido === "anulada"
-                ? "bg-[#0b5d4b] text-white"
-                : "border border-[var(--arm-border)] bg-white text-[#2c3834] hover:bg-[#eef1ef]"
+                ? "bg-[var(--arm-brand)] text-white"
+                : "border border-[var(--arm-border)] bg-white text-[var(--arm-ink)] hover:bg-[var(--arm-bg)]"
             }`}
           >
             Anuladas
@@ -212,23 +202,92 @@ async function Contenido({ searchParams }: Props) {
           {estadoValido && <input type="hidden" name="estado" value={estadoValido} />}
           <input
             name="q"
+            type="search"
             defaultValue={q}
-            placeholder="Buscar código, pedido o cliente…"
-            className="w-56 rounded-lg border border-[var(--arm-border)] bg-white px-3 py-1.5 text-sm text-[#111917] placeholder:text-neutral-400 focus:border-[#0b5d4b] focus:outline-none"
+            aria-label="Buscar ventas"
+            placeholder="Código, pedido o cliente…"
+            className="min-h-11 lg:min-h-9 flex-1 sm:w-56 rounded-lg border border-[var(--arm-control)] bg-white px-3 py-1.5 text-base lg:text-sm text-[var(--arm-ink)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
           />
           <button
             type="submit"
-            className="rounded-lg border border-[var(--arm-border)] bg-white px-3 py-1.5 text-xs font-medium text-[#111917] hover:bg-[#eef1ef]"
+            className="min-h-11 lg:min-h-9 cursor-pointer rounded-lg border border-[var(--arm-control)] bg-white px-3.5 text-sm font-medium text-[var(--arm-ink)] hover:bg-[var(--arm-bg)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--arm-pend)]"
           >
             Buscar
           </button>
         </form>
       </div>
 
-      {/* Tabla de ventas */}
-      <div className="overflow-x-auto rounded-xl border border-[var(--arm-border)] bg-white">
+      {/* Tarjetas en celular (< lg) */}
+      <div className="space-y-2.5 lg:hidden">
+        {filas.length === 0 ? (
+          <p className="rounded-xl border border-[var(--arm-border)] bg-white p-6 text-center text-sm text-[var(--arm-muted)]">
+            No hay ventas que coincidan con el filtro.
+          </p>
+        ) : (
+          filas.map((v) => (
+            <article
+              key={v.codigo}
+              className={`rounded-xl border border-[var(--arm-border)] p-4 ${
+                v.estado === "anulada" ? "bg-[var(--arm-bg)] text-[var(--arm-muted)]" : "bg-white"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-semibold text-[var(--arm-ink)]">{v.codigo}</span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        v.estado === "anulada"
+                          ? "bg-[var(--arm-surface-muted)] text-[var(--arm-muted)]"
+                          : "bg-[var(--arm-brand-soft)] text-[var(--arm-brand-soft-ink)]"
+                      }`}
+                    >
+                      {etiqueta(ETIQUETA_VENTA_ESTADO, v.estado)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-base font-medium text-[var(--arm-ink)]">{v.cliente}</p>
+                  <p className="text-sm text-[var(--arm-muted)]">
+                    {etiqueta(ETIQUETA_METODO_PAGO, v.metodoPago)} · {v.unidades} u. · {fechaCorta(v.fecha)}
+                  </p>
+                  {v.origen === "pedido" && v.pedidoCodigo && (
+                    <Link
+                      href={`/panel/pedidos/${encodeURIComponent(v.pedidoCodigo)}`}
+                      className="mt-1 inline-block text-sm font-medium text-[var(--arm-brand)] underline"
+                    >
+                      Ver pedido {v.pedidoCodigo}
+                    </Link>
+                  )}
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-xl font-bold tabular-nums text-[var(--arm-ink)]">{bs(v.totalBs)}</p>
+                  {v.descuentoBs > 0 && (
+                    <p className="text-xs text-[var(--arm-pend-soft-ink)]">Desc. −{bs(v.descuentoBs)}</p>
+                  )}
+                </div>
+              </div>
+              {v.estado === "completada" && (
+                <div className="mt-3 flex justify-end border-t border-[var(--arm-border)] pt-3">
+                  {v.origen === "pedido" && v.pedidoCodigo ? (
+                    <Link
+                      href={`/panel/pedidos/${encodeURIComponent(v.pedidoCodigo)}`}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-[var(--arm-control)] bg-white px-3.5 text-sm font-medium text-[var(--arm-brand)] hover:bg-[var(--arm-bg)]"
+                    >
+                      Ver pedido
+                    </Link>
+                  ) : (
+                    <FormAnularVenta codigo={v.codigo} totalTexto={bs(v.totalBs)} />
+                  )}
+                </div>
+              )}
+            </article>
+          ))
+        )}
+      </div>
+
+      {/* Tabla en escritorio (>= lg) */}
+      <div className="hidden overflow-x-auto rounded-xl border border-[var(--arm-border)] bg-white lg:block">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-[var(--arm-border)] bg-[#f8faf9] text-xs font-semibold uppercase tracking-wide text-[var(--arm-muted)]">
+          <thead className="border-b border-[var(--arm-border)] bg-[var(--arm-bg)] text-xs font-semibold text-[var(--arm-muted)]">
             <tr>
               <th className="px-4 py-3">Venta</th>
               <th className="px-4 py-3">Origen</th>
@@ -249,63 +308,56 @@ async function Contenido({ searchParams }: Props) {
               </tr>
             ) : (
               filas.map((v) => (
-                <tr key={v.codigo} className={v.estado === "anulada" ? "bg-neutral-50/70 text-neutral-500" : "hover:bg-[#f8faf9]"}>
-                  <td className="px-4 py-3 font-mono text-xs font-semibold text-[#111917]">
+                <tr key={v.codigo} className={v.estado === "anulada" ? "bg-[var(--arm-bg)] text-[var(--arm-muted)]" : "hover:bg-[var(--arm-bg)]/50"}>
+                  <td className="px-4 py-3 font-mono text-xs font-semibold text-[var(--arm-ink)]">
                     {v.codigo}
-                    <div className="font-sans text-[11px] font-normal text-[var(--arm-muted)]">{v.unidades} u.</div>
+                    <div className="font-sans text-xs font-normal text-[var(--arm-muted)]">{v.unidades} u.</div>
                   </td>
-                  <td className="px-4 py-3 text-xs">
+                  <td className="px-4 py-3 text-sm">
                     {v.origen === "pedido" && v.pedidoCodigo ? (
-                      <Link href={`/panel/pedidos/${encodeURIComponent(v.pedidoCodigo)}`} className="font-medium text-[#0b5d4b] underline">
+                      <Link href={`/panel/pedidos/${encodeURIComponent(v.pedidoCodigo)}`} className="font-medium text-[var(--arm-brand)] underline">
                         Pedido {v.pedidoCodigo}
                       </Link>
                     ) : (
                       <span>Mostrador</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-xs">{v.cliente}</td>
-                  <td className="px-4 py-3 text-xs">{METODOS[v.metodoPago as MetodoPagoVenta] ?? v.metodoPago}</td>
+                  <td className="px-4 py-3 text-sm">{v.cliente}</td>
+                  <td className="px-4 py-3 text-sm">{etiqueta(ETIQUETA_METODO_PAGO, v.metodoPago)}</td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    <span className="font-semibold text-[#111917]">{bs(v.totalBs)}</span>
+                    <span className="font-semibold text-[var(--arm-ink)]">{bs(v.totalBs)}</span>
                     {v.descuentoBs > 0 && (
-                      <div className="text-[11px] text-amber-800" title={v.motivoDescuento ?? undefined}>
+                      <div className="text-xs text-[var(--arm-pend-soft-ink)]" title={v.motivoDescuento ?? undefined}>
                         Desc. −{bs(v.descuentoBs)}
                       </div>
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs">
                     <span
-                      className={`rounded-md px-2 py-0.5 font-medium ${
+                      className={`rounded-full px-2.5 py-0.5 font-semibold ${
                         v.estado === "anulada"
-                          ? "bg-neutral-200 text-neutral-700"
-                          : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                          ? "bg-[var(--arm-surface-muted)] text-[var(--arm-muted)]"
+                          : "bg-[var(--arm-brand-soft)] text-[var(--arm-brand-soft-ink)]"
                       }`}
                     >
-                      {v.estado === "anulada" ? "Anulada" : "Completada"}
+                      {etiqueta(ETIQUETA_VENTA_ESTADO, v.estado)}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-xs text-[var(--arm-muted)]">{fechaCorta(v.fecha)}</td>
                   <td className="px-4 py-3 text-right">
                     {v.estado === "completada" ? (
-                      <details className="inline-block text-left">
-                        <summary className="cursor-pointer rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50">
-                          Anular
-                        </summary>
-                        <form action={anularVentaPanel.bind(null, v.codigo)} className="mt-2 flex flex-col gap-1.5 rounded-lg border border-red-200 bg-white p-2.5 shadow-sm">
-                          <input type="hidden" name="volver" value="/panel/ventas" />
-                          <input
-                            name="motivo"
-                            required
-                            placeholder="Motivo de anulación"
-                            className="w-48 rounded border border-[var(--arm-border)] px-2 py-1 text-xs text-[#111917]"
-                          />
-                          <BotonSubmit variante="peligro" chico cargandoTexto="Anulando…">
-                            Confirmar anulación
-                          </BotonSubmit>
-                        </form>
-                      </details>
+                      v.origen === "pedido" && v.pedidoCodigo ? (
+                        <Link
+                          href={`/panel/pedidos/${encodeURIComponent(v.pedidoCodigo)}`}
+                          className="inline-flex min-h-9 items-center rounded-lg border border-[var(--arm-control)] bg-white px-3 text-xs font-medium text-[var(--arm-brand)] hover:bg-[var(--arm-bg)]"
+                        >
+                          Ver pedido
+                        </Link>
+                      ) : (
+                        <FormAnularVenta codigo={v.codigo} totalTexto={bs(v.totalBs)} />
+                      )
                     ) : (
-                      <span className="text-xs text-neutral-400">—</span>
+                      <span className="text-xs text-[var(--arm-muted)]">—</span>
                     )}
                   </td>
                 </tr>
