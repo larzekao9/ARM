@@ -1,13 +1,15 @@
 /**
  * Teléfono del cliente que entra por el chat. Se guarda solo con dígitos y código de país (como llegará de WhatsApp):
- * un celular boliviano de 8 dígitos (empieza con 6 o 7) se completa con 591. Devuelve null si no parece un teléfono.
+ * un celular escrito sin código se completa con el del país del negocio (Bolivia si no se indica). Devuelve null si no parece un teléfono.
  */
-export function normalizarTelefono(texto: unknown): string | null {
+import { paisDe } from "./moneda";
+export function normalizarTelefono(texto: unknown, pais?: string | null): string | null {
   if (typeof texto !== "string") return null;
   let d = texto.replace(/[\s().-]/g, "");
   if (!/^\+?\d+$/.test(d)) return null;
   d = d.replace(/^\+/, "").replace(/^00/, "");
-  if (/^[67]\d{7}$/.test(d)) d = `591${d}`;
+  const p = paisDe(pais);
+  if (p.celular.test(d)) d = `${p.prefijo}${d.replace(/^0/, "")}`;
   return /^\d{10,15}$/.test(d) ? d : null;
 }
 
