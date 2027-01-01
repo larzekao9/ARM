@@ -232,6 +232,20 @@
       "when": 1797871178348,
       "tag": "0032_bandeja_conversaciones",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798751944237,
+      "tag": "0033_special_prima",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798782302458,
+      "tag": "0034_plataforma",
+      "breakpoints": true
     }
   ]
 }

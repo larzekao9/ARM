@@ -23,9 +23,24 @@ export const pool = (g.__novaPool ??= new Pool({ connectionString: cadena(), max
 
 const raizDb = drizzle(pool, { schema });
 export type Db = typeof raizDb;
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type ContextoTx = { tx: Tx; activo: boolean };
 const contextoTx = new AsyncLocalStorage<ContextoTx>();
+
+/**
+ * Ejecuta una lectura sobre una tabla nueva y devuelve `sinTabla` solo si Postgres responde `42P01`
+ * (tabla inexistente en una base aún sin migrar). Cualquier otro error se propaga.
+ * No usar dentro de una transacción abierta.
+ */
+export async function siExisteTabla<T>(consulta: () => Promise<T>, sinTabla: T): Promise<T> {
+  try {
+    return await consulta();
+  } catch (err) {
+    const e = err as { code?: string; cause?: { code?: string } };
+    if (e?.code === "42P01" || e?.cause?.code === "42P01") return sinTabla;
+    throw err;
+  }
+}
 
 /**
  * Las llamadas de modelos dentro de una escritura API usan la misma conexión.

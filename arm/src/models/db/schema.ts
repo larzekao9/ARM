@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
+  date,
   index,
   uniqueIndex,
   serial,
@@ -14,6 +16,7 @@ import {
   text,
   timestamp,
   unique,
+  uuid,
 } from "drizzle-orm/pg-core";
 
 /**
@@ -76,7 +79,10 @@ export const categorias = pgTable(
     slug: text("slug").notNull(),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique("categorias_tenant_slug").on(t.tenantId, t.slug)],
+  (t) => [
+    unique("categorias_tenant_slug").on(t.tenantId, t.slug),
+    unique("categorias_tenant_id_id_unico").on(t.tenantId, t.id),
+  ],
 );
 
 export const productos = pgTable(
@@ -102,9 +108,15 @@ export const productos = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.id] }),
+    foreignKey({
+      name: "productos_categoria_negocio_fk",
+      columns: [t.tenantId, t.categoriaId],
+      foreignColumns: [categorias.tenantId, categorias.id],
+    }),
     check("productos_stock_no_negativo", sql`${t.stock} >= 0`),
     check("productos_stock_minimo_no_negativo", sql`${t.stockMinimo} >= 0`),
     check("productos_precio_positivo", sql`${t.precioBs} >= 0`),
+    check("productos_precio_mayor_cero", sql`${t.precioBs} > 0`),
   ],
 );
 
@@ -569,6 +581,7 @@ export const fuentesConocimiento = pgTable(
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    unique("fuentes_conocimiento_tenant_id_id_unico").on(t.tenantId, t.id),
     index("fuentes_tenant_estado").on(t.tenantId, t.estado),
     check("fuentes_estado_valido", sql`${t.estado} in ('borrador','publicado')`),
   ],
@@ -586,7 +599,14 @@ export const fragmentos = pgTable(
     embedding: jsonb("embedding"),
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("fragmentos_tenant_fuente").on(t.tenantId, t.fuenteId)],
+  (t) => [
+    foreignKey({
+      name: "fragmentos_fuente_negocio_fk",
+      columns: [t.tenantId, t.fuenteId],
+      foreignColumns: [fuentesConocimiento.tenantId, fuentesConocimiento.id],
+    }).onDelete("cascade"),
+    index("fragmentos_tenant_fuente").on(t.tenantId, t.fuenteId),
+  ],
 );
 
 /**
@@ -636,6 +656,7 @@ export const devoluciones = pgTable(
     creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    unique("devoluciones_tenant_id_id_unico").on(t.tenantId, t.id),
     foreignKey({ columns: [t.tenantId, t.pedidoCodigo], foreignColumns: [pedidos.tenantId, pedidos.codigo] }).onDelete("cascade"),
     check("devoluciones_estado_valido", sql`${t.estado} in ('solicitada','aprobada','rechazada','recibida')`),
     index("devoluciones_tenant_pedido").on(t.tenantId, t.pedidoCodigo),
@@ -654,6 +675,11 @@ export const devolucionLineas = pgTable(
     montoBs: dinero("monto_bs").notNull(),
   },
   (t) => [
+    foreignKey({
+      name: "devolucion_lineas_devolucion_negocio_fk",
+      columns: [t.tenantId, t.devolucionId],
+      foreignColumns: [devoluciones.tenantId, devoluciones.id],
+    }).onDelete("cascade"),
     check("devolucion_lineas_cantidad_positiva", sql`${t.cantidad} > 0`),
     check("devolucion_lineas_monto_no_negativo", sql`${t.montoBs} >= 0`),
     index("devolucion_lineas_devolucion").on(t.devolucionId),
@@ -677,6 +703,11 @@ export const reembolsos = pgTable(
   },
   (t) => [
     foreignKey({ columns: [t.tenantId, t.pedidoCodigo], foreignColumns: [pedidos.tenantId, pedidos.codigo] }).onDelete("cascade"),
+    foreignKey({
+      name: "reembolsos_devolucion_negocio_fk",
+      columns: [t.tenantId, t.devolucionId],
+      foreignColumns: [devoluciones.tenantId, devoluciones.id],
+    }).onDelete("set null"),
     check("reembolsos_monto_positivo", sql`${t.montoBs} > 0`),
     check("reembolsos_estado_valido", sql`${t.estado} in ('pendiente','completado','fallido')`),
     index("reembolsos_tenant_pedido").on(t.tenantId, t.pedidoCodigo),
@@ -700,6 +731,7 @@ export const envios = pgTable(
     entregadoEn: timestamp("entregado_en", { withTimezone: true }),
   },
   (t) => [
+    unique("envios_tenant_id_id_unico").on(t.tenantId, t.id),
     foreignKey({ columns: [t.tenantId, t.pedidoCodigo], foreignColumns: [pedidos.tenantId, pedidos.codigo] }).onDelete("cascade"),
     check("envios_estado_valido", sql`${t.estado} in ('preparando','en_camino','entregado','incidencia')`),
     index("envios_tenant_pedido").on(t.tenantId, t.pedidoCodigo),
@@ -716,6 +748,11 @@ export const envioLineas = pgTable(
     cantidad: integer("cantidad").notNull(),
   },
   (t) => [
+    foreignKey({
+      name: "envio_lineas_envio_negocio_fk",
+      columns: [t.tenantId, t.envioId],
+      foreignColumns: [envios.tenantId, envios.id],
+    }).onDelete("cascade"),
     check("envio_lineas_cantidad_positiva", sql`${t.cantidad} > 0`),
     index("envio_lineas_envio").on(t.envioId),
   ],
@@ -819,6 +856,11 @@ export const ventas = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.codigo] }),
+    foreignKey({
+      name: "ventas_pedido_negocio_fk",
+      columns: [t.tenantId, t.pedidoCodigo],
+      foreignColumns: [pedidos.tenantId, pedidos.codigo],
+    }).onDelete("set null"),
     unique("ventas_tenant_numero").on(t.tenantId, t.numero),
     uniqueIndex("ventas_tenant_pedido_unico").on(t.tenantId, t.pedidoCodigo).where(sql`${t.pedidoCodigo} is not null`),
     check("ventas_origen_valido", sql`${t.origen} in ('mostrador','pedido')`),
@@ -1039,6 +1081,11 @@ export const ofertaCategorias = pgTable(
       columns: [t.tenantId, t.ofertaId],
       foreignColumns: [ofertas.tenantId, ofertas.id],
     }).onDelete("cascade"),
+    foreignKey({
+      name: "oferta_categorias_categoria_negocio_fk",
+      columns: [t.tenantId, t.categoriaId],
+      foreignColumns: [categorias.tenantId, categorias.id],
+    }).onDelete("cascade"),
   ],
 );
 
@@ -1071,4 +1118,193 @@ export const conversacionesCanal = pgTable(
     check("conversaciones_canal_autor_valido", sql`${t.ultimoAutor} in ('cliente','agente','persona','sistema')`),
     index("conversaciones_canal_bandeja").on(t.tenantId, t.pidePersona, t.ultimoEn),
   ],
+);
+
+// ---------- Plataforma multi-negocio (0034_plataforma) ----------
+
+/** Planes comerciales administrados desde /admin. */
+export const planes = pgTable(
+  "planes",
+  {
+    id: text("id").primaryKey(),
+    nombre: text("nombre").notNull(),
+    precioBs: numeric("precio_bs", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    maxProductos: integer("max_productos").notNull(),
+    maxConversaciones: integer("max_conversaciones").notNull(),
+    orden: integer("orden").notNull().default(0),
+    activo: boolean("activo").notNull().default(true),
+    actualizado: timestamp("actualizado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "planes_valores_validos",
+      sql`${t.precioBs} >= 0 and ${t.maxProductos} between 1 and 5000 and ${t.maxConversaciones} > 0`,
+    ),
+  ],
+);
+
+/** Suscripción, estado del servicio y versión de sincronización hacia Nova por negocio. */
+export const suscripciones = pgTable(
+  "suscripciones",
+  {
+    tenantId: text("tenant_id")
+      .primaryKey()
+      .references(() => negocios.tenantId, { onDelete: "cascade" }),
+    planId: text("plan_id")
+      .notNull()
+      .references(() => planes.id),
+    servicio: text("servicio").notNull().default("activo"),
+    motivo: text("motivo"),
+    venceEn: date("vence_en"),
+    agenteEncendido: boolean("agente_encendido").notNull().default(false),
+    credencialVersion: integer("credencial_version").notNull().default(1),
+    version: bigint("version", { mode: "number" }).notNull().default(1),
+    versionEnviada: bigint("version_enviada", { mode: "number" }).notNull().default(0),
+    proximoEnvioEn: timestamp("proximo_envio_en", { withTimezone: true }).notNull().defaultNow(),
+    intentos: integer("intentos").notNull().default(0),
+    ultimoError: text("ultimo_error"),
+    actualizado: timestamp("actualizado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("suscripciones_servicio_valido", sql`${t.servicio} in ('activo','suspendido')`)],
+);
+
+/** Configuración del agente virtual propia de cada negocio. */
+export const agenteConfig = pgTable(
+  "agente_config",
+  {
+    tenantId: text("tenant_id")
+      .primaryKey()
+      .references(() => negocios.tenantId, { onDelete: "cascade" }),
+    nombre: text("nombre").notNull().default("Asistente"),
+    trato: text("trato").notNull().default("usted"),
+    atiende: text("atiende").notNull().default("siempre"),
+    indicaciones: text("indicaciones").notNull().default(""),
+    probadoEn: timestamp("probado_en", { withTimezone: true }),
+    actualizado: timestamp("actualizado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "agente_config_valido",
+      sql`${t.trato} in ('usted','tu') and ${t.atiende} in ('siempre','fuera_de_horario') and char_length(${t.nombre}) between 2 and 30 and char_length(${t.indicaciones}) <= 600`,
+    ),
+  ],
+);
+
+/** Cuentas de superadministradores (/admin), separadas de los dueños de negocio. */
+export const cuentasAdmin = pgTable(
+  "cuentas_admin",
+  {
+    id: serial("id").primaryKey(),
+    email: text("email").notNull(),
+    nombre: text("nombre").notNull(),
+    claveHash: text("clave_hash").notNull(),
+    debeCambiarClave: boolean("debe_cambiar_clave").notNull().default(true),
+    totpCifrado: text("totp_cifrado"),
+    totpConfirmadoEn: timestamp("totp_confirmado_en", { withTimezone: true }),
+    totpUltimoPaso: bigint("totp_ultimo_paso", { mode: "number" }).notNull().default(0),
+    respaldos: jsonb("respaldos").notNull().default([]),
+    sesionVersion: integer("sesion_version").notNull().default(1),
+    activa: boolean("activa").notNull().default(true),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("cuentas_admin_email_unico").on(t.email)],
+);
+
+/** Cobros del plan registrados por el administrador. */
+export const cobrosPlataforma = pgTable(
+  "cobros_plataforma",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => negocios.tenantId),
+    planId: text("plan_id")
+      .notNull()
+      .references(() => planes.id),
+    montoBs: numeric("monto_bs", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    metodo: text("metodo").notNull(),
+    referencia: text("referencia").notNull().default(""),
+    desde: date("desde").notNull(),
+    hasta: date("hasta").notNull(),
+    idempotencia: uuid("idempotencia").notNull(),
+    registradoPor: text("registrado_por").notNull(),
+    anuladoEn: timestamp("anulado_en", { withTimezone: true }),
+    anuladoMotivo: text("anulado_motivo"),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cobros_plataforma_idempotencia").on(t.idempotencia),
+    index("cobros_plataforma_tenant").on(t.tenantId, t.creado),
+    check(
+      "cobros_plataforma_validos",
+      sql`${t.montoBs} >= 0 and ${t.hasta} > ${t.desde} and ${t.metodo} in ('qr','transferencia','efectivo','cortesia')`,
+    ),
+  ],
+);
+
+/** Accesos temporales de soporte (solo lectura) auditados para el dueño. */
+export const accesosSoporte = pgTable(
+  "accesos_soporte",
+  {
+    id: uuid("id").primaryKey(),
+    adminId: integer("admin_id")
+      .notNull()
+      .references(() => cuentasAdmin.id),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => negocios.tenantId, { onDelete: "cascade" }),
+    motivo: text("motivo").notNull(),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+    expiraEn: timestamp("expira_en", { withTimezone: true }).notNull(),
+    cerradoEn: timestamp("cerrado_en", { withTimezone: true }),
+  },
+  (t) => [index("accesos_soporte_tenant").on(t.tenantId, t.creado)],
+);
+
+/** Enlaces de un solo uso para invitación de negocio o cambio de clave. */
+export const enlacesUnUso = pgTable(
+  "enlaces_un_uso",
+  {
+    id: serial("id").primaryKey(),
+    cuentaId: integer("cuenta_id")
+      .notNull()
+      .references(() => cuentas.id, { onDelete: "cascade" }),
+    tipo: text("tipo").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    expiraEn: timestamp("expira_en", { withTimezone: true }).notNull(),
+    usadoEn: timestamp("usado_en", { withTimezone: true }),
+    creadoPor: text("creado_por").notNull(),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("enlaces_un_uso_token").on(t.tokenHash),
+    check("enlaces_un_uso_tipo_valido", sql`${t.tipo} in ('invitacion','clave')`),
+  ],
+);
+
+/** Registro de auditoría de acciones administrativas en la plataforma. */
+export const auditoriaPlataforma = pgTable(
+  "auditoria_plataforma",
+  {
+    id: serial("id").primaryKey(),
+    quien: text("quien").notNull(),
+    accion: text("accion").notNull(),
+    tenantId: text("tenant_id"),
+    detalle: jsonb("detalle").notNull().default({}),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("auditoria_plataforma_creado").on(t.creado),
+    index("auditoria_plataforma_tenant").on(t.tenantId, t.creado),
+  ],
+);
+
+/** Control de frecuencia (intentos de acceso a /admin, pruebas del agente, recetas IA). */
+export const intentosAcceso = pgTable(
+  "intentos_acceso",
+  {
+    clave: text("clave").notNull(),
+    creado: timestamp("creado", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("intentos_acceso_clave").on(t.clave, t.creado)],
 );
